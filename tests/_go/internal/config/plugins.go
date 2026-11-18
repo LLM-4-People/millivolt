@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -271,5 +274,114 @@ func TestRulePackOriginsAreRuntimeMetadata(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("origins debris not reported as dropped: %v", skipped)
+	}
+}
+
+// settingsRestartRequired serves GET /admin/config and decodes the
+// restart_required list, the one badge surface the Settings sheet reads.
+func settingsRestartRequired(t *testing.T, h *Handler) []string {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/admin/config", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /admin/config = %d %s", rr.Code, rr.Body.String())
+	}
+	var doc struct {
+		RestartRequired []string `json:"restart_required"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.RestartRequired
+}
+
+// TestSettingsRestartRequiredSurvivesBootBoundEffective is the R1-15
+// regression: the ported PR forced plugins_enabled/plugin_dir back to their
+// boot values in the reloaded snapshot before diffing, so the effective
+// snapshot always equalled boot for those keys and Settings answered "saved"
+// with no restart badge while the runtime kept the boot value. The persisted
+// file, not the forced effective snapshot, must drive the boot-bound diff.
+// The Effective wiring below reproduces exactly the forced snapshot the PR's
+// reload produced.
+func TestSettingsRestartRequiredSurvivesBootBoundEffective(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	boot := Default()
+	persisted := Default()
+	persisted.PluginsEnabled = true
+	persisted.PluginDir = "rule-packs"
+	if err := WriteFile(path, persisted); err != nil {
+		t.Fatal(err)
+	}
+	effective := persisted.Clone()
+	effective.PluginsEnabled = boot.PluginsEnabled
+	effective.PluginDir = boot.PluginDir
+	h := &Handler{
+		Path:      path,
+		Startup:   boot,
+		Effective: func() *Config { return effective.Clone() },
+	}
+	got := settingsRestartRequired(t, h)
+	for _, key := range []string{"plugins_enabled", "plugin_dir"} {
+		if !slices.Contains(got, key) {
+			t.Fatalf("restart_required = %v, want %s badge despite the boot-bound effective value", got, key)
+		}
+	}
+	// A save of an unrelated hot-reloadable key keeps the badge in the POST
+	// response too: the persisted boot-bound change still awaits a restart.
+	post := settingsPost(h, configRevision(persisted), `{"max_retries":2}`)
+	if post.Code != http.StatusOK {
+		t.Fatalf("POST = %d %s", post.Code, post.Body.String())
+	}
+	var saved struct {
+		RestartRequired []string `json:"restart_required"`
+	}
+	if err := json.Unmarshal(post.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"plugins_enabled", "plugin_dir"} {
+		if !slices.Contains(saved.RestartRequired, key) {
+			t.Fatalf("save response restart_required = %v, want %s", saved.RestartRequired, key)
+		}
+	}
+	// Reverting the persisted file to the boot values clears the badge: the
+	// report tracks the persisted intent, not a sticky plugin-key list.
+	if err := WriteFile(path, Default()); err != nil {
+		t.Fatal(err)
+	}
+	if got := settingsRestartRequired(t, h); len(got) != 0 {
+		t.Fatalf("restart_required = %v after reverting to boot, want empty", got)
+	}
+}
+
+// TestSettingsRestartRequiredIgnoresCLIOverrides pins the override arm of the
+// persisted-file diff: a CLI-overridden key is pinned by its flag for the
+// process lifetime, so a file value that differs from the boot snapshot must
+// not badge restart, while a non-overridden boot-bound change still does.
+func TestSettingsRestartRequiredIgnoresCLIOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	file := Default()
+	file.Listen = "127.0.0.1:9090"
+	file.HistorySize = Default().HistorySize + 1
+	if err := WriteFile(path, file); err != nil {
+		t.Fatal(err)
+	}
+	boot := Default()
+	boot.Listen = "127.0.0.1:8081"
+	h := &Handler{
+		Path:      path,
+		Startup:   boot,
+		Overrides: map[string]string{"listen": "127.0.0.1:8081"},
+		Effective: func() *Config {
+			e := file.Clone()
+			e.Listen = boot.Listen
+			return e
+		},
+	}
+	got := settingsRestartRequired(t, h)
+	if slices.Contains(got, "listen") {
+		t.Fatalf("restart_required = %v, a CLI-overridden key must not badge", got)
+	}
+	if !slices.Contains(got, "history_size") {
+		t.Fatalf("restart_required = %v, want the history_size badge", got)
 	}
 }

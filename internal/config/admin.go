@@ -209,7 +209,7 @@ func (h *Handler) state(file *Config) map[string]any {
 			effective = e
 		}
 	}
-	skipped := StartupBoundChanges(h.Startup, effective)
+	skipped := h.restartRequired(file)
 	if skipped == nil {
 		skipped = []string{}
 	}
@@ -219,6 +219,29 @@ func (h *Handler) state(file *Config) map[string]any {
 		"revision":         configRevision(file),
 		"effective":        effective.Map(),
 	}
+}
+
+// restartRequired reports the boot-bound keys whose persisted value differs
+// from the boot snapshot. The persisted file, not the effective snapshot, is
+// the comparison basis: boot-bound consumers keep their boot values until a
+// restart, and the reload path may force boot-bound keys back to boot in the
+// live snapshot (rule packs must not move plugins_enabled/plugin_dir), which
+// would otherwise hide a persisted change behind a silent "saved". The file
+// is what the next boot loads, so it is the honest restart signal even when
+// a reload failed or has not run yet. CLI-overridden keys are pinned by their
+// flag for the process lifetime, so no restart can apply a different value.
+func (h *Handler) restartRequired(file *Config) []string {
+	changes := StartupBoundChanges(h.Startup, file)
+	if len(h.Overrides) == 0 {
+		return changes
+	}
+	kept := make([]string, 0, len(changes))
+	for _, key := range changes {
+		if _, overridden := h.Overrides[key]; !overridden {
+			kept = append(kept, key)
+		}
+	}
+	return kept
 }
 
 // Map contains only schema-owned JSON values; encoding/json sorts map keys,
