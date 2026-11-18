@@ -22,6 +22,9 @@ import (
 //
 // Lowest choke point: the same Schema / Apply / Validate / WriteFile path
 // every caller uses. Unknown keys 400. A failed validate never writes.
+// CLI-overridden and rule-pack-contributed keys are excluded from the form
+// values before the apply, so neither a flag nor a pack merge can be baked
+// into the file.
 type Handler struct {
 	// Serialize the file read/compare/write/reload transaction. Revision checks
 	// also reject stale full-form saves from another tab instead of losing edits.
@@ -162,6 +165,14 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	for k := range h.Overrides {
 		delete(body.Values, k)
 	}
+	// Rule-pack-contributed keys are owned by the packs at merge time: the
+	// effective document config_get serves carries pack entries, and writing
+	// them back would bake them into the file, so the next pack merge would
+	// duplicate labels or double-append rules. Keep the persisted file's own
+	// entries for those keys, the same form-value exclusion as CLI overrides.
+	for _, key := range h.packOriginKeys() {
+		delete(body.Values, key)
+	}
 	if err := cur.Apply(body.Values); err != nil {
 		adminjson.WriteError(w, http.StatusBadRequest, err.Error())
 		return
@@ -199,6 +210,26 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	// never logged. The map holds schema-owned values, so marshal cannot
 	// fail anyway - same class discipline as SSE response writes.
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+// packOriginKeys returns the config keys the live snapshot's rule packs
+// contributed. ApplyRulePacks stamps RulePackOrigins on the merged snapshot;
+// no Effective or no origins means no pack merge is live and every key stays
+// writable. The POST transaction holds the reload serializer in production,
+// so the origins read here cannot race a concurrent pack merge.
+func (h *Handler) packOriginKeys() []string {
+	if h.Effective == nil {
+		return nil
+	}
+	effective := h.Effective()
+	if effective == nil {
+		return nil
+	}
+	var keys []string
+	for _, origin := range effective.RulePackOrigins {
+		keys = append(keys, origin.Keys...)
+	}
+	return keys
 }
 
 // GET and POST share the same persisted/effective/restart state builder.

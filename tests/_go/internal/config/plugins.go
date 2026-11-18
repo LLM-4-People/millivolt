@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -384,4 +385,171 @@ func TestSettingsRestartRequiredIgnoresCLIOverrides(t *testing.T) {
 	if !slices.Contains(got, "history_size") {
 		t.Fatalf("restart_required = %v, want the history_size badge", got)
 	}
+}
+
+// rulePackFixture builds the persisted operator config and the pack-merged
+// effective snapshot with origins marking every pack-contributed key. The
+// pack entries are distinct labels/rules so a bake-in is observable.
+func rulePackFixture(t *testing.T) (operator, pack *Config) {
+	t.Helper()
+	operator = Default()
+	operator.Providers = map[string]ProviderOverride{
+		"operator.example": {CostKeys: []string{"usage.cost"}},
+	}
+	operator.ProviderAliases = map[string]string{"old.operator.example": "operator.example"}
+	operator.ModelRules = []ModelRule{{Mode: "lower"}}
+	operator.RequestOverrides = []RequestOverride{{Client: "operator-client", Headers: map[string]string{"x-operator-hint": "v1"}}}
+	operator.SubConversations = []SubConversation{{Client: "operator-client", Params: []string{"sessionKey"}}}
+	pack = operator.Clone()
+	pack.Providers["pack.example"] = ProviderOverride{CostKeys: []string{"usage.total"}}
+	pack.ProviderAliases["old.pack.example"] = "pack.example"
+	pack.ModelRules = append(pack.ModelRules, ModelRule{Mode: "exact", From: "pack-model", To: "model"})
+	pack.RequestOverrides = append(pack.RequestOverrides, RequestOverride{Client: "pack-client", Headers: map[string]string{"x-pack-hint": "v1"}})
+	pack.SubConversations = append(pack.SubConversations, SubConversation{Client: "pack-client", Params: []string{"packKey"}})
+	pack.RulePackOrigins = []RulePackOrigin{{
+		File: "pack.yaml",
+		Keys: []string{"providers", "provider_aliases", "model_rules", "request_overrides", "sub_conversations"},
+	}}
+	return operator, pack
+}
+
+// TestSettingsPostCannotBakeRulePackEntries is the R1-12 regression: the
+// documented config_get -> set_config flow serves the pack-merged effective
+// document, and posting it back used to bake the pack entries into
+// proxy.yaml; the next reload merged the packs again and duplicate labels
+// failed boot (lists double-appended silently). With origins marking the
+// pack-contributed keys, a POST of the effective document must persist only
+// the non-pack entries, so the next merge cannot duplicate.
+func TestSettingsPostCannotBakeRulePackEntries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	operator, pack := rulePackFixture(t)
+	if err := WriteFile(path, operator); err != nil {
+		t.Fatal(err)
+	}
+	// The revision and the expected persisted shape come from the loaded
+	// file, exactly as GET /admin/config serves them: load normalizes empty
+	// collections, so a hand-built config is not the persisted identity.
+	baseline, _, err := LoadFileStrict(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{
+		Path:      path,
+		Startup:   Default(),
+		Effective: func() *Config { return pack.Clone() },
+	}
+	// The round-trip: post the effective document (every schema key, pack
+	// entries included) plus one legitimate non-pack edit.
+	values := pack.Map()
+	values["max_retries"] = 2
+	body, err := json.Marshal(map[string]any{"revision": configRevision(baseline), "values": values})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/admin/config", bytes.NewReader(body)))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("round-trip POST = %d %s", rr.Code, rr.Body.String())
+	}
+	got, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pack-contributed keys keep exactly the persisted operator entries: no
+	// pack label can collide and no pack rule can double-append on the next
+	// merge. The non-pack edit still applies.
+	for _, check := range []struct {
+		key  string
+		got  any
+		want any
+	}{
+		{"providers", got.Providers, baseline.Providers},
+		{"provider_aliases", got.ProviderAliases, baseline.ProviderAliases},
+		{"model_rules", got.ModelRules, baseline.ModelRules},
+		{"request_overrides", got.RequestOverrides, baseline.RequestOverrides},
+		{"sub_conversations", got.SubConversations, baseline.SubConversations},
+	} {
+		if !reflect.DeepEqual(check.got, check.want) {
+			t.Errorf("%s baked pack entries into the file:\n got %#v\nwant %#v", check.key, check.got, check.want)
+		}
+	}
+	if got.MaxRetries != 2 {
+		t.Errorf("max_retries = %d, want the non-pack edit applied (2)", got.MaxRetries)
+	}
+	// The response keeps the persisted/effective distinction: values show the
+	// operator-only file, effective still carries the live pack merge.
+	var saved struct {
+		Values    map[string]any `json:"values"`
+		Effective map[string]any `json:"effective"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if providers, ok := saved.Values["providers"].(map[string]any); !ok || providers["pack.example"] != nil {
+		t.Errorf("save response values carry the pack provider: %v", saved.Values["providers"])
+	}
+	if providers, ok := saved.Effective["providers"].(map[string]any); !ok || providers["pack.example"] == nil {
+		t.Errorf("save response effective lost the live pack merge: %v", saved.Effective["providers"])
+	}
+	// A pack-key-only edit is not persisted either: the save keeps the file's
+	// own entries for that key instead of writing the form value.
+	edit := map[string]any{"providers": map[string]any{
+		"operator.example": map[string]any{"cost_keys": []any{"usage.changed"}},
+		"extra.example":    map[string]any{},
+	}}
+	post := settingsPost(h, configRevision(got), mustJSON(t, edit))
+	if post.Code != http.StatusOK {
+		t.Fatalf("pack-key edit POST = %d %s", post.Code, post.Body.String())
+	}
+	after, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after.Providers, baseline.Providers) {
+		t.Errorf("pack-key edit changed the persisted providers: %#v", after.Providers)
+	}
+}
+
+// TestSettingsPostAppliesPackKeyEditsWithoutOrigins pins the guard's dormant
+// arm: with no rule-pack origins on the live snapshot, no pack merge is live
+// and every key stays writable, so an ordinary providers save persists.
+func TestSettingsPostAppliesPackKeyEditsWithoutOrigins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	operator, _ := rulePackFixture(t)
+	if err := WriteFile(path, operator); err != nil {
+		t.Fatal(err)
+	}
+	baseline, _, err := LoadFileStrict(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{
+		Path:      path,
+		Startup:   Default(),
+		Effective: func() *Config { return baseline.Clone() },
+	}
+	edit := map[string]any{"providers": map[string]any{
+		"operator.example": map[string]any{"cost_keys": []any{"usage.changed"}},
+	}}
+	post := settingsPost(h, configRevision(baseline), mustJSON(t, edit))
+	if post.Code != http.StatusOK {
+		t.Fatalf("POST = %d %s", post.Code, post.Body.String())
+	}
+	got, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Providers) != 1 || !reflect.DeepEqual(got.Providers["operator.example"].CostKeys, []string{"usage.changed"}) {
+		t.Errorf("providers = %#v, want the edit persisted without origins", got.Providers)
+	}
+}
+
+// mustJSON encodes a Settings values object for the POST helper.
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
