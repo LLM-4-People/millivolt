@@ -588,6 +588,54 @@ type Config struct {
 	// translation, including a Responses client body.
 	// validateSubConversations owns the normalization and validation.
 	SubConversations []SubConversation `yaml:"sub_conversations" json:"sub_conversations"`
+
+	// ---- plugin platform ----
+	// PluginsEnabled loads declarative YAML rule packs from PluginDir. Pack
+	// contents are re-merged on reload, but the switch itself is boot-bound:
+	// a restart applies a change. Rule packs contribute allowlisted data keys
+	// only, never executable code; validatePlugins and the rule-pack loader
+	// own the bounds.
+	PluginsEnabled bool `yaml:"plugins_enabled" json:"plugins_enabled"`
+	// PluginDir is the directory of YAML rule packs, read in sorted filename
+	// order. Empty disables loading even when PluginsEnabled is true. Only
+	// direct .yaml/.yml regular files are read. Which directory is used is
+	// boot-bound; the packs inside it are re-read on reload.
+	PluginDir string `yaml:"plugin_dir" json:"plugin_dir"`
+	// PluginCredentialsFile is an optional JSON file of hashed, scoped plugin
+	// credentials. Raw tokens are never stored here, and the file is separate
+	// from proxy.yaml. Empty disables scoped credentials. Restart required:
+	// the gate is built at boot.
+	PluginCredentialsFile string `yaml:"plugin_credentials_file" json:"plugin_credentials_file"`
+	// PluginTrustFile is an optional JSON file of trusted Ed25519 verifiers
+	// keyed by signer id. Empty is development mode: unsigned manifests may
+	// load. Restart required.
+	PluginTrustFile string `yaml:"plugin_trust_file" json:"plugin_trust_file"`
+	// PluginLockFile is an optional JSON file pinning module filenames to
+	// SHA-256 digests. Empty means unpinned. A pinned module with a changed
+	// digest fails boot until the operator refreshes the pins. Restart
+	// required for pin changes to load.
+	PluginLockFile string `yaml:"plugin_lock_file" json:"plugin_lock_file"`
+	// PluginInboxDir is an optional directory of .mvplugin files scanned on
+	// demand by the operator install route. Empty disables inbox scanning.
+	// Restart required.
+	PluginInboxDir string `yaml:"plugin_inbox_dir" json:"plugin_inbox_dir"`
+	// PluginDownloadsEnabled permits the operator install/update routes to
+	// fetch signed plugins from allowlisted GitHub release URLs. Remote
+	// sources are refused while false. Restart required.
+	PluginDownloadsEnabled bool `yaml:"plugin_downloads_enabled" json:"plugin_downloads_enabled"`
+	// PluginHTTPAllowHosts is the exact host[:port] allowlist for the generic
+	// http:fetch plugin capability: the fetch boundary for guest outbound
+	// requests. Empty disables all outbound guest fetches. A guest chooses
+	// the destination within the allowlist and reads the response body, so
+	// the allowlist is not a credential guarantee. Restart required: the host
+	// gate is built at boot.
+	PluginHTTPAllowHosts []string `yaml:"plugin_http_allow_hosts" json:"plugin_http_allow_hosts"`
+	// RulePackOrigins records which pack contributed which keys. It is
+	// runtime metadata, not a user-tunable: yaml:"-" keeps it out of the
+	// schema registry, the written config and the config revision. Clone
+	// deep-copies it; ApplyRulePacks populates it and the Settings write path
+	// reads it to strip pack-contributed keys before persisting.
+	RulePackOrigins []RulePackOrigin `yaml:"-" json:"-"`
 }
 
 // ProviderOverride customizes how the proxy reads usage/cost/cache fields from

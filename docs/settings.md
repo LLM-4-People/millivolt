@@ -1013,6 +1013,74 @@ The override applies after provider headers and the client's X-Proxy-Headers map
 
 Body rewrites apply to Chat Completions or Anthropic client bodies before translation, whatever the target (a Responses client body is not rewritten), and re-stamp the recorded request cap; the Cursor bridge reads no body fields, so body is skipped for cursor targets while header rules still apply. An empty list leaves every request untouched. Hot-reloads.
 
+## Plugins
+
+Declarative YAML rule packs merged into the config at boot and on reload. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change. The plugins_enabled switch and plugin_dir are boot-bound; restart to change them. A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them.
+
+#### `plugins_enabled`
+
+Load rule packs · `bool`
+
+Default `false` · Accepted - · Restart required
+
+Load YAML rule packs from plugin_dir. Each pack may contribute only provider_aliases, model_rules, providers, request_overrides and sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.
+
+#### `plugin_dir`
+
+Rule pack directory · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Directory of direct .yaml/.yml rule packs, read in sorted filename order. Empty disables loading even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload. Restart required.
+
+#### `plugin_credentials_file`
+
+Scoped plugin credentials · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. Restart required.
+
+#### `plugin_trust_file`
+
+Trusted plugin signers · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests; when set, every plugin manifest must carry a valid signer and signature. Restart required.
+
+#### `plugin_lock_file`
+
+Plugin digest pins · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. Restart required for pin changes to load.
+
+#### `plugin_inbox_dir`
+
+Plugin inbox directory · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Optional directory of .mvplugin files scanned on demand by the operator install route. Empty disables inbox scanning. Files are size-capped and must be regular files; symlinks are refused. Restart required.
+
+#### `plugin_downloads_enabled`
+
+Allow plugin downloads · `bool`
+
+Default `false` · Accepted - · Restart required
+
+Permit the operator install and update routes to fetch signed plugins from allowlisted GitHub release URLs. Remote plugin sources are refused while false. Restart required.
+
+#### `plugin_http_allow_hosts`
+
+Plugin HTTP fetch hosts · `strings`
+
+Default `[]` · Accepted <= 64 · Restart required
+
+Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest chooses the destination within the allowlist and reads the response body, so list only hosts a plugin should reach; the allowlist is not a credential guarantee. At most 64 entries, each at most 253 bytes, with no scheme, userinfo, path, query, fragment or whitespace. Restart required.
+
 ## Proxy CLI flags
 
 The flag set in `cmd/proxy` owns these blocks. Every flag is parsed before any

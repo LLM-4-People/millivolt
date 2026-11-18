@@ -317,6 +317,9 @@ func alternateSchemaValue(t *testing.T, f Field, base *Config) any {
 		if f.Key == "allowed_base_urls" {
 			return []any{"https://api.example.invalid"}
 		}
+		if f.Key == "plugin_http_allow_hosts" {
+			return []any{"plugins.example.invalid:8443"}
+		}
 		if f.Key == "storm_status_codes" {
 			return []any{"500"}
 		}

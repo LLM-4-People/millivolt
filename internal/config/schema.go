@@ -85,6 +85,7 @@ func Categories() []Category {
 		{ID: "models", Label: "Models", Help: "Model grouping rules - an ordered rewrite pipeline merging spelling variants of the same model in every grouped surface. Records keep their exact spelling; hot-reloads."},
 		{ID: "providers", Label: "Providers", Help: "Optional per-provider JSON field-name maps: usage/cost response keys, the models metadata endpoint merged into /v1/models, ensured tool names injected into relayed chat bodies, and optional upstream wire headers. Empty = auto-detect."},
 		{ID: "overrides", Label: "Request overrides", Help: "Scoped rewrites of the upstream request: set, replace or remove HTTP headers and set output-token ceilings per client, provider and/or model. Rules match exactly, all matching rules apply in list order, and the later rule wins. Default: an empty list, the feature fully off."},
+		{ID: "plugins", Label: "Plugins", Help: "Declarative YAML rule packs merged into the config at boot and on reload. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change. The plugins_enabled switch and plugin_dir are boot-bound; restart to change them. A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them."},
 	}
 }
 
@@ -451,6 +452,31 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 		{Key: "request_overrides", Category: "overrides", Label: "Request override rules",
 			Help: "Capped at 64 rules. Ordered rules that rewrite the upstream request before relay. A rule matches when every non-empty scope field equals the request's value exactly: client as the classified client, provider as the canonical label after provider_aliases, model as the recorded model id; an empty scope field matches anything. All matching rules apply in list order, and for the same header or body field the later rule wins. headers sets or replaces upstream headers (names are canonicalized, values must be non-empty single-line), remove_headers deletes them, and body sets max_tokens / max_completion_tokens (1..1000000) on a Chat Completions or Anthropic client body. Credential and protocol headers are rejected in an override at load (provider headers may use them; they apply after the credential). Credential class is judged by role, not by a list of vendor spellings: any name carrying authorization/auth, api-key, secret, password, credential, bearer, jwt, signature, cookie, key or token is refused, so x-auth-key, x-amz-credential, x-functions-key and x-subscription-key are covered. Identifier and accounting shapes stay admitted: key-id, cache-key, idempotency-key, and the token counters (x-prompt-tokens, x-token-count) plus the x-ratelimit-* and anthropic-ratelimit-* families. Protocol and framing names (host, content-type, content-length, transfer-encoding and the rest) and the whole x-proxy- control prefix are refused as well. The override applies after provider headers and the client's X-Proxy-Headers map and wins over both, with two enforced exceptions: the target's resolved auth header and Authorization are never set or removed by an override, and Accept-Encoding and Range are stripped after the override merge because the transport owns them. It covers inference sends only, never model discovery or token refresh. Body rewrites apply to Chat Completions or Anthropic client bodies before translation, whatever the target (a Responses client body is not rewritten), and re-stamp the recorded request cap; the Cursor bridge reads no body fields, so body is skipped for cursor targets while header rules still apply. An empty list leaves every request untouched. Hot-reloads.",
 			Kind: KindRequestOverrides, HotReload: true},
+		// ---- plugins ----
+		{Key: "plugins_enabled", Category: "plugins", Label: "Load rule packs",
+			Help: "Load YAML rule packs from plugin_dir. Each pack may contribute only provider_aliases, model_rules, providers, request_overrides and sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.",
+			Kind: KindBool, HotReload: false},
+		{Key: "plugin_dir", Category: "plugins", Label: "Rule pack directory",
+			Help: "Directory of direct .yaml/.yml rule packs, read in sorted filename order. Empty disables loading even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload. Restart required.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_credentials_file", Category: "plugins", Label: "Scoped plugin credentials",
+			Help: "Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. Restart required.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_trust_file", Category: "plugins", Label: "Trusted plugin signers",
+			Help: "Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests; when set, every plugin manifest must carry a valid signer and signature. Restart required.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_lock_file", Category: "plugins", Label: "Plugin digest pins",
+			Help: "Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. Restart required for pin changes to load.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_inbox_dir", Category: "plugins", Label: "Plugin inbox directory",
+			Help: "Optional directory of .mvplugin files scanned on demand by the operator install route. Empty disables inbox scanning. Files are size-capped and must be regular files; symlinks are refused. Restart required.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_downloads_enabled", Category: "plugins", Label: "Allow plugin downloads",
+			Help: "Permit the operator install and update routes to fetch signed plugins from allowlisted GitHub release URLs. Remote plugin sources are refused while false. Restart required.",
+			Kind: KindBool, HotReload: false},
+		{Key: "plugin_http_allow_hosts", Category: "plugins", Label: "Plugin HTTP fetch hosts",
+			Help: fmt.Sprintf("Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest chooses the destination within the allowlist and reads the response body, so list only hosts a plugin should reach; the allowlist is not a credential guarantee. At most %d entries, each at most %d bytes, with no scheme, userinfo, path, query, fragment or whitespace. Restart required.", PluginHTTPAllowHostsMax, PluginHTTPAllowHostMaxLen),
+			Kind: KindStrings, HotReload: false, Max: num(PluginHTTPAllowHostsMax)},
 	})
 })
 

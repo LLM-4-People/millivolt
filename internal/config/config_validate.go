@@ -292,6 +292,9 @@ func (c *Config) Validate() error {
 	if err := validateClientErrorClass(c); err != nil {
 		return err
 	}
+	if err := validatePlugins(c); err != nil {
+		return err
+	}
 	// durations: negatives are always invalid. 0 is meaningful where documented
 	// (unlimited / disabled); heartbeat/SSE floors are 1ns, not 1ms.
 	durs := map[string]time.Duration{
@@ -765,4 +768,38 @@ func validateClientErrorClass(c *Config) error {
 		return nil
 	}
 	return fmt.Errorf("client_error_class: %q must be one of %s", c.ClientErrorClass, clientErrorClassModes())
+}
+
+// validatePlugins owns the plugin platform's path and fetch-allowlist bounds.
+// Every path field is checked independently against the one rule-pack path
+// cap and names its own key: a nested or shared check would let an over-long
+// lock or inbox path load cleanly and fail later at boot, misattributed. The
+// allowlist is the fetch boundary for guest outbound requests, so its shape
+// is denied at load, never clamped: an entry is an exact host or host:port
+// with no scheme, userinfo, path, query, fragment or whitespace.
+func validatePlugins(c *Config) error {
+	for _, path := range [...]struct {
+		key   string
+		value string
+	}{
+		{"plugin_dir", c.PluginDir},
+		{"plugin_credentials_file", c.PluginCredentialsFile},
+		{"plugin_trust_file", c.PluginTrustFile},
+		{"plugin_lock_file", c.PluginLockFile},
+		{"plugin_inbox_dir", c.PluginInboxDir},
+	} {
+		if len(path.value) > RulePackMaxPathLen {
+			return fmt.Errorf("%s: path must be at most %d bytes", path.key, RulePackMaxPathLen)
+		}
+	}
+	if len(c.PluginHTTPAllowHosts) > PluginHTTPAllowHostsMax {
+		return fmt.Errorf("plugin_http_allow_hosts: at most %d entries are allowed", PluginHTTPAllowHostsMax)
+	}
+	for _, host := range c.PluginHTTPAllowHosts {
+		if host == "" || len(host) > PluginHTTPAllowHostMaxLen || strings.TrimSpace(host) != host ||
+			strings.ContainsAny(host, "/?#@ \t\r\n") {
+			return fmt.Errorf("plugin_http_allow_hosts: invalid host %q", host)
+		}
+	}
+	return nil
 }

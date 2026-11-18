@@ -981,3 +981,73 @@ provider_aliases: {}
 # Hot-reload: yes.
 #   type: ordered list of {client, provider, model, headers, remove_headers, body} upstream rewrite rules · default []
 request_overrides: []
+
+# ---- Plugins ----
+# Declarative YAML rule packs merged into the config at boot and on reload. Packs
+# contribute allowlisted data keys only, never executable code, but those keys include
+# traffic-affecting settings: request overrides, provider field maps and headers, provider
+# aliases, model rules and sub-conversation tracking. Review pack contents like any other
+# config change. The plugins_enabled switch and plugin_dir are boot-bound; restart to
+# change them. A pack-contributed key cannot be written back through Settings: a save
+# keeps the persisted file's own entries for that key, so a later pack merge cannot
+# duplicate them.
+# Load YAML rule packs from plugin_dir. Each pack may contribute only provider_aliases,
+# model_rules, providers, request_overrides and sub_conversations; any other key,
+# oversized file, or invalid merged config fails closed. Rules append in filename order
+# and all existing caps still apply. Pack contents are re-merged on reload; the switch
+# itself is boot-bound. Restart required.
+# Hot-reload: NO (restart required).
+#   type: bool · default false
+plugins_enabled: false
+
+# Directory of direct .yaml/.yml rule packs, read in sorted filename order. Empty disables
+# loading even when plugins_enabled is true. Files are size-capped and must be regular
+# files; symlinks and unknown keys are refused. Changing the directory is boot-bound; the
+# packs inside it are re-read on reload. Restart required.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096 · default 
+plugin_dir: ""
+
+# Optional JSON file of SHA-256 token digests and capability scopes for plugin clients.
+# Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty
+# disables scoped credentials; only the full operator token is accepted. Restart required.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096 · default 
+plugin_credentials_file: ""
+
+# Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned
+# development manifests; when set, every plugin manifest must carry a valid signer and
+# signature. Restart required.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096 · default 
+plugin_trust_file: ""
+
+# Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A
+# pinned module with a changed digest fails boot until the operator refreshes the pins.
+# Restart required for pin changes to load.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096 · default 
+plugin_lock_file: ""
+
+# Optional directory of .mvplugin files scanned on demand by the operator install route.
+# Empty disables inbox scanning. Files are size-capped and must be regular files; symlinks
+# are refused. Restart required.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096 · default 
+plugin_inbox_dir: ""
+
+# Permit the operator install and update routes to fetch signed plugins from allowlisted
+# GitHub release URLs. Remote plugin sources are refused while false. Restart required.
+# Hot-reload: NO (restart required).
+#   type: bool · default false
+plugin_downloads_enabled: false
+
+# Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch
+# boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest
+# chooses the destination within the allowlist and reads the response body, so list only
+# hosts a plugin should reach; the allowlist is not a credential guarantee. At most 64
+# entries, each at most 253 bytes, with no scheme, userinfo, path, query, fragment or
+# whitespace. Restart required.
+# Hot-reload: NO (restart required).
+#   type: list of string · range <= 64
+plugin_http_allow_hosts: []
