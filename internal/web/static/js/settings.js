@@ -41,6 +41,7 @@ const SETTINGS_CAT_REF = {
   models:     { dim: 'model' },
   providers:  { dim: 'provider' },
   overrides:  { dim: 'request' },
+  plugins:    { dim: 'tool' },
 };
 
 function settingsCatVisual(id) {
