@@ -991,8 +991,8 @@ request_overrides: []
 # change them. A pack-contributed key cannot be written back through Settings: a save
 # keeps the persisted file's own entries for that key, so a later pack merge cannot
 # duplicate them.
-# Load YAML rule packs from plugin_dir. Each pack may contribute only provider_aliases,
-# model_rules, providers, request_overrides and sub_conversations; any other key,
+# Load YAML rule packs from plugin_dir. Each pack may contribute only model_rules,
+# provider_aliases, providers, request_overrides, sub_conversations; any other key,
 # oversized file, or invalid merged config fails closed. Rules append in filename order
 # and all existing caps still apply. Pack contents are re-merged on reload; the switch
 # itself is boot-bound. Restart required.
@@ -1016,8 +1016,8 @@ plugin_dir: ""
 plugin_credentials_file: ""
 
 # Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned
-# development manifests; when set, every plugin manifest must carry a valid signer and
-# signature. Restart required.
+# development manifests and rule packs; when set, every plugin manifest and every rule
+# pack must carry a valid signer and signature. Restart required.
 # Hot-reload: NO (restart required).
 #   type: string · range <= 4096 · default 
 plugin_trust_file: ""

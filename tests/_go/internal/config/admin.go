@@ -347,9 +347,9 @@ func TestWriteYAMLStringIdentityAndPrivateMode(t *testing.T) {
 // key (the W15 drop removed the save response's top-level ok; the round-seven
 // mutation round proved re-adds go unnoticed) must redden here. Sections the
 // dashboard re-fetches as opaque server-owned maps (fields, categories,
-// defaults, values, effective, backup, last_reload) decode as raw JSON:
-// their inner shapes are owned by Schema/Categories/Default/Map and the
-// reload-status owner.
+// defaults, values, effective, backup, last_reload, rule_packs) decode as raw
+// JSON: their inner shapes are owned by Schema/Categories/Default/Map, the
+// reload-status owner and ApplyRulePacks.
 type settingsWireDoc struct {
 	RestartRequired []string        `json:"restart_required"`
 	Values          json.RawMessage `json:"values"`
@@ -358,6 +358,7 @@ type settingsWireDoc struct {
 	Fields          json.RawMessage `json:"fields"`
 	Categories      json.RawMessage `json:"categories"`
 	Defaults        json.RawMessage `json:"defaults"`
+	RulePacks       json.RawMessage `json:"rule_packs,omitempty"`
 	Overrides       map[string]any  `json:"overrides"`
 	Writable        bool            `json:"writable"`
 	Path            string          `json:"path"`
@@ -425,6 +426,7 @@ func TestSettingsDocWireKeysStrict(t *testing.T) {
 		{"defaults", doc.Defaults},
 		{"usage_fields", doc.UsageFields},
 		{"model_fields", doc.ModelFields},
+		{"rule_packs", doc.RulePacks},
 	} {
 		if len(section.raw) == 0 || string(section.raw) == "null" {
 			t.Errorf("GET doc omitted the %s section the dashboard consumes", section.name)

@@ -1023,7 +1023,7 @@ Load rule packs · `bool`
 
 Default `false` · Accepted - · Restart required
 
-Load YAML rule packs from plugin_dir. Each pack may contribute only provider_aliases, model_rules, providers, request_overrides and sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.
+Load YAML rule packs from plugin_dir. Each pack may contribute only model_rules, provider_aliases, providers, request_overrides, sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.
 
 #### `plugin_dir`
 
@@ -1047,7 +1047,7 @@ Trusted plugin signers · `string`
 
 Default `""` · Accepted <= 4096 · Restart required
 
-Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests; when set, every plugin manifest must carry a valid signer and signature. Restart required.
+Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests and rule packs; when set, every plugin manifest and every rule pack must carry a valid signer and signature. Restart required.
 
 #### `plugin_lock_file`
 

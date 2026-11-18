@@ -454,7 +454,7 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 			Kind: KindRequestOverrides, HotReload: true},
 		// ---- plugins ----
 		{Key: "plugins_enabled", Category: "plugins", Label: "Load rule packs",
-			Help: "Load YAML rule packs from plugin_dir. Each pack may contribute only provider_aliases, model_rules, providers, request_overrides and sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.",
+			Help: "Load YAML rule packs from plugin_dir. Each pack may contribute only " + strings.Join(rulePackKeys, ", ") + "; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.",
 			Kind: KindBool, HotReload: false},
 		{Key: "plugin_dir", Category: "plugins", Label: "Rule pack directory",
 			Help: "Directory of direct .yaml/.yml rule packs, read in sorted filename order. Empty disables loading even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload. Restart required.",
@@ -463,7 +463,7 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 			Help: "Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. Restart required.",
 			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
 		{Key: "plugin_trust_file", Category: "plugins", Label: "Trusted plugin signers",
-			Help: "Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests; when set, every plugin manifest must carry a valid signer and signature. Restart required.",
+			Help: "Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests and rule packs; when set, every plugin manifest and every rule pack must carry a valid signer and signature. Restart required.",
 			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
 		{Key: "plugin_lock_file", Category: "plugins", Label: "Plugin digest pins",
 			Help: "Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. Restart required for pin changes to load.",
