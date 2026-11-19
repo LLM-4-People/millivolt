@@ -19,8 +19,8 @@ import (
 // canonical owners, reusing the schema renderer for the ABI reference. It is
 // the skill counterpart of the contract generator: one producer, generated-by
 // headers carrying each owner's SHA-256, and a byte-for-byte -check gate. The
-// skill prose (SKILL.md) is hand-written; every duplicated fact lives here so
-// it cannot drift from the owner.
+// skill prose (SKILL.md) is hand-written; every duplicated fact is generated
+// here or contract-pinned in the schema tests so it cannot drift from the owner.
 //
 // The owners span the repository, not just the SDK module: the ABI schema is
 // sdk/abi/v1/schema.json, the operator routes are docs/routes.md, the producer

@@ -81,4 +81,5 @@ plugin admin rows in `docs/routes.md`, the producer flags in
 `internal/plugins/status.go` and `internal/web/static/js/plugins.js`. Each file
 carries a generated-by header with its owner's SHA-256, and
 `go run ./cmd/gen -skill -check` fails on any drift. The skill prose (`SKILL.md`)
-is hand-written; every duplicated fact is generated so it cannot drift.
+is hand-written; every duplicated fact is generated or contract-pinned, so it
+cannot drift.

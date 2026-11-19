@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -229,5 +230,37 @@ func TestContractNamesTheSurface(t *testing.T) {
 		if !strings.Contains(contract, name) {
 			t.Errorf("contract.md omits %q", name)
 		}
+	}
+}
+
+// TestSkillCapabilityListMatchesSchema pins the hand-written SKILL.md
+// capability vocabulary to the schema owner: the backticked list in the
+// "Capabilities are closed" sentence must equal schema.Capabilities in
+// order. The prose is not generated, so this contract assertion is what
+// keeps the duplicated fact from drifting (R2-C14).
+func TestSkillCapabilityListMatchesSchema(t *testing.T) {
+	schema, err := gen.Load("schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := gen.SkillRepoRoot("schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "skills", "millivolt-plugin", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentence := regexp.MustCompile(`Capabilities are closed:([^.]*\.)`).FindSubmatch(raw)
+	if sentence == nil {
+		t.Fatal("SKILL.md is missing the 'Capabilities are closed' sentence")
+	}
+	quoted := regexp.MustCompile("`([^`]+)`").FindAllSubmatch(sentence[1], -1)
+	names := make([]string, 0, len(quoted))
+	for _, q := range quoted {
+		names = append(names, string(q[1]))
+	}
+	if want := capabilityNames(schema); strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("SKILL.md capabilities = %v, schema says %v", names, want)
 	}
 }
