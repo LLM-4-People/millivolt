@@ -318,14 +318,12 @@ type bootstrapSnapshot struct {
 	ModelCanon *ModelCanonMap   `json:"model_canon,omitempty"`
 }
 
-// bootstrap reads the live snapshot for the storage signal and the headline
-// counters.
-func (c *Client) bootstrap(ctx context.Context) (*bootstrapSnapshot, error) {
-	return c.bootstrapFields(ctx, "")
-}
-
-// bootstrapFields asks for one of the proxy's closed bootstrap views. storage
-// and model_canon avoid decoding the dashboard's records/KPI/state document.
+// bootstrapFields asks for one of the proxy's closed bootstrap views (live,
+// storage, model_canon). Every MCP tool names its view explicitly; the
+// unfiltered default dashboard payload has no MCP consumer, and the dead
+// full-view reader was removed so a future tool cannot widen its read by
+// accident (H3). storage and model_canon avoid decoding the dashboard's
+// records/KPI/state document.
 func (c *Client) bootstrapFields(ctx context.Context, fields string) (*bootstrapSnapshot, error) {
 	var query url.Values
 	if fields != "" {
