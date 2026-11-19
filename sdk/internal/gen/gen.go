@@ -188,6 +188,106 @@ func (s *Schema) validate() error {
 			return fmt.Errorf("event %q payload %q is not an Event property", event.Type, event.Payload)
 		}
 	}
+	if err := s.validateDefinitionBounds(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// boundKind names one numeric JSON-Schema bound spelling a definition may
+// carry. The limits map is the one value owner; definitionBounds below pairs
+// every duplicated bound with its limit key so the two spellings can never
+// drift apart unnoticed (A3).
+type boundKind int
+
+const (
+	boundMaxItems boundKind = iota
+	boundMaxLength
+	boundMaximum
+	boundMaxEntries
+	boundKeyMaxBytes
+	boundValueMaxBytes
+)
+
+func (p Property) bound(kind boundKind) (int64, bool) {
+	switch kind {
+	case boundMaxItems:
+		if p.MaxItems != nil {
+			return int64(*p.MaxItems), true
+		}
+	case boundMaxLength:
+		if p.MaxLength != nil {
+			return int64(*p.MaxLength), true
+		}
+	case boundMaximum:
+		if p.Maximum != nil {
+			return int64(*p.Maximum), true
+		}
+	case boundMaxEntries:
+		if p.XMaxEntries > 0 {
+			return int64(p.XMaxEntries), true
+		}
+	case boundKeyMaxBytes:
+		if p.XKeyMaxBytes > 0 {
+			return int64(p.XKeyMaxBytes), true
+		}
+	case boundValueMaxBytes:
+		if p.XValueMaxBytes > 0 {
+			return int64(p.XValueMaxBytes), true
+		}
+	}
+	return 0, false
+}
+
+// definitionBounds is the completeness table: every numeric bound the message
+// definitions declare, paired with the limits-map key that owns its value.
+// Each row must exist on both sides and agree, so removing a bound, removing
+// a limit or editing one side alone fails Load before any byte is generated.
+var definitionBounds = []struct {
+	definition string
+	property   string
+	kind       boundKind
+	limit      string
+}{
+	{"Output", "tools", boundMaxItems, "max_descriptor_tools"},
+	{"Output", "panels", boundMaxItems, "max_descriptor_panels"},
+	{"ToolDescriptor", "name", boundMaxLength, "max_descriptor_name_bytes"},
+	{"ToolDescriptor", "description", boundMaxLength, "max_descriptor_name_bytes"},
+	{"ToolDescriptor", "capability", boundMaxLength, "max_descriptor_name_bytes"},
+	{"UIPanel", "id", boundMaxLength, "max_descriptor_name_bytes"},
+	{"UIPanel", "title", boundMaxLength, "max_descriptor_name_bytes"},
+	{"UIPanel", "data", boundMaxEntries, "max_panel_data_entries"},
+	{"UIPanel", "data", boundKeyMaxBytes, "max_panel_data_key_bytes"},
+	{"UIPanel", "data", boundValueMaxBytes, "max_panel_data_value_bytes"},
+	{"MetricObservation", "name", boundMaxLength, "max_metric_name_bytes"},
+	{"HTTPFetchRequest", "url", boundMaxLength, "max_fetch_url_bytes"},
+	{"HTTPFetchRequest", "timeout_ms", boundMaximum, "max_fetch_timeout_ms"},
+	{"HTTPFetchRequest", "max_response_bytes", boundMaximum, "max_fetch_response_bytes"},
+}
+
+func (s *Schema) validateDefinitionBounds() error {
+	for _, pair := range definitionBounds {
+		definition, ok := s.Definitions[pair.definition]
+		if !ok {
+			return fmt.Errorf("definition %s is required by the limits consistency gate", pair.definition)
+		}
+		property, ok := definition.Properties[pair.property]
+		if !ok {
+			return fmt.Errorf("definition %s field %s is required by the limits consistency gate", pair.definition, pair.property)
+		}
+		want, ok := s.Limits[pair.limit]
+		if !ok {
+			return fmt.Errorf("limit %s is required: definition %s field %s declares its bound", pair.limit, pair.definition, pair.property)
+		}
+		got, present := property.bound(pair.kind)
+		if !present {
+			return fmt.Errorf("definition %s field %s: missing the bound owned by limit %s", pair.definition, pair.property, pair.limit)
+		}
+		if got != want {
+			return fmt.Errorf("definition %s field %s: bound %d disagrees with limit %s (%d); the limits map is the one owner",
+				pair.definition, pair.property, got, pair.limit, want)
+		}
+	}
 	return nil
 }
 
