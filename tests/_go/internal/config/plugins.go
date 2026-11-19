@@ -166,8 +166,10 @@ func TestPluginDefaultsDenyByDefault(t *testing.T) {
 
 // TestPluginSchemaMetadata pins the plugins category and the nine boot-bound
 // fields: the numeric caps are schema metadata owned by the same constants
-// Validate reads, and the help describes the fetch boundary honestly (no
-// credential guarantee, no runtime facts owned by another package).
+// Validate reads, the help describes the fetch boundary honestly (no
+// credential guarantee, no runtime facts owned by another package), and the
+// category and surface fields name the module surface with the shipped labels
+// so a pack-only revert cannot regenerate green.
 func TestPluginSchemaMetadata(t *testing.T) {
 	var category *Category
 	for _, c := range Categories() {
@@ -227,6 +229,49 @@ func TestPluginSchemaMetadata(t *testing.T) {
 	enabled := FieldByKey("plugins_enabled")
 	if enabled == nil || !strings.Contains(enabled.Help, "Restart required") || !strings.Contains(enabled.Help, "re-merged on reload") {
 		t.Errorf("plugins_enabled help must separate the boot-bound switch from reloadable pack contents: %+v", enabled)
+	}
+	// A8 module-surface truthfulness: the category and the two surface fields
+	// must name the sandboxed module surface, not just rule packs, and the two
+	// labels must be the shipped module wording. Reverting to pack-only help or
+	// the retired pack labels reddens here even after regeneration (R2-C12).
+	dir := FieldByKey("plugin_dir")
+	if enabled == nil || dir == nil {
+		t.Fatalf("plugins_enabled/plugin_dir missing from Schema()")
+	}
+	if enabled.Label != "Enable plugins" {
+		t.Errorf("plugins_enabled label = %q, want %q", enabled.Label, "Enable plugins")
+	}
+	if dir.Label != "Plugin directory" {
+		t.Errorf("plugin_dir label = %q, want %q", dir.Label, "Plugin directory")
+	}
+	const moduleSurface = ".wasm manifest pairs and .mvplugin archives"
+	for _, f := range []struct {
+		name string
+		help string
+	}{
+		{"plugins category", category.Help},
+		{"plugins_enabled", enabled.Help},
+		{"plugin_dir", dir.Help},
+	} {
+		if !strings.Contains(f.help, moduleSurface) {
+			t.Errorf("%s help omits the module surface %q: %s", f.name, moduleSurface, f.help)
+		}
+	}
+	for _, f := range []struct {
+		name string
+		help string
+	}{
+		{"plugins category", category.Help},
+		{"plugins_enabled", enabled.Help},
+	} {
+		if !strings.Contains(f.help, "WASM modules") {
+			t.Errorf("%s help omits %q: %s", f.name, "WASM modules", f.help)
+		}
+	}
+	// Negative pin: a category description that names rule packs but no module
+	// surface is the pack-only regression, whatever its exact wording.
+	if strings.Contains(category.Help, "rule packs") && !strings.Contains(category.Help, "modules") {
+		t.Errorf("plugins category help is pack-only (names rule packs, no module surface): %s", category.Help)
 	}
 }
 
