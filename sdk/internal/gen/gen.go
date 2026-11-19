@@ -459,7 +459,7 @@ func (s *Schema) generatedBy() string {
 func (s *Schema) Messages() ([]byte, error) {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "// %s\n\n", s.generatedBy())
-	out.WriteString("// Package v1 is the versioned wire contract for millivolt plugin ABI v1.\n")
+	fmt.Fprintf(&out, "// Package v1 is the versioned wire contract for millivolt plugin ABI %s.\n", s.ABI)
 	out.WriteString("//\n")
 	out.WriteString("// The types and bounds here are generated from schema.json, the canonical\n")
 	out.WriteString("// ABI owner. Host and guest adapters encode exactly these JSON field names.\n")
@@ -518,7 +518,7 @@ func (s *Schema) Contract() ([]byte, error) {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "<!-- %s -->\n\n", s.generatedBy())
 	fmt.Fprintf(&out, "# %s\n\n", s.Title)
-	out.WriteString("ABI v1 is deliberately narrow. A guest receives redacted event metadata and\n")
+	fmt.Fprintf(&out, "ABI %s is deliberately narrow. A guest receives redacted event metadata and\n", s.ABI)
 	out.WriteString("may emit bounded observations and declarations. It cannot read bodies, reach\n")
 	out.WriteString("the operator plane, or rewrite traffic.\n\n")
 	out.WriteString("## Wire format\n\n")
@@ -538,6 +538,10 @@ func (s *Schema) Contract() ([]byte, error) {
 		fmt.Fprintf(&out, "| `%s` | %s |\n", export.Name, export.Purpose)
 	}
 	out.WriteString("\nA nonzero return from any export is a guest failure. The host records it and\n")
+	// The standalone contract renderer works outside the repository, so it
+	// cannot read cmd/pluginpkg/build.go; this token is contract-pinned to
+	// the producer's GuestBuildMode owner by TestSkillBuildModeMatchesProducer
+	// (the in-repo skill references derive it directly, R3-C8).
 	out.WriteString("does not retry the event. Go guests build with `-buildmode=c-shared` so the\n")
 	out.WriteString("runtime initializes through `_initialize` without exiting the module.\n\n")
 	out.WriteString("## Host imports and capabilities\n\n")
@@ -593,14 +597,14 @@ func (s *Schema) Contract() ([]byte, error) {
 	out.WriteString("request's own provider credential, and only to that provider's exact\n")
 	out.WriteString("host[:port]. Credential values never enter guest memory, logs or descriptors;\n")
 	out.WriteString("fetch errors are static class strings, never the expanded URL.\n\n")
-	out.WriteString("## Non-goals for v1\n\n")
+	fmt.Fprintf(&out, "## Non-goals for %s\n\n", s.ABI)
 	out.WriteString("- Request or response body access (including opt-in previews).\n")
 	out.WriteString("- Config views or operator commands: the host exposes no config to guests.\n")
 	out.WriteString("- Direct network, filesystem or environment access from the guest.\n")
 	out.WriteString("- Guest-supplied HTML, JavaScript or CSS.\n")
 	out.WriteString("- Request-path mutation. Guests observe; they do not rewrite traffic.\n\n")
 	out.WriteString("## Versioning\n\n")
-	out.WriteString("A manifest declares `abi: \"v1\"` and `min_millivolt`. The producer\n")
+	fmt.Fprintf(&out, "A manifest declares `abi: %q` and `min_millivolt`. The producer\n", s.ABI)
 	out.WriteString("(`cmd/pluginpkg`) stamps `min_millivolt` from the repository VERSION at\n")
 	out.WriteString("packaging time; authors never hand-write a floor. The host refuses a module\n")
 	out.WriteString("whose floor exceeds the running release at every load, install and update\n")
