@@ -21,7 +21,8 @@ import unittest
 from pathlib import Path
 
 from ..support import ROOT
-from .workflows_support import shell_declaration
+from .workflows_jobs import GATE_STEP_COMMANDS
+from .workflows_support import missing_commands, shell_declaration, shell_function
 
 DEV_SH = ROOT / "scripts" / "dev.sh"
 PROMOTE_SH = ROOT / "scripts" / "promote.sh"
@@ -58,6 +59,24 @@ def run_bash(script, *args):
         capture_output=True, text=True, timeout=30, check=False)
 
 
+def promote_gate_commands():
+    """The local push gate runs CI's unit-job commands, derived from the one
+    CI-side owner so a new unit command cannot drift past the local gate."""
+    unit = next(commands for job, _, commands in GATE_STEP_COMMANDS if job == "unit")
+    return tuple(command.removeprefix("bash ") for command in unit)
+
+
+def promote_gate_errors(text):
+    """Pin promote.sh gate() to the CI unit command list (R2-C3)."""
+    gate = shell_function(text, "gate")
+    if not gate:
+        return ["promote.sh no longer declares gate()"]
+    missing = missing_commands(gate, promote_gate_commands())
+    if missing:
+        return ["promote.sh gate() is missing command lines: " + ", ".join(missing)]
+    return []
+
+
 @unittest.skipUnless(shutil.which("bash"), "bash is required to drive the dev lifecycle owners")
 class PromotionGuardTests(unittest.TestCase):
     """The promotion rule is enforced before the push gate, not after a PR opens."""
@@ -70,6 +89,18 @@ class PromotionGuardTests(unittest.TestCase):
         self.assertIn("scripts/promote.sh sync", promote)
         self.assertIn('git push origin HEAD:testing', promote)
         self.assertNotIn("HEAD:main", promote)
+
+    def test_push_gate_runs_the_ci_unit_commands(self):
+        """The local gate must run the same jobs CI's unit job runs, or a
+        demos-red tree pushes green locally and reddens only after the push
+        (R2-C3). The command list derives from the CI-side pin."""
+        promote = PROMOTE_SH.read_text(encoding="utf-8")
+        self.assertEqual(promote_gate_errors(promote), [])
+        # Mutation proof, mirroring the CI-side drop-the-demos mutation:
+        # removing the demos leg from gate() must redden the pin.
+        mutated = re.sub(r"(?m)^[ \t]*scripts/check\.sh demos[ \t]*\n", "", promote)
+        self.assertNotEqual(mutated, promote, "the demos leg is not a gate() command line")
+        self.assertNotEqual(promote_gate_errors(mutated), [])
 
 
 class InstanceIdentityTests(unittest.TestCase):

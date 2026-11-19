@@ -16,7 +16,7 @@ usage: scripts/promote.sh [check|sync|gate|push]
 
   check  verify that origin/main is an ancestor of the current branch tip
   sync   fetch origin and merge origin/main into the current branch
-  gate   check, then run the local push gate (scripts/check.sh)
+  gate   check, then run the local push gate (scripts/check.sh and demos)
   push   gate, then push the current testing tip to origin/testing
 EOF
 }
@@ -62,8 +62,11 @@ sync() {
 }
 
 gate() {
+  # The local push gate runs the same commands CI's unit job runs; the
+  # dev_scripts suite pins the parity against the workflow gate owner.
   check
   scripts/check.sh
+  scripts/check.sh demos
 }
 
 push() {
