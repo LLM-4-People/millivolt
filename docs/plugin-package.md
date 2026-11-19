@@ -1,0 +1,203 @@
+# Plugin package contract
+
+A millivolt plugin is distributed as exactly one archive file with a `.mvplugin`
+suffix. The archive is the installable unit, the stored active artifact and the
+update artifact. Core reads the manifest and module from the archive; it never
+extracts a plugin tree into the plugin directory.
+
+The [plugin system](plugin-system.md) owns the runtime contract; this page owns
+the package, trust, install, update and rollback rules. The producer
+([cmd/pluginpkg](../cmd/pluginpkg/main.go)) is the one tool that builds, signs,
+packages and verifies an archive; authors do not hand-assemble ZIP files.
+
+## Archive format
+
+A `.mvplugin` file is a ZIP archive with these exact entries:
+
+```text
+manifest.json
+module.wasm
+LICENSE        optional, informational only
+README.md      optional, informational only
+```
+
+Rules:
+
+- `manifest.json` and `module.wasm` are required.
+- No other entries are accepted; there is no `ui.json` in this contract.
+- Entry names are exact and case-sensitive.
+- Directories, symlinks, absolute paths, `..`, backslashes and duplicate names
+  are refused.
+- `LICENSE` and `README.md` are never loaded by the runtime.
+- The producer writes a deterministic archive: fixed entry order, the ZIP epoch
+  timestamp and fixed modes, so identical inputs produce identical bytes.
+
+The manifest fields are `id`, `version`, `abi`, `min_millivolt`, `capabilities`,
+`module`, `module_sha256`, `license`, and optional `signer` and `signature`. A
+manifest with an unknown field, a duplicate key, trailing JSON, an unknown
+capability or an ABI other than `v1` is refused. The digest, signature and
+`min_millivolt` floor are producer output, never hand-written.
+
+## Bounds
+
+These are internal guardrails, not operator tunables:
+
+| Item | Limit |
+| --- | --- |
+| Archive file | 32 MiB |
+| Uncompressed `module.wasm` | 16 MiB |
+| Archive entries | 8 |
+| Manifest | 16 KiB |
+| Active plugins | 16, shared with legacy `.wasm` pairs |
+| Inbox entries scanned | 16 |
+| Previous archives per plugin | 1 |
+| Trust keys | 64 |
+| Digest pins | 64 |
+
+The archive reader refuses as soon as a bound is exceeded; it never continues
+past a failed limit check, and each entry is size-capped before and during the
+read so a lying central directory cannot force an over-cap allocation.
+
+## Names and digests
+
+The active installed filename is `<plugin-id>.mvplugin`. The one retained
+rollback artifact is `<plugin-id>.mvplugin.prev`. A distributed archive may carry
+a version in its filename; after install the active copy is stored under the
+stable plugin id name.
+
+Integrity uses two digests:
+
+1. `manifest.json:module_sha256` covers the bytes of `module.wasm`.
+2. The lock file pins the SHA-256 of the whole active `.mvplugin` archive.
+
+The Ed25519 manifest signature covers a fixed payload: `id`, `version`, `abi`,
+`min_millivolt`, `module`, `module_sha256`, the comma-joined capabilities and
+`license`, newline-separated. It does not cover ZIP metadata or the optional
+informational files; the archive pin covers those bytes at rest and at boot.
+
+A rule pack uses a domain-separated sidecar signature instead: the payload is
+`millivolt-rulepack:<filename>:<sha256 of the pack bytes>`, stored beside the pack
+as `<filename>.sig`. A module signature can never be replayed as a pack
+signature, and the filename binds a signature to one exact file.
+
+## Trust policy
+
+- Local unsigned development installs are allowed only while `plugin_trust_file`
+  is empty.
+- When `plugin_trust_file` is configured, every archive must carry a valid signer
+  and signature, and every rule pack a valid sidecar signature.
+- Remote installs always require `plugin_trust_file` and a valid signature.
+- A pin changes only through a verified install, update, rollback or explicit pin
+  operation.
+- An invalid signature, module digest or archive pin refuses the archive before
+  instantiation.
+
+The trust file is bounded JSON keyed by signer id:
+
+```json
+{"keys": [{"id": "release", "ed25519_public": "<64 lowercase hex>"}]}
+```
+
+The producer's stdout summary carries `ed25519_public` for this file. Trust files
+carry public keys only; never commit a private signing key.
+
+## Install sources
+
+Installation accepts one source at a time:
+
+1. one `.mvplugin` file uploaded through the operator-gated management route;
+2. one `.mvplugin` file placed in the optional inbox directory, then scanned on
+   demand;
+3. a GitHub release reference.
+
+Accepted GitHub forms:
+
+```text
+github:owner/repo@vX.Y.Z
+github:owner/repo@latest
+https://github.com/owner/repo/releases/download/<tag>/<asset>.mvplugin
+```
+
+Refused forms: branch names (including `main` and `master`), raw or blob URLs,
+non-GitHub hosts, HTTP URLs, userinfo, query strings and fragments. The GitHub
+API and asset CDN hosts are allowlisted; signed CDN redirects with query
+parameters are accepted only on those asset hosts, and every redirect hop is
+checked against the same host policy. Downloads are bounded by time and size and
+never shell out to `git`, `curl` or a package manager. This repository hosts no
+demo releases; an operator publishes their own signed release.
+
+## Restart model
+
+Install, update and rollback validate and stage files first; they never swap a
+running WASM instance. Every successful mutation reports `restart_required:
+true`. The next boot loads the active archive under the normal trust and pin
+checks. Plugin changes remain boot-bound.
+
+## Update contract
+
+An update is a verified replacement of one active archive. A candidate must:
+
+- have the same plugin `id` as the installed plugin;
+- have a higher semantic version, unless a downgrade is explicitly allowed;
+- declare ABI `v1`;
+- declare `min_millivolt` no newer than the running millivolt version;
+- carry a valid signature under the effective trust policy;
+- match its own `module_sha256`;
+- pass every archive, manifest and capability check used by install.
+
+Version comparison uses the canonical release owner and normalizes an optional
+leading `v` in a release tag. Adding a capability is a privilege change: the
+update reports added and removed capabilities and is refused without explicit
+operator confirmation when capabilities are added. Removing capabilities is
+reported but does not block.
+
+The commit order is crash-consistent: stage the current bytes into the previous
+slot, replace the active archive through the atomic rename-over owner, then
+commit the lock document. A failed commit restores the active and previous
+archives and surfaces every restore failure. At most one previous archive is
+retained.
+
+## Rollback and boot recovery
+
+Rollback restores the recorded `.prev` archive after verifying its digest,
+signature and version floor, and verifies the active archive too. The rolled-from
+version becomes the new previous archive, so the action stays reversible. A
+tampered or untrusted archive on either side refuses the rollback. Rollback and
+update consult the managed install record; a boot-placed module without an install
+record is refused honestly as not installed.
+
+On boot, if the active archive fails validation and a recorded previous archive
+exists, core may promote the previous archive only when it passes the same
+package, install-state, signature and version-floor checks. The recovery is
+logged prominently and surfaced in the plugin status. `plugin_boot_recovery`
+defaults on; setting it false fails boot closed so the operator can inspect the
+invalid archive. An invalid previous archive is never promoted, and recovery
+never bypasses trust.
+
+## Management surface
+
+`GET /admin/plugins` is the status surface; `POST /admin/plugins` accepts the
+global `{"action":"verify"}` and `{"action":"pin"}` actions. The distribution
+routes are:
+
+```text
+POST /admin/plugins/install
+POST /admin/plugins/uninstall
+GET  /admin/plugins/updates/check?id=<plugin>
+POST /admin/plugins/update
+POST /admin/plugins/rollback
+```
+
+Install accepts a multipart file, a JSON `source`, or JSON
+`{"action":"install_inbox"}`. The inbox action scans at most 16 entries, refuses
+symlinks and non-regular files, and leaves invalid archives in place with a
+per-file failure report. The other routes use bounded JSON. Every route inherits
+the `/admin/` operator gate, and no route accepts plugin-supplied HTML,
+JavaScript or CSS. [Routes](routes.md) documents each method and confirmation.
+
+## Non-goals
+
+This contract does not add plugin-controlled UI components or actions, hot
+swapping of WASM modules, automatic background updates, arbitrary package
+registries, sidecar guests, ABI `v2`, or extraction of archive contents into
+loose files. Those require separate decisions and their own threat models.

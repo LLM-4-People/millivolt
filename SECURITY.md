@@ -55,6 +55,88 @@ arbitrary text: request/response bodies, URLs, error messages, model names or
 user-supplied labels can contain sensitive data. Preview capture and Debug
 capture are opt-in, but enabling them can persist that data.
 
+## Plugin platform
+
+The optional plugin platform keeps the one operator identity. It adds sandboxed
+observation and a narrowing of the operator credential for MCP clients, not a
+second identity or per-user accounts. The platform is deny by default and
+boot-bound; see the [plugin ecosystem](docs/plugin-ecosystem.md) and
+[operations](docs/operations.md).
+
+### Scoped plugin credentials
+
+A scoped plugin credential is a narrowing of the operator token for an MCP
+client, not a user account. The credential file stores SHA-256 digests and
+capability scopes, never raw tokens, so a settings backup cannot export a usable
+credential. It is loaded once at boot (restart to apply), holds at most 64
+entries, and admits only the closed capability vocabulary: `read:metrics`,
+`read:records`, `read:audit`, `read:config`, `control:pause`, `control:audit`,
+`admin:config`, `admin:history`. An unknown capability is a load error, never a
+silently ignored string.
+
+A scoped credential is accepted as a Bearer only on `/mcp` and on the transport's
+unforgeable context-marked internal calls. It never mints a session cookie and
+never reaches the dashboard plane (403). Unmapped routes or methods and missing
+capabilities are 403; spoofed internal headers are ignored. The tool surface is
+the derived granted tools plus the three local docs registrations; the full
+operator surface stays 25 tools.
+
+Scoped admission is lockout-neutral: it neither clears nor burns the operator
+brute-force budget. A locked-out IP is denied the operator plane while scoped
+`/mcp` keeps working; only a correct operator credential or session clears the
+history. The single-entry server cache keys on the credential plus its scope set,
+so alternating callers rebuild it; correctness holds under any alternation.
+
+### Plugin trust and packages
+
+Plugin manifests and rule packs are signed with Ed25519. With a configured
+`plugin_trust_file`, every manifest needs a valid signer and signature and every
+rule pack a valid sidecar signature bound to its exact bytes; remote installs
+always require trust. With no trust file, unsigned development manifests and
+packs load: this is local experimentation mode, not a production boundary.
+Digest pins (`plugin_lock_file`) bind the active archive bytes at rest and at
+boot. A bad manifest, signature, pin, digest, export or version floor fails the
+whole boot rather than loading a partial set.
+
+### Fetch boundary
+
+The generic `http:fetch` capability is deny by default. The host enforces HTTPS
+only, an exact `host[:port]` operator allowlist (`plugin_http_allow_hosts`), no
+redirects, GET only, bounded timeouts and response caps, and static error classes
+that never echo the expanded URL or a credential value. A fetch URL may expand
+`${env:NAME}` placeholders only for the operator credential family
+`MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>`; every other name, including the operator
+token, is refused before any lookup. The reserved credential id `request`
+attaches the tracked request's own provider credential, and only to that
+provider's exact host. Credential values never enter guest memory, logs or
+descriptors.
+
+### WASM sandbox
+
+Guests run in an embedded wazero runtime with no filesystem, network, environment
+or arguments; the ABI host imports are the only I/O. Linear memory is capped at
+8 MiB per guest, calls are serialized per instance and bounded by a context
+deadline, and shutdown is drain-aware. Record delivery is a bounded nonblocking
+queue off the request path: a full queue drops and counts events instead of
+blocking inference. Guest output is bounded escaped data rendered by core; a
+guest never supplies HTML, CSS or JavaScript.
+
+### Honest residuals
+
+- An allowlisted host sees the credential a fetch forwards to it. The allowlist
+  is a reachability control, not a credential guarantee; list only hosts a plugin
+  should reach.
+- A credential embedded in a fetch URL through the environment family lands in
+  the destination host's own logs. That is the operator's explicit choice when
+  declaring the value and the URL shape.
+- The request credential is captured when the event is enqueued. An OAuth token
+  rotated mid-request is not reflected in the carrier, so a stale key fails the
+  fetch fail-open; the guest sees an error class, not a refreshed credential.
+- Boot fail-closed couples availability to plugin bytes: an invalid active
+  archive with no verified previous archive fails boot. `plugin_boot_recovery`
+  (default on) is the operator's recovery toggle; setting it false fails boot
+  closed so the invalid archive can be inspected.
+
 ## Client identity is a claim, not an authentication
 
 `X-Proxy-Client` (and the classified client derived from SDK and user-agent
@@ -161,11 +243,12 @@ records triage rationale and does not dismiss any alert automatically.
 
 ## Scope
 
-In scope: the proxy, dashboard, MCP server, container image, and repository
-automation. Out of scope: findings that require a compromised host, an operator
-who already holds the credential, a misconfigured ingress, or a third-party
-provider. A report that depends on the documented trusted-operator boundary must
-show how that boundary is crossed.
+In scope: the proxy, dashboard, MCP server, the optional plugin platform (host,
+SDK and producer), container image, and repository automation. Out of scope:
+findings that require a compromised host, an operator who already holds the
+credential, a misconfigured ingress, or a third-party provider. A report that
+depends on the documented trusted-operator boundary must show how that boundary
+is crossed.
 
 ## Safe harbor
 

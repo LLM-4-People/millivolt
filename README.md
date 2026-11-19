@@ -32,9 +32,22 @@ only when you ask.
 - **Control.** Pause, throttle, capture, export and storm protection from one
   operator console. The same plane is available as 25 MCP tools.
 
-**millivolt stays a relay, not a platform.** No separate provider registry, no
-API-key vault, no user accounts. One Go binary. One dashboard. One operator or
-a small team.
+**millivolt stays a relay, not a platform.** No separate provider registry
+service, no API-key vault, no user accounts, no multi-tenancy. One Go binary.
+One dashboard. One operator or a small team.
+
+Optional operator-installed plugins extend observation, not control: signed,
+sandboxed WASM modules read redacted request events after recording, emit
+bounded metrics and declarative dashboard panels, and may fetch only
+operator-allowlisted HTTPS hosts. Plugins observe; they never rewrite traffic.
+See the [plugin ecosystem](docs/plugin-ecosystem.md).
+
+A plugin fetch carries the request's own provider credential only to that
+request's own provider host, or an operator-declared environment credential;
+millivolt keeps no key vault. Scoped plugin credentials are digest-only
+narrowings of the operator token for MCP clients, not user accounts. Rule packs
+are the traffic-affecting exception: declarative config fragments under the same
+signature trust policy as modules.
 
 [![Checks and images](https://github.com/LLM-4-People/millivolt/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/LLM-4-People/millivolt/actions/workflows/check.yml?query=branch%3Amain)
 
@@ -222,6 +235,7 @@ system, or a compliance audit log.
 | **Accounting** | Best-effort, not a guarantee. Sustained overload can drop records even when inference succeeds. Backups, capacity, and storage drops are covered in [storage and accounting](docs/operations.md#storage-and-accounting). |
 | **Relay contract** | Transparent by default, not byte-for-byte or exactly-once. Normal paths preserve content, with documented exceptions. See [protocol](docs/protocol.md). |
 | **Billing and compliance** | Not an invoice or audit log. Cost is provider-reported; this is not an independent billing system or a complete compliance record. |
+| **Plugins** | Optional sandboxed observers, not a second platform. They read redacted events and declare bounded panels; they never rewrite traffic. Rule packs contribute traffic-affecting config under the same trust policy as modules. See [plugin ecosystem](docs/plugin-ecosystem.md). |
 | **Portability** | Linux is the only supported target. See [containers](docs/containers.md#containers). |
 
 ---
@@ -269,7 +283,8 @@ vulnerabilities.
 | `03` | [Operations](docs/operations.md) · [operator CLI](docs/cli.md) · [performance](docs/performance.md) · [reverse proxy](docs/reverse-proxy.md) | Day-to-day operation and measurements |
 | `04` | [MCP server](docs/mcp.md) | The 25-tool operator API |
 | `05` | [Architecture](docs/architecture.md) | Ownership and invariants |
-| `06` | [Contributing](CONTRIBUTING.md) · [support](SUPPORT.md) · [security](SECURITY.md) | Development, help, reporting |
+| `06` | [Plugin ecosystem](docs/plugin-ecosystem.md) · [authoring](docs/plugin-authoring.md) | Optional observer plugins, packages, trust |
+| `07` | [Contributing](CONTRIBUTING.md) · [support](SUPPORT.md) · [security](SECURITY.md) | Development, help, reporting |
 
 Every published page has a Markdown twin. The [docs site](https://millivolt.llm4people.dev/)
 also serves [`llms.txt`](https://millivolt.llm4people.dev/llms.txt),

@@ -31,6 +31,9 @@ that matches what you need to do.
 | Upgrade or restart | [Versions and images](containers.md#versions-and-images), [reload, restart and shutdown](containers.md#reload-restart-and-shutdown) |
 | Integrate a client or translate between protocols | [Protocol](protocol.md), [adapters](adapters.md) |
 | Drive the operator plane from an LLM | [MCP server](mcp.md) |
+| Install, update or roll back an observer plugin | [Plugin ecosystem](plugin-ecosystem.md), [operations](operations.md) |
+| Author or package a plugin | [Author a plugin](plugin-authoring.md), [package contract](plugin-package.md) |
+| Understand the plugin runtime and trust model | [Plugin system](plugin-system.md), [security](../SECURITY.md) |
 | Read or search the docs from an LLM | [llms.txt](https://millivolt.llm4people.dev/llms.txt), [docs.json](https://millivolt.llm4people.dev/docs.json), [MCP server](mcp.md#tools) |
 | Drive it from a terminal | [Operator CLI](cli.md) |
 | Contribute a change | [Contributing](../CONTRIBUTING.md), [architecture](architecture.md), [support](../SUPPORT.md) |
