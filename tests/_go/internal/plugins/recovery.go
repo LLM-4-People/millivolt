@@ -364,3 +364,86 @@ func TestBootRecoveryRequiresLockFile(t *testing.T) {
 		t.Fatalf("recovery without a lock path = %v, want the refusal", err)
 	}
 }
+
+// TestBootRecoveryCommitFailureRemovesCreatedFile is the R2-C9 regression,
+// unreadable-active arm: recovery wrote the previous bytes over an active
+// archive it could not read, so there are no current bytes to restore. A
+// failed lock commit must remove the file it just created, exactly like
+// restoreArchive's had=false contract, instead of leaving it behind.
+func TestBootRecoveryCommitFailureRemovesCreatedFile(t *testing.T) {
+	dir, lockPath, trust, prevRaw, _ := recoveryFixture(t)
+	if err := os.Chmod(filepath.Join(dir, "fixture.mvplugin"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Relocate the lock document, then make its directory read-only: the
+	// archive write lands in the writable plugin dir, the lock commit fails.
+	lockDir := t.TempDir()
+	movedLock := filepath.Join(lockDir, "plugins.lock.json")
+	if err := locks.Save(movedLock); err != nil {
+		t.Fatal(err)
+	}
+	refuseCommitByPermissions(t, lockDir)
+	r := newTestRuntime(t)
+	r.SetLockPath(movedLock)
+	r.SetBootRecovery(true)
+	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err == nil {
+		t.Fatal("expected the lock commit failure")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "fixture.mvplugin")); !os.IsNotExist(err) {
+		t.Fatalf("created archive survived the failed commit: %v", err)
+	}
+	prev, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil || string(prev) != string(prevRaw) {
+		t.Fatalf("previous archive touched by the failed commit: %v", err)
+	}
+}
+
+// TestBootRecoveryCommitFailureNamesRestoreFailure is the R2-C9 regression,
+// double-fault arm: the lock commit fails AND the restore fails. The returned
+// error must name the restore failure (a half-restored directory is never a
+// clean refusal), through the same restoreArchive/commitFailure owners every
+// other mutation uses. The injection is deterministic and non-root: the
+// plugin dir is read-only, the active archive is a symlink into a writable
+// sibling with an unreadable target (the atomic write resolves the link and
+// lands; the current read fails), and the lock document stays in the
+// read-only dir, so both the commit and the created-file removal fail.
+func TestBootRecoveryCommitFailureNamesRestoreFailure(t *testing.T) {
+	dir, lockPath, trust, prevRaw, activeRaw := recoveryFixture(t)
+	writable := t.TempDir()
+	target := filepath.Join(writable, "fixture.mvplugin")
+	if err := os.WriteFile(target, activeRaw[:len(activeRaw)-10], 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "fixture.mvplugin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "fixture.mvplugin")); err != nil {
+		t.Fatal(err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuseCommitByPermissions(t, dir)
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	r.SetBootRecovery(true)
+	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
+	if err == nil || !strings.Contains(err.Error(), "restore failed") {
+		t.Fatalf("double fault = %v, want the restore failure named in the error", err)
+	}
+	// The created bytes survived the failed removal: the half-restored state
+	// is surfaced by the error, not hidden by a clean refusal. The atomic
+	// write preserved the unreadable target's mode, so open it up to read.
+	if err := os.Chmod(target, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	healed, readErr := os.ReadFile(target)
+	if readErr != nil || string(healed) != string(prevRaw) {
+		t.Fatalf("created archive bytes wrong after the double fault: %v", readErr)
+	}
+}

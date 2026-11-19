@@ -295,8 +295,10 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 // (shape, install-state identity, pin, signature and version floor) before
 // anything is written. The active file is replaced through the one
 // atomic rename-over owner, then the lock document commits; a failed lock
-// commit restores the active file, and the previous archive is removed only
-// after the commit, so a crash at any point leaves a recoverable state.
+// commit restores the active file (or removes the created one when the
+// active was unreadable) through the shared restore owner and surfaces every
+// restore failure, and the previous archive is removed only after the
+// commit, so a crash at any point leaves a recoverable state.
 func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *Trust, locks *Locks) (*Package, error) {
 	// Recovery mutates the active archive and the lock document, so it takes
 	// the same process-wide mutation fence as every operator mutation.
@@ -345,12 +347,7 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 		return nil, err
 	}
 	if err := next.Save(r.lockPath); err != nil {
-		if currentErr == nil {
-			if restoreErr := atomicfile.WriteFile(activePath, currentRaw, 0o600); restoreErr != nil {
-				logging.Printf("", "plugins: recovery restore of %s failed: %v", name, restoreErr)
-			}
-		}
-		return nil, err
+		return nil, commitFailure(err, restoreArchive(activePath, currentRaw, currentErr == nil))
 	}
 	// Post-commit cleanup: a failed removal is a warning, never an error for
 	// a mutation that already committed (R1-35).

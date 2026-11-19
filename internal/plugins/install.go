@@ -127,11 +127,7 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 		return InstallReport{}, err
 	}
 	if err := next.Save(lockPath); err != nil {
-		if rmErr := os.Remove(active); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			logging.Printf("", "plugins: install rollback of %s failed: %v", archiveName, rmErr)
-			return InstallReport{}, fmt.Errorf("%w; removing the staged archive failed: %v", err, rmErr)
-		}
-		return InstallReport{}, err
+		return InstallReport{}, commitFailure(err, restoreArchive(active, nil, false))
 	}
 	return InstallReport{
 		ID:              id,
