@@ -133,10 +133,12 @@ module.exports = async function pluginsView(H) {
   // chain (R2-C18, V2-1): a control is enabled exactly when every config gate
   // on its route passes, including the core refusals the handler guards do
   // not name. Update and Rollback refuse empty storage, InstallSource and
-  // Update refuse unconfigured trust, Pin needs the dir on top of the
-  // handler's lock gate, and Verify accepts an empty dir with an empty ok
-  // report. Each row is one documented config state and the disabled set must
-  // match exactly, so an over-disabling mirror reddens too. ----
+  // Update refuse unconfigured trust, Pin needs the boot-bound enabled gate
+  // (the runtime exists only when plugins_enabled was true at boot) plus the
+  // dir on top of the handler's lock gate, and Verify accepts an empty dir
+  // with an empty ok report. Each row is one documented config state and the
+  // disabled set must match exactly, so an over-disabling mirror reddens
+  // too. ----
   {
     const control = (sd, action) => sd.querySelector(`[data-operator="${action}"]`);
     const actions = ['plugin-check', 'plugin-install-source', 'plugin-inbox', 'plugin-upload',
@@ -152,6 +154,11 @@ module.exports = async function pluginsView(H) {
       { name: 'downloads disabled', config: { downloads_enabled: false }, disabled: ['plugin-check', 'plugin-install-source'] },
       { name: 'trust unconfigured', config: { trust_configured: false }, disabled: ['plugin-check', 'plugin-install-source'] },
       { name: 'inbox unconfigured', config: { inbox_dir: '' }, disabled: ['plugin-inbox'] },
+      // The boot-bound runtime-existence gate (R3-C4): with the platform
+      // disabled but storage configured, only Pin refuses (the boot left the
+      // runtime nil); every package-level action stays available. The exact
+      // set reddens over-disabling too.
+      { name: 'platform disabled', config: { enabled: false }, disabled: ['plugin-pin'] },
     ];
     for (const row of rows) {
       const state = { doc: pluginDocFixture({ config: row.config }) };

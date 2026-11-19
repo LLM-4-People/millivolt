@@ -318,6 +318,20 @@ func TestAdminPluginsPinRequiresLockFile(t *testing.T) {
 	}
 }
 
+// TestAdminPluginsPinNilRuntimeRefuses pins the server-side fact the R3-C4
+// availability mirror reflects: with the platform disabled the boot leaves
+// the runtime nil, and Pin refuses through the nil arm even when dir and
+// lock file are configured. The dashboard disables plugin-pin on the
+// boot-bound enabled gate instead of offering a button into this refusal.
+func TestAdminPluginsPinNilRuntimeRefuses(t *testing.T) {
+	cfg := pluginDirConfig(t)
+	rec := httptest.NewRecorder()
+	handlePlugins(nil, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "plugin dir is required") {
+		t.Fatalf("nil-runtime pin with configured storage: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestAdminPluginInstallUploadAndUninstall(t *testing.T) {
 	cfg := pluginDirConfig(t)
 

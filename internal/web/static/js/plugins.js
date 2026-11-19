@@ -369,8 +369,10 @@ function syncPluginControls() {
   // install-mode dispatch, the core Update and Rollback refuse empty storage
   // as well, the remote check, remote install and update require downloads
   // plus the boot-loaded trust policy's configured fact (trust_configured in
-  // the document), Pin adds the core dir gate to the handler's lock gate, and
-  // Verify accepts an empty dir with an empty ok report. Filesystem and
+  // the document), Pin adds the boot-bound runtime-existence gate (enabled
+  // mirrors plugins_enabled at boot; a disabled platform leaves the runtime
+  // nil and Pin refuses) and the core dir gate to the handler's lock gate,
+  // and Verify accepts an empty dir with an empty ok report. Filesystem and
   // content state (inbox contents, installed ids, signatures, network) remain
   // honest server refusals the document cannot carry.
   const storageReady = !!cfg.dir && !!cfg.lock_file;
@@ -382,7 +384,7 @@ function syncPluginControls() {
     else if (action === 'plugin-install-source' || action === 'plugin-update') unavailable = !remoteReady || !storageReady;
     else if (action === 'plugin-inbox') unavailable = !cfg.inbox_dir || !storageReady;
     else if (action === 'plugin-upload' || action === 'plugin-uninstall' || action === 'plugin-rollback') unavailable = !storageReady;
-    else if (action === 'plugin-pin') unavailable = !cfg.lock_file || !cfg.dir;
+    else if (action === 'plugin-pin') unavailable = !cfg.enabled || !cfg.lock_file || !cfg.dir;
     btn.disabled = busy || unavailable;
   });
   if (!busy) {
