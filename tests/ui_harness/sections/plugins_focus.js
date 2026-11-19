@@ -11,7 +11,9 @@
 // control's stable identity before toggling and restores it once the controls
 // settle enabled - success and rejection, dialog and non-dialog - while the
 // cancel path, an unchanged tick and focus the operator moved elsewhere stay
-// intact.
+// intact. The identity covers keyed controls and the static install-form
+// triggers (Upload, Install, Scan inbox), which carry no id or focus key and
+// are captured through their unique data-operator identity.
 const { pluginDocFixture, neutralModule, pluginControlsReady, postsTo } = require('../plugin_fixtures');
 
 // emulateBusyBlur reproduces Chromium's async focus-update step for the disable
@@ -96,6 +98,106 @@ module.exports = async function pluginsFocus(H) {
         sd.activeElement === trigger);
       check('the rejection is still surfaced to the operator',
         sd.getElementById('toast').textContent.includes('verification refused'));
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- static upload trigger, success: the operator identity fallback ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins/install': { id: 'example-plugin', version: '1.1.0', restart_required: true } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const input = sd.getElementById('plugin-file');
+      const file = new sw.File(['package-bytes'], 'example.mvplugin', { type: 'application/octet-stream' });
+      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+      const trigger = sd.querySelector('[data-operator="plugin-upload"]');
+      const key = sw.plugFocusKey(trigger);
+      check('the unkeyed upload trigger captures a unique operator selector',
+        !!key && sd.querySelectorAll(key).length === 1 && sd.querySelector(key) === trigger);
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      check('the busy gate disables the focused upload trigger', trigger.disabled === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false &&
+        sd.getElementById('plugin-status').textContent.includes('Installed'));
+      check('focus returns to the static upload trigger after a successful mutation',
+        sd.activeElement === trigger);
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- static upload trigger, 400: focus returns after a rejection too ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, fail: { route: '/admin/plugins/install', status: 400, error: 'upload refused' } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const input = sd.getElementById('plugin-file');
+      const file = new sw.File(['package-bytes'], 'example.mvplugin', { type: 'application/octet-stream' });
+      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+      const trigger = sd.querySelector('[data-operator="plugin-upload"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false);
+      check('focus returns to the static upload trigger after a 400 rejection',
+        sd.activeElement === trigger);
+      check('the upload rejection is still surfaced to the operator',
+        sd.getElementById('toast').textContent.includes('upload refused'));
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- static install-source trigger, success ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins/install': { id: 'example-plugin', version: '1.1.0', restart_required: true } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      sd.getElementById('plugin-source').value = 'github:owner/repo@v1.1.0';
+      const trigger = sd.querySelector('[data-operator="plugin-install-source"]');
+      const key = sw.plugFocusKey(trigger);
+      check('the unkeyed install-source trigger captures a unique operator selector',
+        !!key && sd.querySelectorAll(key).length === 1 && sd.querySelector(key) === trigger);
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false &&
+        sd.getElementById('plugin-status').textContent.includes('Installed'));
+      check('focus returns to the static install-source trigger after a successful mutation',
+        sd.activeElement === trigger);
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- static inbox trigger, success ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins/install': { scanned: 1, installed: [
+      { id: 'example-plugin', version: '1.1.0', restart_required: true },
+    ], failed: [], restart_required: true } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-operator="plugin-inbox"]');
+      const key = sw.plugFocusKey(trigger);
+      check('the unkeyed inbox trigger captures a unique operator selector',
+        !!key && sd.querySelectorAll(key).length === 1 && sd.querySelector(key) === trigger);
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false &&
+        sd.getElementById('plugin-status').textContent.includes('Inbox scan'));
+      check('focus returns to the static inbox trigger after a successful mutation',
+        sd.activeElement === trigger);
     } finally { observer.disconnect(); sw.close(); }
   }
 

@@ -54,9 +54,16 @@ function applyPluginState(doc, revision = operatorState.plugins.revision) {
 }
 
 // plugFocusKey is the stable identity captureFocus/restoreFocus use across a
-// region rebuild: an explicit data-focus-key, else the control's id.
+// region rebuild: an explicit data-focus-key, else the delegated operator
+// identity (data-operator plus data-value when present), else the control's id.
+// The operator fallback covers the static install-form triggers, which carry
+// no key or id; keyed controls short-circuit before it.
 function plugFocusKey(el) {
   if (el.dataset && el.dataset.focusKey) return `[data-focus-key="${CSS.escape(el.dataset.focusKey)}"]`;
+  if (el.dataset && el.dataset.operator) {
+    const value = el.dataset.value === undefined ? '' : `[data-value="${CSS.escape(el.dataset.value)}"]`;
+    return `[data-operator="${CSS.escape(el.dataset.operator)}"]${value}`;
+  }
   return el.id ? '#' + CSS.escape(el.id) : null;
 }
 
