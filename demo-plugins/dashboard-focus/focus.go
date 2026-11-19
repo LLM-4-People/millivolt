@@ -20,12 +20,7 @@ const (
 	PanelID    = "dashboard-focus"
 	meterWidth = 6
 	maxRecent  = 10
-	maxList    = 5
 )
-
-// logSanitizer keeps guest log lines inside the raw-line contract even when
-// a tracked label carries control characters.
-var logSanitizer = strings.NewReplacer("\r", " ", "\n", " ")
 
 type totals struct {
 	Requests      int64
@@ -84,7 +79,7 @@ func (p *Plugin) Handle(event v1.Event) (*v1.Output, error) {
 	if p.host != nil {
 		p.host.EmitMetric("dashboard_focus_panels", float64(len(panels)))
 		if newKey != "" {
-			line := logSanitizer.Replace("focus: tracking " + newKey)
+			line := guest.CleanLogLine("focus: tracking " + newKey)
 			p.host.Log(guest.BoundText(line, v1.MaxLogBytes))
 		}
 	}
@@ -155,7 +150,7 @@ func (p *Plugin) snapshotLocked() (map[string]string, []v1.UIPanel) {
 	topModel := topKey(p.totals, p.order)
 	topClient := topCount(p.clients)
 	tps := sparkline(p.recentTPS)
-	modelList := compactList(p.order)
+	modelList := guest.CompactList(p.order, v1.MaxPanelDataValueBytes)
 	clientList := compactCounts(p.clients)
 	data := map[string]string{
 		"view":             "focus",
@@ -260,17 +255,6 @@ func topCount(counts map[string]int64) string {
 	return fmt.Sprintf("%s:%d", best, bestN)
 }
 
-func compactList(values []string) string {
-	if len(values) == 0 {
-		return "none"
-	}
-	items := append([]string(nil), values...)
-	if len(items) > maxList {
-		items = append(items[:maxList:maxList], fmt.Sprintf("+%d", len(values)-maxList))
-	}
-	return strings.Join(items, ", ")
-}
-
 func compactCounts(counts map[string]int64) string {
 	if len(counts) == 0 {
 		return "none"
@@ -285,9 +269,9 @@ func compactCounts(counts map[string]int64) string {
 		}
 		return counts[keys[i]] > counts[keys[j]]
 	})
-	items := make([]string, 0, maxList)
+	items := make([]string, 0, guest.MaxListItems)
 	for i, key := range keys {
-		if i >= maxList {
+		if i >= guest.MaxListItems {
 			break
 		}
 		items = append(items, fmt.Sprintf("%s:%d", key, counts[key]))

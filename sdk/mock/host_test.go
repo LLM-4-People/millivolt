@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	v1 "github.com/LLM-4-People/millivolt/sdk/abi/v1"
+	"github.com/LLM-4-People/millivolt/sdk/guest/go"
 )
 
 func TestCapabilityDenialsAreRecorded(t *testing.T) {
@@ -158,5 +159,20 @@ func TestOutputCapabilitySplit(t *testing.T) {
 	}
 	if len(overCap.Outputs()) != 0 {
 		t.Fatal("a refused output must not be recorded")
+	}
+}
+
+// TestCleanLogLineParity pins the guest-side sanitizer against the host
+// refusal set (B8 + F2): for every control byte the mock refuses, the
+// sanitized line is accepted, so a guest using guest.CleanLogLine cannot
+// produce a line the real host would deny.
+func TestCleanLogLineParity(t *testing.T) {
+	h := New("log")
+	for i := 0; i < len(guestControlBytes); i++ {
+		b := guestControlBytes[i]
+		line := guest.CleanLogLine("x" + string(rune(b)) + "y")
+		if !h.Log(line) {
+			t.Fatalf("sanitized line for control %#x was refused: %q", b, line)
+		}
 	}
 }

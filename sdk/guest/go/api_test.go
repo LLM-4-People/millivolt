@@ -121,3 +121,48 @@ func TestBoundText(t *testing.T) {
 		t.Fatalf("BoundText len = %d, want %d", len(got), v1.MaxPanelDataValueBytes)
 	}
 }
+
+// TestCleanLogLine pins the one guest-side log sanitizer (B8): every C0
+// control and DEL becomes a space, clean text is untouched, and the result
+// stays inside the raw-line contract the host enforces.
+func TestCleanLogLine(t *testing.T) {
+	for b := 0; b <= 0x7f; b++ {
+		if b >= 0x20 && b != 0x7f {
+			continue
+		}
+		got := CleanLogLine("x" + string(rune(b)) + "y")
+		if got != "x y" {
+			t.Fatalf("CleanLogLine(%#x) = %q, want %q", b, got, "x y")
+		}
+	}
+	if got := CleanLogLine("clean line"); got != "clean line" {
+		t.Fatalf("CleanLogLine clean = %q", got)
+	}
+	if got := CleanLogLine("héllo ▰"); got != "héllo ▰" {
+		t.Fatalf("CleanLogLine multibyte = %q", got)
+	}
+}
+
+// TestCompactList pins the shared compact-list owner (B8): empty renders
+// none, the overflow marker counts the remainder, and the byte bound cuts on
+// a rune boundary.
+func TestCompactList(t *testing.T) {
+	if got := CompactList(nil, v1.MaxPanelDataValueBytes); got != "none" {
+		t.Fatalf("CompactList empty = %q", got)
+	}
+	if got := CompactList([]string{"a", "b"}, v1.MaxPanelDataValueBytes); got != "a, b" {
+		t.Fatalf("CompactList short = %q", got)
+	}
+	values := []string{"m1", "m2", "m3", "m4", "m5", "m6", "m7"}
+	if got := CompactList(values, v1.MaxPanelDataValueBytes); got != "m1, m2, m3, m4, m5, +2" {
+		t.Fatalf("CompactList overflow = %q", got)
+	}
+	long := make([]string, MaxListItems+1)
+	for i := range long {
+		long[i] = strings.Repeat("x", 100)
+	}
+	got := CompactList(long, v1.MaxPanelDataValueBytes)
+	if len(got) > v1.MaxPanelDataValueBytes || !utf8.ValidString(got) {
+		t.Fatalf("CompactList bound = %d bytes, valid=%v", len(got), utf8.ValidString(got))
+	}
+}

@@ -29,17 +29,12 @@ const (
 	quotaURL              = "https://opencode.ai/zen/go/v1/usage"
 	quotaCredentialID     = "request"
 	quotaCredentialHeader = "Authorization"
-	maxList               = 5
 )
 
 // PluginVersion is stamped by cmd/pluginpkg from plugin.json through the
 // linker, so the manifest and the panel report one version owner. An
 // unstamped development build reports the dev sentinel honestly.
 var PluginVersion = "0.0.0-dev"
-
-// logSanitizer keeps guest log lines inside the raw-line contract even when
-// a tracked label carries control characters.
-var logSanitizer = strings.NewReplacer("\r", " ", "\n", " ")
 
 type zenUsageWindow struct {
 	Status   string  `json:"status"`
@@ -141,7 +136,7 @@ func (p *Plugin) Handle(event v1.Event) (*v1.Output, error) {
 			p.host.EmitMetric("plugin.opencode_limits.remaining", float64(total.LastRemaining))
 		}
 		if rateLimited {
-			line := logSanitizer.Replace(fmt.Sprintf("%s rate-limited on %s", rec.Provider, model))
+			line := guest.CleanLogLine(fmt.Sprintf("%s rate-limited on %s", rec.Provider, model))
 			p.host.Log(guest.BoundText(line, v1.MaxLogBytes))
 		}
 	}
@@ -303,7 +298,7 @@ func (p *Plugin) PanelData() map[string]string {
 		"remaining":      fmt.Sprintf("%d", remaining),
 		"last_model":     guest.BoundText(p.lastModel, v1.MaxPanelDataValueBytes),
 		"last_status":    status,
-		"model_list":     compactList(p.order),
+		"model_list":     guest.CompactList(p.order, v1.MaxPanelDataValueBytes),
 		"quota_status":   quotaStatus,
 		"rolling":        quotaFields("rolling", p.quota.Rolling),
 		"weekly":         quotaFields("weekly", p.quota.Weekly),
@@ -325,19 +320,6 @@ func (p *Plugin) PanelData() map[string]string {
 		data[name+"_left"] = strconv.FormatFloat(left, 'f', -1, 64)
 	}
 	return data
-}
-
-// compactList bounds the model list so the panel value stays inside the
-// descriptor cap regardless of how many models were observed.
-func compactList(values []string) string {
-	if len(values) == 0 {
-		return "none"
-	}
-	items := append([]string(nil), values...)
-	if len(items) > maxList {
-		items = append(items[:maxList:maxList], fmt.Sprintf("+%d", len(values)-maxList))
-	}
-	return guest.BoundText(strings.Join(items, ", "), v1.MaxPanelDataValueBytes)
 }
 
 // Totals returns a snapshot for tests and status reporting.

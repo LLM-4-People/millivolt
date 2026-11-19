@@ -7,6 +7,7 @@ package guest
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	v1 "github.com/LLM-4-People/millivolt/sdk/abi/v1"
@@ -119,4 +120,38 @@ func BoundText(s string, maxBytes int) string {
 		cut--
 	}
 	return s[:cut]
+}
+
+// CleanLogLine neutralizes every C0 control and DEL to a space so a guest
+// log line stays inside the ABI raw-line contract: the host refuses any
+// control character whole, and tracked labels can carry arbitrary bytes.
+// This is the one guest-side log sanitizer every demo and plugin reads (B8);
+// sdk/mock pins it against the host refusal set.
+func CleanLogLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// MaxListItems is the shared compact-list presentation bound: at most this
+// many entries, then a "+N" overflow marker. It is a presentation choice,
+// not an ABI wire cap; the descriptor byte bound still applies through
+// BoundText at the call site.
+const MaxListItems = 5
+
+// CompactList renders at most MaxListItems values joined by ", " with a "+N"
+// marker for the remainder, bounded to maxBytes on a rune boundary. An empty
+// list renders "none". Both demo panels read this one owner (B8).
+func CompactList(values []string, maxBytes int) string {
+	if len(values) == 0 {
+		return "none"
+	}
+	items := append([]string(nil), values...)
+	if len(items) > MaxListItems {
+		items = append(items[:MaxListItems:MaxListItems], fmt.Sprintf("+%d", len(values)-MaxListItems))
+	}
+	return BoundText(strings.Join(items, ", "), maxBytes)
 }
