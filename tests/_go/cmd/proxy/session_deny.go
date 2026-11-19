@@ -370,6 +370,99 @@ func TestValidSessionCookieClearsTheFailureBudget(t *testing.T) {
 	}
 }
 
+// TestSessionScopedCredentialIsLockoutNeutral is the H6 regression: a valid
+// scoped credential presented to /session is a known credential on the wrong
+// plane, not an operator guess. It must be refused 403 without burning the
+// brute-force budget, and stay neutral (403, not 429) even during a lockout;
+// wrong guesses still burn the budget and lock the plane out.
+func TestSessionScopedCredentialIsLockoutNeutral(t *testing.T) {
+	const operatorToken = "operator-fixture-credential-long"
+	const scopedToken = "scoped-fixture-credential-long"
+	gate := newOperatorGateWithCredentials(operatorToken, scopeTestStore(t, scopedToken, "read:metrics"))
+	const ip = "198.51.100.7"
+	postForm := func(credential string) *httptest.ResponseRecorder {
+		body := ""
+		if credential != "" {
+			body = "token=" + url.QueryEscape(credential)
+		}
+		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.RemoteAddr = ip + ":40000"
+		w := httptest.NewRecorder()
+		gate.handleOperatorSession(w, r)
+		return w
+	}
+	postBearer := func(credential string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session", nil)
+		r.Header.Set("Authorization", "Bearer "+credential)
+		r.RemoteAddr = ip + ":40000"
+		w := httptest.NewRecorder()
+		gate.handleOperatorSession(w, r)
+		return w
+	}
+	failures := func() int {
+		gate.limiter.mu.Lock()
+		defer gate.limiter.mu.Unlock()
+		if state := gate.limiter.entries[ip]; state != nil {
+			return state.failures
+		}
+		return 0
+	}
+	assertScopedRefusal := func(t *testing.T, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("scoped /session = %d, want the wrong-plane 403: %s", w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "scoped plugin credentials are accepted only by /mcp") {
+			t.Fatalf("scoped refusal body = %q", w.Body.String())
+		}
+	}
+
+	// Past the threshold: the scoped credential never burns the budget, in
+	// either presentation shape.
+	for i := 0; i < authFailureThreshold+2; i++ {
+		assertScopedRefusal(t, postForm(scopedToken))
+		assertScopedRefusal(t, postBearer(scopedToken))
+	}
+	if n := failures(); n != 0 {
+		t.Fatalf("scoped credentials burned %d failures, want 0", n)
+	}
+	// An empty request burns nothing either.
+	if w := postForm(""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("empty /session = %d, want 401", w.Code)
+	}
+	if n := failures(); n != 0 {
+		t.Fatalf("empty request burned %d failures, want 0", n)
+	}
+	// Wrong guesses still burn the budget up to the lockout.
+	for i := 0; i < authFailureThreshold; i++ {
+		if w := postForm("wrong-guess"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong guess %d = %d, want 401", i, w.Code)
+		}
+	}
+	if n := failures(); n != authFailureThreshold {
+		t.Fatalf("wrong guesses tracked %d failures, want %d", n, authFailureThreshold)
+	}
+	// During the lockout the scoped credential stays neutral: the wrong-plane
+	// 403, never the lockout 429, and the budget does not move.
+	assertScopedRefusal(t, postForm(scopedToken))
+	assertScopedRefusal(t, postBearer(scopedToken))
+	if n := failures(); n != authFailureThreshold {
+		t.Fatalf("locked-out scoped request moved the budget to %d", n)
+	}
+	// The next wrong guess is locked out, proving the lockout itself is armed.
+	if w := postForm("wrong-guess"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked-out wrong guess = %d, want 429", w.Code)
+	}
+	// The full operator credential still clears the budget and signs in.
+	if w := postForm(operatorToken); w.Code != http.StatusSeeOther {
+		t.Fatalf("operator sign-in during lockout = %d, want the 303: %s", w.Code, w.Body.String())
+	}
+	if n := failures(); n != 0 {
+		t.Fatalf("operator sign-in left %d failures armed", n)
+	}
+}
+
 // deadlineRecorder counts read-deadline arms made through its ResponseWriter.
 // http.ResponseController discovers the optional interface, so a handler that
 // arms a bound shows up here even without a real network connection.

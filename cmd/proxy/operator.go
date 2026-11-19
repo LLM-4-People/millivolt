@@ -703,7 +703,7 @@ func protectOperatorRequests(next http.Handler, gate *operatorGate) http.Handler
 					denyOperator(w, http.StatusForbidden, "plugin credential lacks the capability for this operator route")
 					return
 				}
-				denyOperator(w, http.StatusForbidden, "scoped plugin credentials are accepted only by /mcp")
+				denyOperator(w, http.StatusForbidden, scopedCredentialWrongPlaneMsg)
 				return
 			}
 		}
@@ -754,6 +754,11 @@ const lockoutMessage = "too many rejected credentials; try again later"
 // request gate and the session handshake: both answer 403 with it when no
 // operator credential is configured.
 const operatorPlaneDisabledMsg = "operator plane is disabled: set " + mcp.ProxyTokenEnv + " to enable it"
+
+// scopedCredentialWrongPlaneMsg is the one refusal for a valid scoped
+// credential presented outside /mcp: the gate's dashboard-plane branch and
+// the session handshake read the same message (H6).
+const scopedCredentialWrongPlaneMsg = "scoped plugin credentials are accepted only by /mcp"
 
 // writeOperatorHeaders is the one owner of every operator response's transport
 // hardening. Operator bodies are HTML pages or JSON errors sniffed from their
@@ -912,6 +917,17 @@ func (g *operatorGate) handleOperatorSession(w http.ResponseWriter, r *http.Requ
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
+	}
+	// A valid scoped credential is a known credential on the wrong plane,
+	// not an operator guess: refuse it without burning the brute-force
+	// budget, and stay neutral even during a lockout (H6, R1-16). The check
+	// precedes the lockout denial so a scoped holder never sees the 429, and
+	// the gate's scoped branch reads the same message.
+	if presented {
+		if _, ok := g.credentials.Lookup(credential); ok {
+			denyOperator(w, http.StatusForbidden, scopedCredentialWrongPlaneMsg)
+			return
+		}
 	}
 	// The lockout check precedes failure counting, matching the gate: the
 	// request that crosses the threshold still gets its own denial shape,
