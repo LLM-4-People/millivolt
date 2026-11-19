@@ -560,6 +560,35 @@ func TestScopeSchemaStatesTheOwnerBounds(t *testing.T) {
 	}
 }
 
+// TestScopeProseSurvivesTheCapabilityRename pins the restored Scope prose
+// (R1-26): traffic selection is Scope, deliberately distinct from the
+// credential Capability vocabulary, and the tool descriptions say so. A
+// repeat bulk Scope->Capability rename would ship green without this drift
+// gate. The phrases are read from the live registry, the observable surface
+// a model reads, not from the source text.
+func TestScopeProseSurvivesTheCapabilityRename(t *testing.T) {
+	session := connect(t, newTestService(t, newFakeProxy(t), Limits{}))
+	listed, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptions := map[string]string{}
+	for _, tool := range listed.Tools {
+		descriptions[tool.Name] = tool.Description
+	}
+	for _, tc := range []struct {
+		tool   string
+		phrase string
+	}{
+		{"explore", "Scope with the repeated dim:id filters"},
+		{"audit_start", "Scope dimensions are AND-ed"},
+	} {
+		if !strings.Contains(descriptions[tc.tool], tc.phrase) {
+			t.Errorf("%s description lost the Scope prose %q: %q", tc.tool, tc.phrase, descriptions[tc.tool])
+		}
+	}
+}
+
 // TestExploreErrorTotalSchemaDistinguishesTheErrorDimension pins the published
 // error_total description to the two units the proxy actually returns. The
 // error dimension's total is the union of affected requests represented by its
