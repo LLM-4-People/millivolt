@@ -1021,11 +1021,15 @@ def raw_log_capture_errors(pairs):
 # removes the form. The gate code runs on the interpreter pinned by
 # .python-version, so the keyword spelling is the only one that keeps the
 # suite warning-clean. A -W error::DeprecationWarning gate leg is deliberately
-# NOT added: this static scan is total over the gate corpus (every receiver
-# form, any positional slot filling), while a runtime leg would only execute
-# already-scanned code and would also fire on third-party deprecations the
-# repository does not own. The pinned interpreter's warning remains the
-# class evidence; this detector is the prevention owner.
+# NOT added: this static scan covers every positional slot filling on a
+# proven receiver (module aliases, from-imports, proven pattern variables and
+# direct compile receivers) across the whole gate corpus, while a runtime leg
+# would only execute already-scanned code and would also fire on third-party
+# deprecations the repository does not own. Receivers bound through function
+# parameters or other unprovable bindings are outside the scan's proof (no
+# interprocedural analysis), a documented limitation rather than a totality
+# claim. The pinned interpreter's warning remains the class evidence; this
+# detector is the prevention owner.
 _MAXSPLIT_FUNCS = {"split": 2, "sub": 3, "subn": 3}  # module-level positional slot index
 _PATTERN_FUNCS = {"split": 1, "sub": 2, "subn": 2}  # compiled-pattern positional slot index
 
@@ -1033,20 +1037,53 @@ _PATTERN_FUNCS = {"split": 1, "sub": 2, "subn": 2}  # compiled-pattern positiona
 def _maxsplit_receivers(tree):
     """Collect the re-module aliases, from-imported functions and compiled
     pattern names one file binds. A name counts as a pattern only when every
-    assignment to it is a compile call, so a pattern variable later reassigned
-    to a string keeps its str.split exemption."""
+    binding of it is proven to be a compile call, so a pattern variable later
+    reassigned to a string keeps its str.split exemption. Proven bindings are
+    a direct compile call, a conditional expression whose two branches are
+    both compile calls, and element-wise tuple unpacking of a matching tuple
+    of compile calls. Any other binding counts as non-compile (deny by
+    default): an unprovable value, a non-matching or starred tuple, or a
+    function parameter, which would need interprocedural analysis this scan
+    does not do."""
     re_aliases = set()
     compile_aliases = set()
     from_funcs = {}
     assignments = {}
 
     def is_compile(node):
+        if isinstance(node, ast.IfExp):
+            return is_compile(node.body) and is_compile(node.orelse)
         if not isinstance(node, ast.Call):
             return False
         fun = node.func
         if isinstance(fun, ast.Attribute) and fun.attr == "compile":
             return isinstance(fun.value, ast.Name) and fun.value.id in re_aliases
         return isinstance(fun, ast.Name) and fun.id in compile_aliases
+
+    def bound_names(target):
+        if isinstance(target, ast.Name):
+            yield target.id
+        elif isinstance(target, ast.Tuple):
+            for elt in target.elts:
+                yield from bound_names(elt)
+        elif isinstance(target, ast.Starred):
+            yield from bound_names(target.value)
+
+    def bind(target, value):
+        if isinstance(target, ast.Name):
+            assignments.setdefault(target.id, []).append(is_compile(value))
+        elif isinstance(target, ast.Tuple):
+            # Element-wise proof only for a matching tuple literal with no
+            # starred element; any other shape is an unprovable binding, so
+            # every name it binds counts as non-compile.
+            if (isinstance(value, ast.Tuple)
+                    and len(value.elts) == len(target.elts)
+                    and not any(isinstance(e, ast.Starred) for e in target.elts + value.elts)):
+                for elt, val in zip(target.elts, value.elts):
+                    bind(elt, val)
+            else:
+                for name in bound_names(target):
+                    assignments.setdefault(name, []).append(False)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -1063,8 +1100,7 @@ def _maxsplit_receivers(tree):
         elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
-                if isinstance(target, ast.Name):
-                    assignments.setdefault(target.id, []).append(is_compile(node.value))
+                bind(target, node.value)
     patterns = {name for name, flags in assignments.items() if all(flags)}
     return re_aliases, compile_aliases, from_funcs, patterns
 
@@ -1073,13 +1109,18 @@ def python_positional_maxsplit_errors(pairs):
     """Flag any call that fills the deprecated maxsplit/count slot
     positionally: re.split/re.sub/re.subn through any module alias or
     from-import, and the compiled Pattern.split/sub/subn methods through a
-    proven pattern variable or a direct re.compile(...) receiver. The stdlib
-    ast scan reads the actual call structure, so literals, variables, nested
-    calls, multiline spellings and positional flags after the limit all flag
-    alike; a starred argument at or before the slot flags too, because its
-    expansion may fill the slot. Keyword maxsplit=/count= and str.split
-    positional limits (not deprecated) never flag. A file that does not parse
-    cannot be proven clean and flags as unscannable (deny by default)."""
+    proven pattern variable or a direct re.compile(...) receiver. A pattern
+    variable is proven only when every binding is a compile call, including
+    element-wise tuple unpacking and both-branch conditional expressions; a
+    receiver bound through a function parameter or another unprovable binding
+    is not covered, since that needs interprocedural analysis the scan does
+    not do. The stdlib ast scan reads the actual call structure, so literals,
+    variables, nested calls, multiline spellings and positional flags after
+    the limit all flag alike; a starred argument at or before the slot flags
+    too, because its expansion may fill the slot. Keyword maxsplit=/count=
+    and str.split positional limits (not deprecated) never flag. A file that
+    does not parse cannot be proven clean and flags as unscannable (deny by
+    default)."""
     errors = []
     for name, text in pairs:
         try:

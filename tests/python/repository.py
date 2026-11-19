@@ -573,8 +573,10 @@ class RepositoryChecks(unittest.TestCase):
         # The forms the trailing-integer regex missed (R3-C5): positional
         # flags after the limit, nested parens, a multiline call, a variable
         # limit, compiled patterns, an aliased re import, a from-import and
-        # the direct compile-call receiver. Every one is the same deprecated
-        # positional slot filling on the pinned interpreter.
+        # the direct compile-call receiver, plus the tuple-unpacked and
+        # conditional-expression pattern bindings the assignment tracker
+        # missed (V3-2). Every one is the same deprecated positional slot
+        # filling on the pinned interpreter.
         missed = [
             ("tests/python/example_flags.py",
              "import re\nx = re.split(pattern, text, " + "1, re.I)\n", 2, "re.split"),
@@ -600,6 +602,12 @@ class RepositoryChecks(unittest.TestCase):
              "from re import split\nx = split(pattern, text, " + "1)\n", 2, "re.split"),
             ("tests/python/example_direct.py",
              "import re\nx = re.compile(pattern).split(text, " + "1)\n", 2, "re.Pattern.split"),
+            ("tests/python/example_tuple_unpack.py",
+             "import re\np, q = re.compile(a), re.compile(b)\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
+            ("tests/python/example_ifexp.py",
+             "import re\np = re.compile(a) if c else re.compile(b)\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
+            ("tests/python/example_nested_tuple.py",
+             "import re\n(p, (q, r)) = (re.compile(a), (re.compile(b), re.compile(c)))\nx = q.sub(repl, text, " + "2)\n", 3, "re.Pattern.sub"),
         ]
         for name, text, line, func in missed:
             flagged.append((name, text))
@@ -632,6 +640,25 @@ class RepositoryChecks(unittest.TestCase):
                   "import re\n"
                   "p = re.compile(pattern)\n"
                   "p = 'text'\n"
+                  "a = p.split(',', 1)\n"),
+                 # A conditional expression with a non-compile branch is not a
+                 # proven pattern, so its str.split positional limit is exempt.
+                 ("tests/python/example_ifexp_string.py",
+                  "import re\n"
+                  "p = re.compile(a) if c else 'text'\n"
+                  "a = p.split(',', 1)\n"),
+                 # A tuple-bound pattern later reassigned to a string keeps the
+                 # str.split exemption.
+                 ("tests/python/example_tuple_reassigned.py",
+                  "import re\n"
+                  "p, q = re.compile(a), re.compile(b)\n"
+                  "p = 'text'\n"
+                  "a = p.split(',', 1)\n"),
+                 # An unprovable tuple value binds no proven pattern, so the
+                 # positional str.split limit stays exempt (deny by default).
+                 ("tests/python/example_tuple_unprovable.py",
+                  "import re\n"
+                  "p, q = factory()\n"
                   "a = p.split(',', 1)\n")]
         self.assertEqual(check.python_positional_maxsplit_errors(clean), [])
 
@@ -653,10 +680,15 @@ class RepositoryChecks(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git"), "git is required for the source inventory")
     def test_real_tree_has_no_positional_maxsplit(self):
         # The gate code runs on the interpreter pinned by .python-version.
-        # The AST scan flags any positional maxsplit/count slot filling in
-        # the gate corpus - re.split/re.sub/re.subn through any alias or
-        # from-import, and compiled Pattern methods - so a reintroduced
-        # deprecated form reddens here (R3-C5).
+        # The AST scan flags any positional maxsplit/count slot filling on a
+        # proven receiver in the gate corpus - re.split/re.sub/re.subn through
+        # any alias or from-import, and compiled Pattern methods through a
+        # proven pattern variable (every binding a compile call, including
+        # tuple unpacking and both-branch conditional expressions) or a direct
+        # re.compile(...) receiver - so a reintroduced deprecated form on those
+        # receivers reddens here (R3-C5, V3-2). Receivers bound through function
+        # parameters or other unprovable bindings are not covered (no
+        # interprocedural analysis); the owner docstring states the same scope.
         _, names = check.source_inventory(check.ROOT)
         self.assertEqual(check.python_positional_maxsplit_errors(
             check.python_hygiene_corpus(check.ROOT, names)), [])
