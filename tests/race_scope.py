@@ -136,10 +136,12 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # One mutex guards settings revision publication. The listed tests start
     # goroutines that write and read it concurrently, and the payload memo
     # coalesces concurrent polls behind one payload; YAML parsing is plain.
+    # The bounded-read FIFO refusals bound a blocking open in a goroutine.
     f"{MODULE}/internal/config": (
         "TestSettingsConcurrentRevisionAndReadIsolation",
         "TestWriteYAMLStringIdentityAndPrivateMode",
         "TestPayloadMemo*",
+        "*RefusesFIFO",
     ),
     # Cursor pump, turn publisher and the streaming reader own the package's
     # only goroutines and mutexes. The translation tables are pure functions
@@ -212,6 +214,8 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         # refusal through it; the capture sink must stay synchronized, and
         # only the race pass can prove that (reproduced fixture race).
         "*FetchTransportErrorNeverEchoesURL*",
+        # The bounded-read FIFO refusal bounds a blocking open in a goroutine.
+        "*RefusesFIFO",
     ),
     # Per-request goroutines, stream pump, SSE fan-out, retry pacing, holds,
     # throttles and storm scheduling. The named areas cover the concurrent
