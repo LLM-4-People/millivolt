@@ -1,18 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/plugins"
 	"github.com/LLM-4-People/millivolt/internal/proxy"
@@ -94,9 +92,8 @@ func TestPluginDeliveryPublishNeverBlocks(t *testing.T) {
 // the newest events when full, counts every drop exactly, and logs the
 // condition rate-limited through the logging owner.
 func TestPluginDeliveryQueueFullDropsAccounted(t *testing.T) {
-	var logs bytes.Buffer
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 
 	d := newPluginDelivery(newDeliveryTestRuntime(t))
 	t.Cleanup(d.shutdown)

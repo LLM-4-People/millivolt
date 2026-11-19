@@ -1,14 +1,13 @@
 package main
 
 import (
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/storage"
 )
@@ -17,14 +16,13 @@ import (
 // key/value pair, values quoted so a filter value with a space stays one
 // token, and an odd trailing field still rendered.
 func TestAuditLogShape(t *testing.T) {
-	var buf strings.Builder
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	auditLog("purge", "outcome", "ok", "filter", "client=alpha beta", "deleted", 3)
 	got := strings.TrimSpace(buf.String())
 	want := `audit: purge outcome="ok" filter="client=alpha beta" deleted="3"`
-	// log.Printf prefixes its own timestamp; the audit document starts after
-	// the standard logger's separator.
+	// The capture clears the logger's timestamp flags; the Cut keeps the
+	// comparison stable if a prefix ever precedes the audit document.
 	if _, after, ok := strings.Cut(got, "audit: "); ok {
 		got = "audit: " + after
 	}
@@ -37,9 +35,8 @@ func TestAuditLogShape(t *testing.T) {
 // client label may carry a newline and an error a quote, and neither may split
 // the record or break the quoting.
 func TestAuditLogEscapesValueContent(t *testing.T) {
-	var buf strings.Builder
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	auditLog("purge", "outcome", "ok", "filter", "client=alpha\nbeta", "error", `a"b`)
 	got := buf.String()
 	if n := strings.Count(strings.TrimSuffix(got, "\n"), "\n"); n != 0 {
@@ -89,9 +86,8 @@ func TestDescribeFilter(t *testing.T) {
 // operator mistakes that must be reconstructable, with the unparsed selection
 // named as such instead of the line disappearing.
 func TestRejectedParameterErrorsStillAudit(t *testing.T) {
-	var buf strings.Builder
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	logMux := http.NewServeMux()
 	registerLogRoutes(logMux, metrics.NewBuffer(4), nil)
 	backupMux := http.NewServeMux()
@@ -139,9 +135,8 @@ func TestRejectedParameterErrorsStillAudit(t *testing.T) {
 // wrong-method call on a destructive route is a terminal outcome too, so it
 // leaves one line naming the refusal instead of vanishing above the closure.
 func TestMethodRefusalsStillAudit(t *testing.T) {
-	var buf strings.Builder
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	logMux := http.NewServeMux()
 	registerLogRoutes(logMux, metrics.NewBuffer(4), nil)
 	backupMux := http.NewServeMux()

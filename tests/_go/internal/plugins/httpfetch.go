@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/plugincred"
 )
 
@@ -144,7 +145,8 @@ func TestFetchEnvCredentialFamilySuccessPath(t *testing.T) {
 // line names only the allowlisted host and the class. The transport failure
 // is a deterministic TLS verification refusal against the loopback fixture.
 func TestFetchTransportErrorNeverEchoesURL(t *testing.T) {
-	logs := capturePluginLog(t)
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 	t.Setenv("MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_LEAK", dummySecret)
 	server, allowed, _ := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Error("the failing transport reached the server")

@@ -967,3 +967,49 @@ def artifact_gzip_choke_point_errors(pairs):
                           "(saved artifacts) and internal/web/gzip.go "
                           "(the dashboard's transit and precomputed representations)")
     return errors
+
+
+# The one synchronized log-capture owner every test package shares. The
+# standard logger is global: a raw bytes.Buffer or strings.Builder sink
+# installed by a test races the fixture goroutines that log through it
+# concurrently with the test's reads (reproduced red under -race in the
+# logging, storage and cmd/proxy raw patterns before the owner landed).
+# Every capture must cross logtest.Capture so the sink is mutex-guarded and
+# the restore reinstates the true previous writer and flags.
+LOG_CAPTURE_OWNER = 'internal/logging/logtest'
+_LOG_SET_OUTPUT = re.compile(r'\blog\.SetOutput\(')
+
+
+def log_capture_corpus(root, names):
+    """The Go test corpus the raw-capture detector scans: every relocated
+    root-module test under tests/_go plus the nested ecosystem modules'
+    native tests. Production sources never enter: the capture owner itself
+    installs the sink, and that is its job."""
+    corpus = []
+    for name in names:
+        if not name.endswith('.go'):
+            continue
+        if not (name.startswith('tests/_go/')
+                or (name.endswith('_test.go') and name.startswith(('sdk/', 'demo-plugins/')))):
+            continue
+        try:
+            text = (root / name).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if '\0' not in text:
+            corpus.append((name, text))
+    return corpus
+
+
+def raw_log_capture_errors(pairs):
+    """No test may install a raw global-logger sink: log.SetOutput belongs
+    to the one synchronized capture owner only. A second capture pattern is
+    the latent race class the owner exists to prevent, so the detector
+    flags every raw installation with its file:line."""
+    errors = []
+    for name, text in pairs:
+        for match in _LOG_SET_OUTPUT.finditer(text):
+            line = text.count('\n', 0, match.start()) + 1
+            errors.append(f"{name}:{line}: raw log.SetOutput - test log capture must cross "
+                          f"{LOG_CAPTURE_OWNER}.Capture, the one synchronized sink owner")
+    return sorted(set(errors))

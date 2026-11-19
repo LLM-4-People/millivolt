@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/storage"
 )
@@ -723,9 +722,8 @@ func TestLogExportAbortsIncompleteHTTPDownload(t *testing.T) {
 // and error on failure, and both before the response so a lost response is
 // still diagnosable (H19). The stale-count refusal logs its own outcome.
 func TestPurgeWritesOneAuditLinePerOutcome(t *testing.T) {
-	var logged strings.Builder
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logged, restore := logtest.Capture()
+	t.Cleanup(restore)
 	mux, b, s := logRoutesForTest(t, true)
 	recorder := s.Recorder(b)
 	recorder.Record(&metrics.Record{ID: "audit-a", Provider: "target", StatusCode: 200, Start: time.Now()})
@@ -768,9 +766,8 @@ func TestPurgeWritesOneAuditLinePerOutcome(t *testing.T) {
 // previewed number, and the same count reaches the audit line before the
 // response body so a lost response is still diagnosable.
 func TestPurgeReportsTheCommittedCount(t *testing.T) {
-	var logged strings.Builder
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logged, restore := logtest.Capture()
+	t.Cleanup(restore)
 	mux, b, s := logRoutesForTest(t, true)
 	recorder := s.Recorder(b)
 	for _, row := range []struct{ id, provider string }{

@@ -5,6 +5,8 @@
 // request-scoped line carries the correlation id minted at the read boundary
 // and joins its stored row. log.Fatal exits and the earliest flag errors that
 // precede the process logger stay direct - they precede what it describes.
+// Test capture belongs to the logtest subpackage, the one synchronized sink
+// owner every test package shares.
 package logging
 
 import "log"

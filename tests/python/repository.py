@@ -869,6 +869,69 @@ class RepositoryChecks(unittest.TestCase):
             ("internal/web/web.go",
              (check.ROOT / "internal/web/web.go").read_text(encoding="utf-8"))]), [])
 
+    def test_raw_log_capture_detector(self):
+        owner = check.LOG_CAPTURE_OWNER
+        clean = [("tests/_go/internal/proxy/x.go",
+                  "logs, restore := logtest.Capture()\nt.Cleanup(restore)\n")]
+        self.assertEqual(check.raw_log_capture_errors(clean), [])
+        # Both raw sink shapes the audit found flag with their line: the
+        # strings.Builder audit/restart pattern and the bytes.Buffer pattern.
+        for text, line in (
+            ("var buf strings.Builder\nlog.SetOutput(&buf)\n", 2),
+            ("var logs bytes.Buffer\nprevious := log.Writer()\nlog.SetOutput(&logs)\n", 3),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(check.raw_log_capture_errors(
+                    [("tests/_go/cmd/proxy/audit.go", text)]),
+                    [f"tests/_go/cmd/proxy/audit.go:{line}: raw log.SetOutput - test log "
+                     f"capture must cross {owner}.Capture, the one synchronized sink owner"])
+        # Nested-module native tests are in the same corpus: the global
+        # logger race class does not stop at the root module boundary.
+        self.assertEqual(check.raw_log_capture_errors(
+            [("sdk/mock/host_test.go", "log.SetOutput(io.Discard)\n")]),
+            [f"sdk/mock/host_test.go:1: raw log.SetOutput - test log "
+             f"capture must cross {owner}.Capture, the one synchronized sink owner"])
+
+    @unittest.skipUnless(shutil.which("git"), "git is required for the source inventory")
+    def test_real_tree_has_no_raw_log_capture(self):
+        # Every relocated test and nested-module native test crosses the
+        # shared synchronized owner; a reintroduced raw sink reddens here.
+        _, names = check.source_inventory(check.ROOT)
+        self.assertEqual(check.raw_log_capture_errors(
+            check.log_capture_corpus(check.ROOT, names)), [])
+
+    def test_log_capture_corpus_assembly(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            names = [
+                "tests/_go/internal/proxy/x.go",
+                "sdk/mock/host_test.go",
+                "demo-plugins/dashboard-focus/focus_test.go",
+                "internal/logging/logtest/logtest.go",
+                "sdk/mock/host.go",
+                "tests/python/repository.py",
+                "binary.go",
+            ]
+            for name in names[:3]:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("package x\n", encoding="utf-8")
+            (root / "binary.go").write_bytes(b"\0package x\n")
+            self.assertEqual([name for name, _ in check.log_capture_corpus(root, names)],
+                             ["tests/_go/internal/proxy/x.go",
+                              "sdk/mock/host_test.go",
+                              "demo-plugins/dashboard-focus/focus_test.go"])
+
+    def test_check_assembles_detector_corpus_through_log_capture_corpus(self):
+        source = (check.ROOT / "tests" / "repository_check.py").read_text(encoding="utf-8")
+        start = source.index("def check(")
+        end = source.index("\ndef ", start)
+        self.assertRegex(source[start:end], r"\blog_capture_corpus\s*\(",
+                         "check() no longer assembles the raw-capture detector corpus "
+                         "through log_capture_corpus")
+        self.assertRegex(source[start:end], r"\braw_log_capture_errors\s*\(",
+                         "check() no longer runs the raw-capture detector")
+
 
 class PublishedContracts(unittest.TestCase):
     """Pin hand-written publication and access summaries to their owners."""
@@ -1023,7 +1086,11 @@ class PublishedContracts(unittest.TestCase):
         # sites that must abort the process before the pipeline exists may
         # import the standard logger, and only for Fatal/Fatalf; a stray
         # log.Printf elsewhere would bypass the shared schema and redaction.
-        allowed = {"cmd/proxy/main.go", "cmd/proxy/operator.go", "internal/logging/logging.go"}
+        # The logtest capture owner is the one further exception: it installs
+        # and restores the global sink for tests and never emits a line, so
+        # its allowance is the sink-control calls only.
+        allowed = {"cmd/proxy/main.go", "cmd/proxy/operator.go", "internal/logging/logging.go",
+                   "internal/logging/logtest/logtest.go"}
         import_block = re.compile(r'(?ms)^import\s*(\((.*?)^\)|"[^"]*")')
         log_import = re.compile(r'(?m)^\s*(?:[A-Za-z_]\w*\s+)?"log"\s*$')
 
@@ -1041,11 +1108,15 @@ class PublishedContracts(unittest.TestCase):
                 if imports_log(text):
                     found[name] = text
         self.assertEqual(set(found), allowed)
-        for name in allowed - {"internal/logging/logging.go"}:
+        for name in allowed - {"internal/logging/logging.go", "internal/logging/logtest/logtest.go"}:
             self.assertRegex(found[name], r"\blog\.Fatalf?\(")
             # The Fatal allowance is the whole allowance: no Printf smuggled in.
             self.assertLessEqual(set(re.findall(r"\blog\.([A-Za-z]+)\(", found[name])),
                                  {"Fatal", "Fatalf"}, name)
+        self.assertLessEqual(
+            set(re.findall(r"\blog\.([A-Za-z]+)\(", found["internal/logging/logtest/logtest.go"])),
+            {"SetOutput", "SetFlags", "Writer", "Flags"},
+            "the capture owner installs and restores the sink; it never emits a line")
 
     def test_adapters_pin_round8_contracts(self):
         adapters = re.sub(r"\s+", " ", self.read("docs/adapters.md"))

@@ -1,18 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -21,6 +18,7 @@ import (
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/storage"
@@ -1179,9 +1177,8 @@ func TestClientIPPrefersTheRightmostForwardedAddress(t *testing.T) {
 // throttle: crossing the threshold is logged exactly once per source, so an
 // operator can see a brute-force run begin without a line per guess.
 func TestAuthLimiterLogsTheThresholdCrossingOnce(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	var l authLimiter
 	now := time.Now()
 	for range 3 * authFailureThreshold {
@@ -1206,9 +1203,8 @@ func TestAuthLimiterLogsTheThresholdCrossingOnce(t *testing.T) {
 // sources start being forgotten. That must be visible, and only once per full
 // episode because a spoofed flood would otherwise log per request.
 func TestAuthLimiterLogsAFullTable(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	var l authLimiter
 	now := time.Now()
 	// Every entry stays fresh and unlocked, so no idle expiry frees a slot.

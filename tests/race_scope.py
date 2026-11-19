@@ -170,6 +170,11 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # Load decodes the embedded index once behind sync.Once; every test reads
     # through that shared holder, so the whole small package races.
     f"{MODULE}/internal/docs": ("Test*",),
+    # The shared log-capture owner guards its sink with a mutex. The
+    # concurrent-fixture regressions drive fixture goroutine writes beside
+    # test goroutine reads and resets, the raw-buffer race class reproduced
+    # red before this owner landed; only the race pass proves the guard.
+    f"{MODULE}/internal/logging/logtest": ("*Concurrent*",),
     # The in-process and live transports dispatch tool calls through the MCP
     # server and its mutex. Schema and documentation tests are plain.
     f"{MODULE}/internal/mcp": (
@@ -252,6 +257,14 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         "TestOperatorPersistence*",
         "TestPacingWindow*",
         "TestClientAbort*",
+        # The fail-closed rewrite fixtures capture the global logger while a
+        # real server goroutine writes the asserted skip line through it and
+        # the test goroutine reads the sink; the shared synchronized capture
+        # owner must hold under the detector (GAP7 migration).
+        "TestRequestOverridesInvalidJSONFailsClosed",
+        "TestRequestOverridesOversizeRewriteFailsClosed",
+        "TestSubConversationsStripAndOverrideShareOneRewrite",
+        "TestSubConversationsStripOnlySkipNamesItsFeature",
     ),
     # Cond-var wait/send, storm backoff, holds and leases. Cheap enough to run
     # the complete package under race.
@@ -272,6 +285,10 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         "*DataVersion*",
         "*Health*",
         "*Ready*",
+        # The markerless-recovery warning is captured while Open starts the
+        # store's writer goroutine, which may log beside the test's read;
+        # the shared synchronized capture owner must hold (GAP7 migration).
+        "TestMarkerlessRecoveryWarnsBeforeDiscardingPreviousWAL",
     ),
     # Projection publisher, chart aggregation, pooled buffers, stream handlers,
     # single-flight folds, and the lineage payload read lease. Allocation-only

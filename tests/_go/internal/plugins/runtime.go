@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/plugincred"
 )
@@ -28,43 +28,6 @@ import (
 func pluginHash(code []byte) string {
 	sum := sha256.Sum256(code)
 	return hex.EncodeToString(sum[:])
-}
-
-// syncLogBuffer is a mutex-guarded log sink. The standard logger is global:
-// fixture server goroutines write connection errors through it (net/http's
-// Server.logf) concurrently with the test goroutine's reads, so a raw
-// bytes.Buffer sink races those readers under -race.
-type syncLogBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncLogBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-// capturePluginLog points the standard logger at a synchronized buffer for
-// one test and restores the process sink afterwards, the same pattern the
-// logging owner's own tests use.
-func capturePluginLog(t *testing.T) *syncLogBuffer {
-	t.Helper()
-	buf := &syncLogBuffer{}
-	oldOut, oldFlags := log.Writer(), log.Flags()
-	log.SetOutput(buf)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(oldOut)
-		log.SetFlags(oldFlags)
-	})
-	return buf
 }
 
 func writePlugin(t *testing.T, dir, id string, code []byte, capabilities []string) {
@@ -417,13 +380,13 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 		imports     []string
 		chunks      []dataChunk
 		calls       [][]byte
-		checkEffect func(t *testing.T, r *Runtime, logs *syncLogBuffer)
+		checkEffect func(t *testing.T, r *Runtime, logs *logtest.Buffer)
 	}{
 		{
 			name:    "mv_read_input without read:records",
 			imports: []string{"mv_read_input"},
 			calls:   [][]byte{callImport(0, guestBufferOffset, 8192)},
-			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *logtest.Buffer) {
 				mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 64)
 				if !ok {
 					t.Fatal("guest memory unreadable")
@@ -440,7 +403,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			imports: []string{"mv_log"},
 			chunks:  []dataChunk{{Offset: 0, Bytes: []byte("denied log line")}},
 			calls:   [][]byte{callImport(0, 0, len("denied log line"))},
-			checkEffect: func(t *testing.T, _ *Runtime, logs *syncLogBuffer) {
+			checkEffect: func(t *testing.T, _ *Runtime, logs *logtest.Buffer) {
 				if strings.Contains(logs.String(), "denied log line") {
 					t.Fatal("a guest without log emitted a log line")
 				}
@@ -451,7 +414,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			imports: []string{"mv_emit_metric"},
 			chunks:  []dataChunk{{Offset: 0, Bytes: metricDoc}},
 			calls:   [][]byte{callImport(0, 0, len(metricDoc))},
-			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *logtest.Buffer) {
 				if metrics := r.Status().Modules[0].Metrics; len(metrics) != 0 {
 					t.Fatalf("a guest without emit_metric recorded %v", metrics)
 				}
@@ -465,7 +428,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 				callImport(0, 0, len(fetchDoc)),
 				callImport(1, guestBufferOffset, 8192),
 			},
-			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *logtest.Buffer) {
 				mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 64)
 				if !ok {
 					t.Fatal("guest memory unreadable")
@@ -482,7 +445,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			imports: []string{"mv_write_output"},
 			chunks:  []dataChunk{{Offset: 0, Bytes: fixtureResponse}},
 			calls:   [][]byte{callImport(0, 0, len(fixtureResponse))},
-			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *logtest.Buffer) {
 				if r.LastOutput() != nil {
 					t.Fatal("a log-only guest published output")
 				}
@@ -547,7 +510,8 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 		}
 		for _, grant := range denialGrants {
 			t.Run(row.name+"/denied/"+strings.Join(grant, ","), func(t *testing.T) {
-				logs := capturePluginLog(t)
+				logs, restore := logtest.Capture()
+				t.Cleanup(restore)
 				dir := t.TempDir()
 				code := fixtureModuleWith(row.imports, handleBody(row.calls...), row.chunks)
 				writePlugin(t, dir, "fixture", code, grant)
@@ -640,7 +604,8 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 // the operator tails. Every C0 control and DEL is now refused whole (reject,
 // never clamp), and a clean line still logs.
 func TestRuntimeLogRejectsControlChars(t *testing.T) {
-	logs := capturePluginLog(t)
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 	var chunks []dataChunk
 	var calls [][]byte
 	controls := 0
@@ -697,7 +662,8 @@ func TestRuntimeLogRejectsControlChars(t *testing.T) {
 // The failure log now escapes every control character, keeping guest-derived
 // text on the host's single formatted line.
 func TestRuntimeTrapNameCannotForgeLogLines(t *testing.T) {
-	logs := capturePluginLog(t)
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 	dir := t.TempDir()
 	base := fixtureModuleWith(nil, trapHandleBody(), nil)
 	// The trailing " #" absorbs wazero's "() i32" signature suffix so the
@@ -783,7 +749,8 @@ func TestRuntimeReadInputDeliversTheRecord(t *testing.T) {
 }
 
 func TestRuntimeLogAndMetricEffects(t *testing.T) {
-	logs := capturePluginLog(t)
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 	line := []byte("fixture log line")
 	metricDoc := []byte(`{"name":"fixture.metric","value":1.5}`)
 	dir := t.TempDir()
@@ -824,7 +791,8 @@ func TestRuntimeLogAndMetricEffects(t *testing.T) {
 }
 
 func TestRuntimeLogFloodIsBounded(t *testing.T) {
-	logs := capturePluginLog(t)
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 	line := []byte("flood line")
 	var calls [][]byte
 	for i := 0; i < maxLogsPerCall+1; i++ {
@@ -905,7 +873,8 @@ func TestRuntimeMetricNameCapIsBounded(t *testing.T) {
 }
 
 func TestRuntimeMalformedOutputIsCountedAndLogged(t *testing.T) {
-	logs := capturePluginLog(t)
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 	bad := []byte(`{"panels":`)
 	dir := t.TempDir()
 	code := fixtureModuleWith([]string{"mv_write_output"},

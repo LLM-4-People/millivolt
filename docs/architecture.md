@@ -39,7 +39,10 @@ log lines. It wraps the standard logger's sink and gives a request-scoped line
 the record id minted at the read boundary, so the line joins its stored row,
 capture and neighbouring lines. Process and operator-state lines pass no id.
 `log.Fatal` exits and the earliest flag errors that precede the process logger
-stay direct.
+stay direct. Test capture crosses
+[logtest](../internal/logging/logtest/logtest.go), the one synchronized sink
+owner every test package shares: the global logger is written by fixture
+goroutines concurrently with test reads, so a raw buffer sink races them.
 
 ## Release identity and promotion
 

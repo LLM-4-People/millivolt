@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/plugins"
 )
 
@@ -799,9 +799,8 @@ func TestAdminPluginRollbackRefusals(t *testing.T) {
 // emits one audit line through the shared audit owner with action, identity
 // and outcome (R1-27).
 func TestAdminPluginMutationAuditLines(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 
 	cfg, trust, key := trustedPluginUpdateFixture(t)
 	source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}

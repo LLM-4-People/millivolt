@@ -7,9 +7,11 @@ from urllib.parse import unquote, urlsplit
 
 from .support import (ROOT,
                        SPARK_HEIGHT_CSS,
+                       LOG_CAPTURE_OWNER,
                        artifact_gzip_choke_point_errors,
                        dead_css_class_errors, duplicate_js_function_errors,
-                       git_environment, js_template_comment_errors, palette_mirror_errors,
+                       git_environment, js_template_comment_errors, log_capture_corpus,
+                       palette_mirror_errors, raw_log_capture_errors,
                        removed_vocabulary_errors, site_palette_errors, source_inventory,
                        spark_height_mirror_errors, static_pairs, tap_target_errors,
                        test_layout_errors, vendor_notice_errors)
@@ -222,6 +224,7 @@ def check(root):
     # The Go choke-point detector consumes (name, text) pairs like the
     # static detectors; gzip_corpus owns the assembly.
     gzip_pairs = gzip_corpus(root, inventory[1])
+    log_pairs = log_capture_corpus(root, inventory[1])
     return (markdown_errors(root, inventory[1]) + publication_errors(root, inventory)
             + test_layout_errors(inventory[1])
             + dead_css_class_errors(pairs)
@@ -233,7 +236,8 @@ def check(root):
             + vendor_notice_errors(pairs)
             + palette_mirror_errors(pairs)
             + site_palette_errors(pairs)
-            + artifact_gzip_choke_point_errors(gzip_pairs))
+            + artifact_gzip_choke_point_errors(gzip_pairs)
+            + raw_log_capture_errors(log_pairs))
 
 
 def main():
@@ -247,7 +251,7 @@ def main():
           "typography, dead stylesheet classes, coarse-pointer tap targets, "
           "duplicated helpers, retired vocabulary, vendored-notice versions, "
           "template comments, spark height mirror, static palette mirror, site palette "
-          "ownership, artifact gzip choke point")
+          "ownership, artifact gzip choke point, test log capture ownership")
 
 
 if __name__ == "__main__":

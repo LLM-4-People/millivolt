@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 )
 
 // recoveryFixture builds the full boot-recovery scene: a signed previous
@@ -98,7 +100,8 @@ func TestNewRuntimeBootRecoveryDefaultsClosed(t *testing.T) {
 // verified previous archive, logs it prominently, surfaces it in status,
 // commits the new pin and install state, and removes the previous file.
 func TestBootRecoveryHealsFromVerifiedPrev(t *testing.T) {
-	logs := capturePluginLog(t)
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 	dir, lockPath, trust, prevRaw, _ := recoveryFixture(t)
 	locks, err := LoadLocks(lockPath)
 	if err != nil {

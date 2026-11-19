@@ -1,14 +1,13 @@
 package proxy
 
 import (
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -28,9 +27,8 @@ func TestRequestLogCarriesTheRecordID(t *testing.T) {
 	s := New(cfg, buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
-	var logged strings.Builder
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logged, restore := logtest.Capture()
+	t.Cleanup(restore)
 
 	// Invalid JSON is passed through unchanged by design, so the override
 	// cannot decode it and the skip line is written.
