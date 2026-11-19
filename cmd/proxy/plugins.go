@@ -30,6 +30,30 @@ const (
 
 var errInvalidUpload = errors.New("invalid plugin upload")
 
+// Plugin transport guards: one named refusal per gate fact, shared by every
+// route that enforces it, so the condition, status and message cannot drift
+// between handlers (B11). Each guard reports whether the request may proceed.
+const (
+	pluginStorageUnconfiguredMsg = "plugin_dir and plugin_lock_file must be configured"
+	pluginDownloadsDisabledMsg   = "plugin downloads are disabled"
+)
+
+func requirePluginStorage(w http.ResponseWriter, cfg *config.Config) bool {
+	if cfg.PluginDir == "" || cfg.PluginLockFile == "" {
+		adminjson.WriteErrorJSON(w, http.StatusBadRequest, pluginStorageUnconfiguredMsg)
+		return false
+	}
+	return true
+}
+
+func requirePluginDownloads(w http.ResponseWriter, cfg *config.Config) bool {
+	if !cfg.PluginDownloadsEnabled {
+		adminjson.WriteErrorJSON(w, http.StatusForbidden, pluginDownloadsDisabledMsg)
+		return false
+	}
+	return true
+}
+
 type inboxFailure struct {
 	File  string `json:"file"`
 	Error string `json:"error"`
@@ -153,8 +177,7 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "POST")
 			return
 		}
-		if cfg.PluginDir == "" || cfg.PluginLockFile == "" {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "plugin_dir and plugin_lock_file must be configured")
+		if !requirePluginStorage(w, cfg) {
 			return
 		}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
@@ -203,8 +226,7 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "source is required")
 			return
 		}
-		if !cfg.PluginDownloadsEnabled {
-			adminjson.WriteErrorJSON(w, http.StatusForbidden, "plugin downloads are disabled")
+		if !requirePluginDownloads(w, cfg) {
 			return
 		}
 		report, err := plugins.InstallSource(r.Context(), request.Source, cfg.PluginDir, cfg.PluginLockFile, trust, source)
@@ -296,8 +318,7 @@ func handlePluginUninstall(cfg *config.Config) http.Handler {
 			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "id is required")
 			return
 		}
-		if cfg.PluginDir == "" || cfg.PluginLockFile == "" {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "plugin_dir and plugin_lock_file must be configured")
+		if !requirePluginStorage(w, cfg) {
 			return
 		}
 		if err := plugins.Uninstall(cfg.PluginDir, cfg.PluginLockFile, request.ID); err != nil {
@@ -323,8 +344,7 @@ func handlePluginUpdatesCheck(cfg *config.Config, trust *plugins.Trust, source p
 			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "GET")
 			return
 		}
-		if !cfg.PluginDownloadsEnabled {
-			adminjson.WriteErrorJSON(w, http.StatusForbidden, "plugin downloads are disabled")
+		if !requirePluginDownloads(w, cfg) {
 			return
 		}
 		if !trust.Configured() {
@@ -356,8 +376,7 @@ func handlePluginUpdate(cfg *config.Config, trust *plugins.Trust, source plugins
 			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "POST")
 			return
 		}
-		if !cfg.PluginDownloadsEnabled {
-			adminjson.WriteErrorJSON(w, http.StatusForbidden, "plugin downloads are disabled")
+		if !requirePluginDownloads(w, cfg) {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, pluginActionBodyCap)
