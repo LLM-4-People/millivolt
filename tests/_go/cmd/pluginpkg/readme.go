@@ -76,6 +76,14 @@ func TestDemoReadmeManifestExamples(t *testing.T) {
 			if err := millivolt.ValidateVersion(example.MinMillivolt); err != nil {
 				t.Fatalf("example min_millivolt: %v", err)
 			}
+			// The producer stamps the floor from the repository VERSION, so
+			// the prescribed example must carry exactly that release: a
+			// future VERSION bump that leaves a stale floor behind is the
+			// false-floor class (R1-24), and this row reddens then.
+			if example.MinMillivolt != millivolt.Version() {
+				t.Fatalf("example min_millivolt = %q, want the repository VERSION %q the producer stamps",
+					example.MinMillivolt, millivolt.Version())
+			}
 			if len(example.Capabilities) == 0 {
 				t.Fatal("example capabilities are empty")
 			}
