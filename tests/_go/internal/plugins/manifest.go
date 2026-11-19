@@ -35,7 +35,7 @@ func fixtureManifest() *PluginManifest {
 	}
 }
 
-func mustManifestJSON(t *testing.T, m *PluginManifest) string {
+func mustManifestJSON(t testing.TB, m *PluginManifest) string {
 	t.Helper()
 	raw, err := json.Marshal(m)
 	if err != nil {

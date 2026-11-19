@@ -15,7 +15,7 @@ import (
 // signedArchiveBytes builds one signed (or unsigned when key is nil) package
 // archive in memory. The module is the neutral hand-assembled fixture; the
 // manifest floor is the fixture minimum every install/update suite shares.
-func signedArchiveBytes(t *testing.T, id, version string, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
+func signedArchiveBytes(t testing.TB, id, version string, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
 	t.Helper()
 	return signedArchiveBytesWithFloor(t, id, version, fixtureMinMillivolt, key, signer, capabilities...)
 }
@@ -23,7 +23,7 @@ func signedArchiveBytes(t *testing.T, id, version string, key ed25519.PrivateKey
 // signedArchiveBytesWithFloor is the one signed-archive fixture builder; the
 // floor is a parameter so the boundary regressions can serve a future-floor
 // release without a parallel builder (GAP3).
-func signedArchiveBytesWithFloor(t *testing.T, id, version, floor string, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
+func signedArchiveBytesWithFloor(t testing.TB, id, version, floor string, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
 	t.Helper()
 	if len(capabilities) == 0 {
 		capabilities = []string{"emit_metric"}

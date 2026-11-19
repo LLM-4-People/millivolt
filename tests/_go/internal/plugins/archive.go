@@ -97,7 +97,7 @@ func TestReadPackageRefusesAmplifiedDirectoryCheaply(t *testing.T) {
 	}
 }
 
-func makePackageZip(t *testing.T, entries ...packageZipEntry) []byte {
+func makePackageZip(t testing.TB, entries ...packageZipEntry) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	writer := zip.NewWriter(&buf)
