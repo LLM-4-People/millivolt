@@ -156,8 +156,8 @@ func ApplyRulePacks(base *Config, verify PackVerifier) (*Config, []RulePackOrigi
 		if total > RulePackMaxAllEntries {
 			return nil, nil, fmt.Errorf("rule pack %q: total entries exceed the cap of %d", name, RulePackMaxAllEntries)
 		}
-		if err := mergeRulePack(out, pack, keys, name); err != nil {
-			return nil, nil, err
+		if err := mergeRulePack(out, pack, keys); err != nil {
+			return nil, nil, rulePackEntryError(name, err)
 		}
 		origins = append(origins, RulePackOrigin{File: name, Keys: keys})
 	}
@@ -229,7 +229,7 @@ func rulePackEntryCount(pack *Config, keys []string) int {
 	return count
 }
 
-func mergeRulePack(dst, pack *Config, keys []string, file string) error {
+func mergeRulePack(dst, pack *Config, keys []string) error {
 	for _, key := range keys {
 		switch key {
 		case "model_rules":
@@ -239,13 +239,13 @@ func mergeRulePack(dst, pack *Config, keys []string, file string) error {
 		case "sub_conversations":
 			dst.SubConversations = append(dst.SubConversations, pack.SubConversations...)
 		case "provider_aliases":
-			merged, err := mergeRulePackMap(dst.ProviderAliases, pack.ProviderAliases, "provider_aliases", file)
+			merged, err := mergeRulePackMap(dst.ProviderAliases, pack.ProviderAliases, "provider_aliases")
 			if err != nil {
 				return err
 			}
 			dst.ProviderAliases = merged
 		case "providers":
-			merged, err := mergeRulePackMap(dst.Providers, pack.Providers, "providers", file)
+			merged, err := mergeRulePackMap(dst.Providers, pack.Providers, "providers")
 			if err != nil {
 				return err
 			}
@@ -257,13 +257,15 @@ func mergeRulePack(dst, pack *Config, keys []string, file string) error {
 
 // mergeRulePackMap refuses a duplicate label rather than silently replacing an
 // operator's entry. The merged map is built from the destination so a failed
-// merge never mutates dst.
-func mergeRulePackMap[V any](dst, src map[string]V, key, file string) (map[string]V, error) {
+// merge never mutates dst. The refusal names the key and the pack-supplied
+// label only; ApplyRulePacks crosses it through rulePackEntryError, the one
+// boundary that names the pack and escapes the external label text.
+func mergeRulePackMap[V any](dst, src map[string]V, key string) (map[string]V, error) {
 	merged := make(map[string]V, len(dst)+len(src))
 	maps.Copy(merged, dst)
 	for _, label := range slices.Sorted(maps.Keys(src)) {
 		if _, exists := merged[label]; exists {
-			return nil, fmt.Errorf("rule pack %q: %s.%s duplicates an existing key", file, key, label)
+			return nil, fmt.Errorf("%s.%s duplicates an existing key", key, label)
 		}
 		merged[label] = src[label]
 	}

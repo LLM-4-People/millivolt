@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/LLM-4-People/millivolt/internal/errtext"
 )
 
 func writePack(t *testing.T, dir, name, body string) {
@@ -116,6 +118,76 @@ func TestRulePacksRejectAliasDuplicateAgainstBase(t *testing.T) {
 	if base.ProviderAliases["old.example"] != "new.example" {
 		t.Fatal("failed alias merge mutated the base map")
 	}
+}
+
+// TestRulePacksDuplicateLabelRefusalEscapesControlBytes is the V3-1 regression
+// (ported from the round-3 verification probe with neutral fixtures): the
+// cross-pack duplicate-label refusal embeds a pack-supplied map label, so it
+// must cross the one escape boundary (rulePackEntryError) like every other
+// external-text return in ApplyRulePacks. Non-whitespace C0/DEL bytes pass
+// validateProviderLabel, so without the boundary they reached the boot/reload
+// sinks raw (R2-C1, R3-C2). The refusal stays fail-closed and names the later
+// pack; the newline arm is blocked earlier by the label guard.
+func TestRulePacksDuplicateLabelRefusalEscapesControlBytes(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   string
+		label string
+		want  string
+	}{
+		{"esc providers", "providers", `"\x1bforged"`, `\x1b`},
+		{"bel providers", "providers", `"\x07forged"`, `\x07`},
+		{"nul providers", "providers", `"\x00forged"`, `\x00`},
+		{"del providers", "providers", `"\x7fforged"`, `\x7f`},
+		{"esc aliases", "provider_aliases", `"\x1bforged"`, `\x1b`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			value := "{}"
+			if test.key == "provider_aliases" {
+				value = "new.example"
+			}
+			body := test.key + ":\n  " + test.label + ": " + value + "\n"
+			writePack(t, dir, "a.yaml", body)
+			writePack(t, dir, "b.yaml", body)
+			cfg, origins, err := ApplyRulePacks(enabledBase(dir), nil)
+			if err == nil {
+				t.Fatal("crafted duplicate label merged, want a fail-closed refusal")
+			}
+			if cfg != nil || origins != nil {
+				t.Fatalf("refused merge returned data: %+v %+v", cfg, origins)
+			}
+			if strings.ContainsAny(err.Error(), errtext.ControlBytes) {
+				t.Fatalf("raw C0/DEL byte survives in the refusal: %q", err.Error())
+			}
+			if !strings.Contains(err.Error(), `rule pack "b.yaml"`) ||
+				!strings.Contains(err.Error(), "duplicates an existing key") {
+				t.Fatalf("refusal must name the later pack and the duplicate: %q", err.Error())
+			}
+			if !strings.Contains(err.Error(), test.key+"."+test.want+"forged") {
+				t.Fatalf("refusal lost the escaped label diagnostic %q: %q", test.want, err.Error())
+			}
+		})
+	}
+	// The newline arm never reaches the merge: validateProviderLabel blocks
+	// whitespace at pack load, and that refusal is already neutral.
+	t.Run("newline blocked by label guard", func(t *testing.T) {
+		dir := t.TempDir()
+		body := "providers:\n  \"\\nforged\": {}\n"
+		writePack(t, dir, "a.yaml", body)
+		writePack(t, dir, "b.yaml", body)
+		_, _, err := ApplyRulePacks(enabledBase(dir), nil)
+		if err == nil || !strings.Contains(err.Error(), "must not contain whitespace") {
+			t.Fatalf("newline label = %v, want the label-guard whitespace refusal", err)
+		}
+		if strings.Contains(err.Error(), "duplicates an existing key") {
+			t.Fatalf("newline label reached the merge refusal: %q", err.Error())
+		}
+		if strings.ContainsAny(err.Error(), errtext.ControlBytes) {
+			t.Fatalf("raw C0/DEL byte survives in the label-guard refusal: %q", err.Error())
+		}
+	})
 }
 
 func TestRulePacksEnforcePerPackEntryCap(t *testing.T) {
