@@ -129,39 +129,54 @@ module.exports = async function pluginsView(H) {
     sw.close();
   }
 
-  // ---- config-driven availability mirrors the server gates (R2-C18):
-  // requirePluginStorage runs before every install mode dispatch, and the
-  // remote check requires downloads plus a configured trust store, so the
-  // controls must answer the same availability the server would ----
+  // ---- config-driven availability mirrors every route's full config gate
+  // chain (R2-C18, V2-1): a control is enabled exactly when every config gate
+  // on its route passes, including the core refusals the handler guards do
+  // not name. Update and Rollback refuse empty storage, InstallSource and
+  // Update refuse unconfigured trust, Pin needs the dir on top of the
+  // handler's lock gate, and Verify accepts an empty dir with an empty ok
+  // report. Each row is one documented config state and the disabled set must
+  // match exactly, so an over-disabling mirror reddens too. ----
   {
     const control = (sd, action) => sd.querySelector(`[data-operator="${action}"]`);
-    // Storage unconfigured: install-source and inbox join upload in the
-    // disabled set; the remote check needs no storage and stays available.
-    const noStorage = await pluginPage(H, { doc: pluginDocFixture({ config: { dir: '', lock_file: '' } }) });
-    noStorage.sw.setDashView('plugins');
-    await settleUntil(() => noStorage.sd.getElementById('plugin-summary').textContent.length > 0);
-    check('install-source and inbox are disabled when plugin storage is unconfigured',
-      control(noStorage.sd, 'plugin-install-source').disabled && control(noStorage.sd, 'plugin-inbox').disabled);
-    check('the remote check stays available without storage when downloads and trust are configured',
-      !control(noStorage.sd, 'plugin-check').disabled);
-    noStorage.sw.close();
-    // Trust unconfigured: the check button mirrors the server's 403 gate.
-    const noTrust = await pluginPage(H, { doc: pluginDocFixture({ config: { trust_configured: false } }) });
-    noTrust.sw.setDashView('plugins');
-    await settleUntil(() => noTrust.sd.getElementById('plugin-summary').textContent.length > 0);
-    check('the remote check is disabled when the trust store is unconfigured',
-      control(noTrust.sd, 'plugin-check').disabled);
-    check('install-source and inbox stay available with storage and downloads configured',
-      !control(noTrust.sd, 'plugin-install-source').disabled && !control(noTrust.sd, 'plugin-inbox').disabled);
-    noTrust.sw.close();
-    // Fully configured: every management control is available.
-    const ready = await pluginPage(H);
-    ready.sw.setDashView('plugins');
-    await settleUntil(() => ready.sd.getElementById('plugin-summary').textContent.length > 0);
-    check('every install and check control is available when storage, downloads and trust are configured',
-      !control(ready.sd, 'plugin-install-source').disabled && !control(ready.sd, 'plugin-inbox').disabled &&
-      !control(ready.sd, 'plugin-check').disabled);
-    ready.sw.close();
+    const actions = ['plugin-check', 'plugin-install-source', 'plugin-inbox', 'plugin-upload',
+      'plugin-uninstall', 'plugin-rollback', 'plugin-pin', 'plugin-verify'];
+    const storage = ['plugin-install-source', 'plugin-inbox', 'plugin-upload',
+      'plugin-uninstall', 'plugin-rollback'];
+    const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' };
+    const rows = [
+      { name: 'fully configured', config: {}, disabled: [], updateDisabled: false },
+      { name: 'dir-empty lock-set', config: { dir: '' }, disabled: [...storage, 'plugin-pin'], updateDisabled: true },
+      { name: 'lock-empty dir-set', config: { lock_file: '' }, disabled: [...storage, 'plugin-pin'], updateDisabled: true },
+      { name: 'storage unconfigured', config: { dir: '', lock_file: '' }, disabled: [...storage, 'plugin-pin'] },
+      { name: 'downloads disabled', config: { downloads_enabled: false }, disabled: ['plugin-check', 'plugin-install-source'] },
+      { name: 'trust unconfigured', config: { trust_configured: false }, disabled: ['plugin-check', 'plugin-install-source'] },
+      { name: 'inbox unconfigured', config: { inbox_dir: '' }, disabled: ['plugin-inbox'] },
+    ];
+    for (const row of rows) {
+      const state = { doc: pluginDocFixture({ config: row.config }) };
+      if (row.updateDisabled !== undefined) {
+        state.reports = { '/admin/plugins/updates/check': { candidates: [candidate] } };
+      }
+      const page = await pluginPage(H, state);
+      page.sw.setDashView('plugins');
+      await settleUntil(() => page.sd.getElementById('plugin-summary').textContent.length > 0);
+      const expected = new Set(row.disabled);
+      const actual = actions.filter(a => control(page.sd, a).disabled);
+      const wanted = actions.filter(a => expected.has(a));
+      check('availability in the ' + row.name + ' state matches the full route gate chain',
+        JSON.stringify(actual) === JSON.stringify(wanted));
+      if (row.updateDisabled !== undefined) {
+        // The update control only renders after a check report; its mirror
+        // must still answer the storage gates when the check itself passed,
+        // because the check route reads lock install state, not the dir.
+        control(page.sd, 'plugin-check').click();
+        await settleUntil(() => control(page.sd, 'plugin-update') && page.sw.eval('operatorState.plugins.busy') === false);
+        check('the update control mirrors storage in the ' + row.name + ' state',
+          control(page.sd, 'plugin-update').disabled === row.updateDisabled);
+      }
+      page.sw.close();
+    }
   }
 
   // ---- empty and disabled states ----

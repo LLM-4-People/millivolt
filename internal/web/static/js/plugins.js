@@ -363,21 +363,26 @@ function syncPluginControls() {
   if (pane) pane.setAttribute('aria-busy', String(busy));
   const focused = captureFocus(pane, plugFocusKey);
   if (focused) pluginBusyFocus = focused;
-  // Availability mirrors the server gates, so a control is enabled exactly
-  // when its route would accept the action (R2-C18): requirePluginStorage
-  // runs before every install-mode dispatch (dir + lock_file), and the
-  // remote check requires downloads plus the boot-loaded trust policy's
-  // configured fact, which the document carries as trust_configured.
+  // Availability mirrors every route's full config-level gate chain, so a
+  // control is enabled exactly when each config gate on its route passes
+  // (R2-C18, V2-1): requirePluginStorage (dir + lock_file) guards every
+  // install-mode dispatch, the core Update and Rollback refuse empty storage
+  // as well, the remote check, remote install and update require downloads
+  // plus the boot-loaded trust policy's configured fact (trust_configured in
+  // the document), Pin adds the core dir gate to the handler's lock gate, and
+  // Verify accepts an empty dir with an empty ok report. Filesystem and
+  // content state (inbox contents, installed ids, signatures, network) remain
+  // honest server refusals the document cannot carry.
   const storageReady = !!cfg.dir && !!cfg.lock_file;
+  const remoteReady = !!cfg.downloads_enabled && !!cfg.trust_configured;
   document.querySelectorAll('#view-plugins [data-operator]').forEach(btn => {
     const action = btn.dataset.operator;
     let unavailable = false;
-    if (action === 'plugin-check') unavailable = !cfg.downloads_enabled || !cfg.trust_configured;
-    else if (action === 'plugin-install-source') unavailable = !cfg.downloads_enabled || !storageReady;
-    else if (action === 'plugin-update') unavailable = !cfg.downloads_enabled;
+    if (action === 'plugin-check') unavailable = !remoteReady;
+    else if (action === 'plugin-install-source' || action === 'plugin-update') unavailable = !remoteReady || !storageReady;
     else if (action === 'plugin-inbox') unavailable = !cfg.inbox_dir || !storageReady;
     else if (action === 'plugin-upload' || action === 'plugin-uninstall' || action === 'plugin-rollback') unavailable = !storageReady;
-    else if (action === 'plugin-pin') unavailable = !cfg.lock_file;
+    else if (action === 'plugin-pin') unavailable = !cfg.lock_file || !cfg.dir;
     btn.disabled = busy || unavailable;
   });
   if (!busy) {
