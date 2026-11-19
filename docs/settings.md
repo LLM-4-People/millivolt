@@ -1015,23 +1015,27 @@ Body rewrites apply to Chat Completions or Anthropic client bodies before transl
 
 ## Plugins
 
-Declarative YAML rule packs merged into the config at boot and on reload. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change. The plugins_enabled switch and plugin_dir are boot-bound; restart to change them. A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them.
+Declarative YAML rule packs merged into the config at boot and on reload, plus boot-loaded sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) running in the embedded runtime under the ABI capability gates. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change.
+
+Modules are untrusted guest code, verified against trust, pins and the version floor before loading. The plugins_enabled switch and plugin_dir are boot-bound; restart to change them. A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them.
 
 #### `plugins_enabled`
 
-Load rule packs · `bool`
+Enable plugins · `bool`
 
 Default `false` · Accepted - · Restart required
 
-Load YAML rule packs from plugin_dir. Each pack may contribute only model_rules, provider_aliases, providers, request_overrides, sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.
+Boot the plugin platform from plugin_dir: YAML rule packs merged into the config, and sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) loaded into the embedded runtime. Each pack may contribute only model_rules, provider_aliases, providers, request_overrides, sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Modules are verified against trust, pins and the version floor before instantiation and run under the ABI capability gates.
+
+Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.
 
 #### `plugin_dir`
 
-Rule pack directory · `string`
+Plugin directory · `string`
 
 Default `""` · Accepted <= 4096 · Restart required
 
-Directory of direct .yaml/.yml rule packs, read in sorted filename order. Empty disables loading even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload. Restart required.
+Shared directory of direct .yaml/.yml rule packs (read in sorted filename order) and boot-loaded plugin modules (.wasm manifest pairs and .mvplugin archives). Empty disables both even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown pack keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload, while module changes need a restart. Restart required.
 
 #### `plugin_credentials_file`
 

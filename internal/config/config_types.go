@@ -590,16 +590,24 @@ type Config struct {
 	SubConversations []SubConversation `yaml:"sub_conversations" json:"sub_conversations"`
 
 	// ---- plugin platform ----
-	// PluginsEnabled loads declarative YAML rule packs from PluginDir. Pack
-	// contents are re-merged on reload, but the switch itself is boot-bound:
-	// a restart applies a change. Rule packs contribute allowlisted data keys
-	// only, never executable code; validatePlugins and the rule-pack loader
-	// own the bounds.
+	// PluginsEnabled boots the plugin platform from PluginDir: declarative
+	// YAML rule packs merged into the config, and the sandboxed WASM modules
+	// (.wasm manifest pairs and .mvplugin archives) loaded into the embedded
+	// runtime. Pack contents are re-merged on reload, but the switch itself
+	// is boot-bound: a restart applies a change. Rule packs contribute
+	// allowlisted data keys only, never executable code; modules are
+	// untrusted guest code verified against trust, pins and the version floor
+	// and run under the ABI capability gates. validatePlugins and the
+	// rule-pack loader own the pack bounds; the plugins runtime owns the
+	// module bounds.
 	PluginsEnabled bool `yaml:"plugins_enabled" json:"plugins_enabled"`
-	// PluginDir is the directory of YAML rule packs, read in sorted filename
-	// order. Empty disables loading even when PluginsEnabled is true. Only
-	// direct .yaml/.yml regular files are read. Which directory is used is
-	// boot-bound; the packs inside it are re-read on reload.
+	// PluginDir is the shared plugin directory: YAML rule packs read in
+	// sorted filename order, plus the .wasm/.mvplugin modules the boot-loaded
+	// sandboxed runtime verifies and instantiates. Empty disables both even
+	// when PluginsEnabled is true. Rule packs are direct .yaml/.yml regular
+	// files; symlinks and unknown keys are refused. Which directory is used
+	// is boot-bound; the packs inside it are re-read on reload, while module
+	// changes need a restart.
 	PluginDir string `yaml:"plugin_dir" json:"plugin_dir"`
 	// PluginCredentialsFile is an optional JSON file of hashed, scoped plugin
 	// credentials. Raw tokens are never stored here, and the file is separate
