@@ -26,10 +26,12 @@ without leaving the instance.
 ## Positioning
 
 One Go binary is the whole product: proxy, SQLite history, dashboard, MCP
-surface. It stays a relay, not a platform - no separate provider registry, no
-API-key vault, no user accounts, no external analytics. Per-attempt
-observability is the differentiator: retries, absorbed failures, and in-band
-statuses a committed 200 hid are first-class facts.
+surface. Optional operator-installed sandboxed plugins extend observation, not
+control, and may fetch only operator-allowlisted HTTPS hosts. It stays a relay,
+not a platform - no separate provider registry, no API-key vault, no user
+accounts, no bundled analytics or telemetry. Per-attempt observability is the
+differentiator: retries, absorbed failures, and in-band statuses a committed 200
+hid are first-class facts.
 
 ## Operating context
 

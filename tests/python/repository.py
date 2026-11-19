@@ -1133,6 +1133,21 @@ class PublishedContracts(unittest.TestCase):
         self.assertNotIn("fails the fetch fail-open", security)
         self.assertNotIn("the guest sees an error class", security)
 
+    def test_product_positioning_names_the_optional_observer_surface(self):
+        """PRODUCT.md positioning mirrors README's authorized plugin admission
+        (optional operator-installed sandboxed observers, allowlisted fetch
+        only) and keeps the analytics claim precise: no bundled analytics or
+        telemetry, not the ambiguous 'no external analytics' (R2-C30)."""
+        product = re.sub(r"\s+", " ", self.read("PRODUCT.md"))
+        positioning = product.split("## Positioning", 1)[1].split("## ", 1)[0]
+        readme = re.sub(r"\s+", " ", self.read("README.md"))
+        self.assertIn("Optional operator-installed sandboxed plugins", positioning)
+        for surface in (positioning, readme):
+            self.assertIn("extend observation, not control", surface)
+            self.assertIn("may fetch only operator-allowlisted HTTPS hosts", surface)
+        self.assertIn("no bundled analytics or telemetry", positioning)
+        self.assertNotIn("no external analytics", positioning)
+
     def test_dashboard_copy_keeps_global_totals_global(self):
         # The KPI band stays global while explorer cards, timelines and the
         # request log follow the selected scope. Both first-read surfaces must
