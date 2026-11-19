@@ -360,6 +360,13 @@ module.exports = async function chartE2e(H) {
     lastCSSRule('tr.day-sep td')?.style.getPropertyValue('top') === '29.5px');
   check('the request log declares a visible focus ring',
     lastCSSRule('#tbl-requests:focus-visible')?.style.getPropertyValue('outline')?.includes('var(--focus-outline)') === true);
+  // The view panels are tab stops (tabindex=0) like main, the storm banner
+  // and the console pane, so they own the same system accent ring instead
+  // of the UA default (R2-C25).
+  check('the view panels declare the system focus ring',
+    lastCSSRule('.view-panel:focus-visible')?.style.getPropertyValue('outline')?.includes('var(--focus-outline)') === true &&
+    [...d.querySelectorAll('.view-panel')].length === 2 &&
+    [...d.querySelectorAll('.view-panel')].every(panel => panel.getAttribute('tabindex') === '0'));
   // Duplicate-rule mutation: a later rule with the same selector owns the
   // browser's declaration. The pins above must read the last match, not a
   // stale first occurrence.

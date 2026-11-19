@@ -450,6 +450,7 @@
   .view-tab.active { color: var(--text); border-bottom-color: var(--accent); }
   .view-tab:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
   .view-panel { min-width: 0; }
+  .view-panel:focus-visible { outline: var(--focus-outline); outline-offset: -1px; }
   @media (max-width: 800px) {
     .view-tabs { margin-bottom: 12px; }
     .view-tab { min-height: var(--tap); flex: 1; }
