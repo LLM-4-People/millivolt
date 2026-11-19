@@ -6,11 +6,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
 	"github.com/LLM-4-People/millivolt/internal/config"
-	"github.com/LLM-4-People/millivolt/internal/logging"
 )
 
 // rulePackSigningPrefix domain-separates rule-pack signatures from module
@@ -50,30 +48,23 @@ func (t *Trust) RulePackVerifier(dir string) config.PackVerifier {
 		}
 		raw, err := readBoundedFile(filepath.Join(dir, name+".sig"), maxTrustBytes)
 		if err != nil {
-			return packRefusal(name, fmt.Errorf("unsigned but plugin trust is configured: %w", err))
+			return trustRefusal("rule pack", name, fmt.Errorf("unsigned but plugin trust is configured: %w", err))
 		}
 		var sidecar rulePackSignature
 		if err := adminjson.Unmarshal(raw, &sidecar); err != nil {
-			return packRefusal(name, fmt.Errorf("signature sidecar: %w", err))
+			return trustRefusal("rule pack", name, fmt.Errorf("signature sidecar: %w", err))
 		}
 		key, ok := t.keys[sidecar.Signer]
 		if !ok {
-			return packRefusal(name, fmt.Errorf("signer %q is not trusted", sidecar.Signer))
+			return trustRefusal("rule pack", name, fmt.Errorf("signer %q is not trusted", sidecar.Signer))
 		}
-		sig, err := hex.DecodeString(sidecar.Signature)
-		if err != nil || len(sig) != ed25519.SignatureSize || strings.ToLower(sidecar.Signature) != sidecar.Signature {
-			return packRefusal(name, fmt.Errorf("signature is malformed"))
+		sig, ok := decodeEd25519Hex(sidecar.Signature, ed25519.SignatureSize)
+		if !ok {
+			return trustRefusal("rule pack", name, fmt.Errorf("signature is malformed"))
 		}
 		if !ed25519.Verify(key, RulePackSigningPayload(name, data), sig) {
-			return packRefusal(name, fmt.Errorf("signature is invalid"))
+			return trustRefusal("rule pack", name, fmt.Errorf("signature is invalid"))
 		}
 		return nil
 	}
-}
-
-// packRefusal logs one pack verification failure with the pack identity and
-// the reason, never key material, and returns the error for the merge gate.
-func packRefusal(name string, err error) error {
-	logging.Printf("", "plugin trust: rule pack %q: %v", name, err)
-	return err
 }

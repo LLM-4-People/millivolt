@@ -3,7 +3,6 @@ package plugins
 import (
 	"bytes"
 	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -87,8 +86,8 @@ func LoadTrust(path string) (*Trust, error) {
 		if !pluginIDPattern.MatchString(key.ID) {
 			return nil, fmt.Errorf("plugin trust[%d]: invalid id", i)
 		}
-		decoded, err := hex.DecodeString(key.Ed25519Public)
-		if err != nil || len(decoded) != ed25519.PublicKeySize || strings.ToLower(key.Ed25519Public) != key.Ed25519Public {
+		decoded, ok := decodeEd25519Hex(key.Ed25519Public, ed25519.PublicKeySize)
+		if !ok {
 			return nil, fmt.Errorf("plugin trust[%d]: ed25519_public must be %d lowercase hex characters", i, ed25519.PublicKeySize*2)
 		}
 		if _, exists := trust.keys[key.ID]; exists {
@@ -112,29 +111,32 @@ func (t *Trust) Verify(m *PluginManifest) error {
 	if !t.Configured() {
 		return nil
 	}
-	if m == nil || m.Signer == "" || m.Signature == "" {
-		return trustRefusal(m, fmt.Errorf("manifest is unsigned but plugin trust is configured"))
-	}
-	key, ok := t.keys[m.Signer]
-	if !ok {
-		return trustRefusal(m, fmt.Errorf("manifest signer %q is not trusted", m.Signer))
-	}
-	sig, err := hex.DecodeString(m.Signature)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return trustRefusal(m, fmt.Errorf("manifest signature is malformed"))
-	}
-	if !ed25519.Verify(key, m.SigningPayload(), sig) {
-		return trustRefusal(m, fmt.Errorf("manifest signature is invalid"))
-	}
-	return nil
-}
-
-func trustRefusal(m *PluginManifest, err error) error {
 	id := ""
 	if m != nil {
 		id = m.ID
 	}
-	logging.Printf("", "plugin trust: manifest %q: %v", id, err)
+	if m == nil || m.Signer == "" || m.Signature == "" {
+		return trustRefusal("manifest", id, fmt.Errorf("manifest is unsigned but plugin trust is configured"))
+	}
+	key, ok := t.keys[m.Signer]
+	if !ok {
+		return trustRefusal("manifest", id, fmt.Errorf("manifest signer %q is not trusted", m.Signer))
+	}
+	sig, ok := decodeEd25519Hex(m.Signature, ed25519.SignatureSize)
+	if !ok {
+		return trustRefusal("manifest", id, fmt.Errorf("manifest signature is malformed"))
+	}
+	if !ed25519.Verify(key, m.SigningPayload(), sig) {
+		return trustRefusal("manifest", id, fmt.Errorf("manifest signature is invalid"))
+	}
+	return nil
+}
+
+// trustRefusal logs one trust verification failure with the subject identity
+// and the reason, never key material, and returns the error for the caller's
+// gate. Manifests and rule packs share this one owner (B3).
+func trustRefusal(subject, id string, err error) error {
+	logging.Printf("", "plugin trust: %s %q: %v", subject, id, err)
 	return err
 }
 

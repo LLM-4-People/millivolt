@@ -163,8 +163,7 @@ func (m *PluginManifest) Validate() error {
 		if !pluginIDPattern.MatchString(m.Signer) {
 			return fmt.Errorf("signer: must be a lowercase identifier of at most 64 characters")
 		}
-		sig, err := hex.DecodeString(m.Signature)
-		if err != nil || len(sig) != ed25519.SignatureSize || strings.ToLower(m.Signature) != m.Signature {
+		if _, ok := decodeEd25519Hex(m.Signature, ed25519.SignatureSize); !ok {
 			return fmt.Errorf("signature: must be %d lowercase hex characters", ed25519.SignatureSize*2)
 		}
 	}
@@ -206,6 +205,22 @@ func pluginValidDigest(digest string) bool {
 	}
 	decoded, err := hex.DecodeString(digest)
 	return err == nil && len(decoded) == sha256.Size
+}
+
+// decodeEd25519Hex is the one lowercase-hex decode/shape owner for ed25519
+// key and signature material, matching the pluginValidDigest pattern:
+// exactly size*2 lowercase hex characters decoding to size bytes. Manifest
+// signatures, trust keys and rule-pack sidecars all read it, so the shape
+// cannot drift between boundaries (B3).
+func decodeEd25519Hex(s string, size int) ([]byte, bool) {
+	if len(s) != size*2 || strings.ToLower(s) != s {
+		return nil, false
+	}
+	decoded, err := hex.DecodeString(s)
+	if err != nil || len(decoded) != size {
+		return nil, false
+	}
+	return decoded, true
 }
 
 // readBoundedFile reads one regular file under an explicit byte cap. The

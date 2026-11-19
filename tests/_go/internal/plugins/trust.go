@@ -129,6 +129,27 @@ func TestTrustRejectsWrongKeyUnderTrustedSigner(t *testing.T) {
 	}
 }
 
+// TestTrustVerifyRequiresLowercaseSignatureHex pins the unified ed25519-hex
+// shape owner (B3): Verify previously decoded uppercase hex without the
+// lowercase check the manifest, trust-key and sidecar boundaries enforced,
+// so one signature spelling was judged differently per boundary.
+func TestTrustVerifyRequiresLowercaseSignatureHex(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, err := LoadTrust(writeTrust(t, t.TempDir(), "release", pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := fixtureManifest()
+	signManifest(m, "release", priv)
+	m.Signature = strings.ToUpper(m.Signature)
+	if err := trust.Verify(m); err == nil || !strings.Contains(err.Error(), "malformed") {
+		t.Fatalf("uppercase signature hex accepted: %v", err)
+	}
+}
+
 // TestTrustRejectsTamperedPayload is the T6 gap: every SigningPayload field
 // is signature-bound, so changing any one of them after signing must fail
 // verification even though the signature bytes are untouched.
