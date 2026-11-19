@@ -61,8 +61,8 @@ var (
 	// are boot-bound; reload re-merges rule packs with this one verifier.
 	livePluginTrust *plugins.Trust
 	// livePluginCredentials is the boot-loaded scoped credential store. The
-	// admission surface that consumes it lands with the MCP capability
-	// layer; until then no scoped token is admitted anywhere.
+	// operator gate admits its digests on /mcp and on the MCP transport's
+	// marked internal calls; the full operator token remains the superset.
 	livePluginCredentials *plugins.Credentials
 	// dashPayload memoizes the bootstrap's exported config payload by live
 	// config POINTER identity: a reload always publishes a fresh clone, so the
@@ -421,8 +421,10 @@ func main() {
 
 	// The operator gate's credential is process-bound (env only, re-read on
 	// restart or handoff, never on reload). Failing the boot on an invalid
-	// credential keeps deny-by-default honest - no silent weaker policy.
-	gate := newOperatorGate(mustOperatorToken())
+	// credential keeps deny-by-default honest - no silent weaker policy. The
+	// boot-loaded scoped credential store rides the same gate: scoped
+	// digests are admitted only on /mcp and the marked internal MCP calls.
+	gate := newOperatorGateWithCredentials(mustOperatorToken(), livePluginCredentials)
 
 	mux, handler := newOperatorMux(gate, cfg)
 	// Liveness and readiness are the open server routes besides inference:

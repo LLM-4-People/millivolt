@@ -135,7 +135,10 @@ type RouteCall struct {
 // today (backup, restore, queue drain) still carries its requirement, so a
 // future consumer inherits an explicit policy decision instead of an unmapped
 // hole. No scoped credential reaches those routes today because tool
-// registration is derived from the routes each tool declares.
+// registration is derived from the routes each tool declares. The open
+// probes (healthz, readyz) carry a requirement for totality, but the gate's
+// open-path exemption precedes admission, so they stay public and the table
+// is never consulted for them.
 var routeCapabilities = map[RouteCall]Capability{
 	{http.MethodGet, RouteHealthz}:      CapabilityMetrics,
 	{http.MethodGet, RouteReadyz}:       CapabilityMetrics,

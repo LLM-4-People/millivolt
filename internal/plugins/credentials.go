@@ -5,10 +5,10 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
+	"github.com/LLM-4-People/millivolt/internal/mcp"
 )
 
 // CredentialsMaxBytes and CredentialsMaxEntries bound the credential file
@@ -19,23 +19,6 @@ const (
 	CredentialsMaxEntries = 64
 	credentialMaxIDBytes  = 128
 )
-
-// credentialScopes is the closed scope vocabulary a credential file may
-// grant; an unknown scope fails the whole load, never a silently ignored
-// string. The MCP capability layer consumes these exact strings at admission
-// and owns the authoritative vocabulary once it lands; a contract test must
-// pin the two lists together so a scope cannot exist here without a consumer.
-var credentialScopes = []string{
-	"read:metrics",
-	"read:records",
-	"read:audit",
-	"read:config",
-	"control:pause",
-	"control:audit",
-	"admin:config",
-	"admin:history",
-	"plugin:manage",
-}
 
 type credentialFile struct {
 	Credentials []credentialEntry `json:"credentials"`
@@ -50,7 +33,7 @@ type credentialEntry struct {
 type credential struct {
 	id     string
 	hash   [sha256.Size]byte
-	scopes []string
+	scopes mcp.CapabilitySet
 }
 
 // Credentials is an immutable set of scoped plugin tokens loaded at boot.
@@ -106,32 +89,34 @@ func LoadCredentials(path string) (*Credentials, error) {
 		if len(entry.Scopes) == 0 {
 			return nil, fmt.Errorf("plugin credentials[%d]: at least one scope is required", i)
 		}
-		scopes := make([]string, 0, len(entry.Scopes))
-		for _, scope := range entry.Scopes {
-			if !slices.Contains(credentialScopes, scope) {
-				return nil, fmt.Errorf("plugin credentials[%d]: unknown capability %q", i, scope)
-			}
-			if !slices.Contains(scopes, scope) {
-				scopes = append(scopes, scope)
-			}
+		// The MCP capability owner is the one vocabulary authority: the
+		// store admits exactly the spellings ParseCapabilities accepts, so a
+		// scope cannot exist here without a consumer on the MCP boundary.
+		scopes, err := mcp.ParseCapabilities(entry.Scopes)
+		if err != nil {
+			return nil, fmt.Errorf("plugin credentials[%d]: %w", i, err)
 		}
 		store.entries = append(store.entries, credential{id: entry.ID, hash: hash, scopes: scopes})
 	}
 	return store, nil
 }
 
-// Lookup returns the granted scopes for a presented token. The comparison is
-// over digests and constant-time for every stored entry, so neither token
-// content nor length leaks through the credential store. The returned slice
-// is a private copy; the store stays immutable.
-func (c *Credentials) Lookup(token string) ([]string, bool) {
+// Lookup returns the granted capability set for a presented token. The
+// comparison is over digests and constant-time for every stored entry, so
+// neither token content nor length leaks through the credential store. The
+// returned set is a private copy; the store stays immutable.
+func (c *Credentials) Lookup(token string) (mcp.CapabilitySet, bool) {
 	if c == nil || token == "" {
 		return nil, false
 	}
 	sum := sha256.Sum256([]byte(token))
 	for _, entry := range c.entries {
 		if subtle.ConstantTimeCompare(sum[:], entry.hash[:]) == 1 {
-			return append([]string(nil), entry.scopes...), true
+			scopes := make(mcp.CapabilitySet, len(entry.scopes))
+			for capability, granted := range entry.scopes {
+				scopes[capability] = granted
+			}
+			return scopes, true
 		}
 	}
 	return nil, false

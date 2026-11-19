@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/LLM-4-People/millivolt/internal/mcp"
 )
 
 const pluginTestToken = "plugin-scoped-credential-0123456789"
@@ -39,17 +41,17 @@ func TestLoadCredentialsAndLookup(t *testing.T) {
 		t.Fatalf("Len() = %d, want 1", store.Len())
 	}
 	scopes, ok := store.Lookup(pluginTestToken)
-	if !ok || len(scopes) != 2 || scopes[0] != "read:metrics" || scopes[1] != "read:records" {
-		t.Fatalf("Lookup scopes = %v, ok = %v", scopes, ok)
+	if !ok || len(scopes) != 2 || !scopes.Allows(mcp.CapabilityMetrics) || !scopes.Allows(mcp.CapabilityRecords) {
+		t.Fatalf("Lookup scopes = %v, ok = %v", scopes.Strings(), ok)
 	}
 	if _, ok := store.Lookup("wrong-token"); ok {
 		t.Fatal("wrong token must not authenticate")
 	}
-	// The returned slice is a private copy: a caller cannot widen the store.
-	scopes[0] = "admin:config"
+	// The returned set is a private copy: a caller cannot widen the store.
+	scopes[mcp.CapabilityAdminConfig] = true
 	again, _ := store.Lookup(pluginTestToken)
-	if again[0] != "read:metrics" {
-		t.Fatalf("Lookup aliases the stored scopes: %v", again)
+	if again.Allows(mcp.CapabilityAdminConfig) {
+		t.Fatalf("Lookup aliases the stored scopes: %v", again.Strings())
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -128,14 +130,36 @@ func TestLoadCredentialsMissingFileFails(t *testing.T) {
 	}
 }
 
-func TestCredentialScopeVocabularyIsClosed(t *testing.T) {
-	// Every scope the store accepts is a bounded lowercase namespaced string;
-	// the table drives the whole vocabulary through the real load boundary so
-	// a scope cannot be added to the list without surviving validation.
-	for _, scope := range credentialScopes {
-		body := fmt.Sprintf(`{"credentials":[{"id":"a","hash":%q,"scopes":[%q]}]}`, tokenHash(pluginTestToken), scope)
-		if _, err := LoadCredentials(writeCredentials(t, body)); err != nil {
-			t.Fatalf("vocabulary scope %q rejected: %v", scope, err)
+// TestCredentialVocabularyMatchesTheMCPOwner is the reconciliation contract:
+// the store admits exactly the canonical MCP vocabulary, driven through the
+// real load boundary for every capability the owner declares, and the load
+// decision agrees with ParseCapabilities on spellings outside it. The
+// interim credentialScopes list is gone; a scope cannot exist in the store
+// without a consumer on the MCP boundary, and plugin:manage (no consumer)
+// must fail the load.
+func TestCredentialVocabularyMatchesTheMCPOwner(t *testing.T) {
+	for _, capability := range mcp.Vocabulary() {
+		body := fmt.Sprintf(`{"credentials":[{"id":"a","hash":%q,"scopes":[%q]}]}`, tokenHash(pluginTestToken), string(capability))
+		store, err := LoadCredentials(writeCredentials(t, body))
+		if err != nil {
+			t.Fatalf("vocabulary capability %q rejected: %v", capability, err)
+		}
+		scopes, ok := store.Lookup(pluginTestToken)
+		if !ok || !scopes.Allows(capability) || len(scopes) != 1 {
+			t.Fatalf("capability %q: Lookup = %v, ok = %v", capability, scopes.Strings(), ok)
+		}
+	}
+	// The load boundary and the canonical parser agree on every spelling,
+	// including the removed dead capability and near-miss spellings.
+	for _, spelling := range []string{
+		"plugin:manage", "read:all", "read:metrics ", "READ:METRICS",
+		"read:metric", "admin:config", "control:audit", "", "read:metrics,read:records",
+	} {
+		body := fmt.Sprintf(`{"credentials":[{"id":"a","hash":%q,"scopes":[%q]}]}`, tokenHash(pluginTestToken), spelling)
+		_, loadErr := LoadCredentials(writeCredentials(t, body))
+		_, parseErr := mcp.ParseCapabilities([]string{spelling})
+		if (loadErr == nil) != (parseErr == nil) {
+			t.Fatalf("spelling %q: load error = %v, parse error = %v; the store must admit exactly the canonical vocabulary", spelling, loadErr, parseErr)
 		}
 	}
 }
