@@ -130,6 +130,34 @@ func TestReloadInvalidAllowlistKeepsRunningPolicy(t *testing.T) {
 	}
 }
 
+// The operator trust list is the same fail-closed shape: a reload with an
+// invalid entry fails and keeps the running list; a mixed list never applies
+// its valid prefix, and the source is never rewritten.
+func TestReloadInvalidTrustedProxiesKeepsRunningPolicy(t *testing.T) {
+	liveReloadFixture(t)
+	good := []byte("operator_trusted_proxies:\n  - 127.0.0.1/32\n")
+	if err := os.WriteFile(liveConfigPath, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reloadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	bad := []byte("operator_trusted_proxies:\n  - 127.0.0.1/32\n  - garbage\n")
+	if err := os.WriteFile(liveConfigPath, bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reloadConfig(); err == nil {
+		t.Fatal("reload accepted a mixed valid/invalid trust list")
+	}
+	if !slices.Equal(liveCfg.OperatorTrustedProxies, []string{"127.0.0.1/32"}) {
+		t.Fatalf("failed reload changed the running trust list: %v", liveCfg.OperatorTrustedProxies)
+	}
+	got, err := os.ReadFile(liveConfigPath)
+	if err != nil || !bytes.Equal(got, bad) {
+		t.Fatalf("failed reload rewrote the active config: %v %q", err, got)
+	}
+}
+
 // A boot-time repair is not a reload behavior: unknown debris is reported and
 // applied around it, but the reload never rewrites the file.
 func TestReloadUnknownDebrisDoesNotRewrite(t *testing.T) {

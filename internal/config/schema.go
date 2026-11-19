@@ -81,6 +81,7 @@ func Categories() []Category {
 		{ID: "storage", Label: "Storage", Help: "Durable SQLite write pipeline. Restart to apply."},
 		{ID: "backup", Label: "Backup", Help: "Download or restore a self-checked archive of the saved config, the SQLite history, or both. Restore inspects first and the apply is confirmed. Merge keeps live defaults and live request ids; replace loads and validates the backup, writes canonical YAML, and preserves CLI-overridden listen and db_path."},
 		{ID: "mcp", Label: "MCP", Help: "The operator-gated /mcp LLM tool endpoint: mcp_enabled registers the route or keeps it reserved (404, never inference), and the limits bound what its tools return to a model. Restart to apply; the route table and the endpoint's services are built once at boot."},
+		{ID: "operator", Label: "Operator gate", Help: "Operator-plane access policy: the trusted-proxy list the brute-force throttle reads to resolve client addresses behind an ingress. The credential itself stays in MILLIVOLT_OPERATOR_TOKEN, never in config."},
 		{ID: "dashboard", Label: "Dashboard", Help: "Live-view cadence and request-log window. Hot-reloads; open dashboards pick up the next tick."},
 		{ID: "models", Label: "Models", Help: "Model grouping rules - an ordered rewrite pipeline merging spelling variants of the same model in every grouped surface. Records keep their exact spelling; hot-reloads."},
 		{ID: "providers", Label: "Providers", Help: "Optional per-provider JSON field-name maps: usage/cost response keys, the models metadata endpoint merged into /v1/models, ensured tool names injected into relayed chat bodies, and optional upstream wire headers. Empty = auto-detect."},
@@ -419,6 +420,11 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 		{Key: "mcp_timeout", Category: "mcp", Label: "Request timeout",
 			Help: "Bounds every in-process call the endpoint's tools make to the proxy, including mutations. Must be > 0. Restart required.",
 			Kind: KindDuration, HotReload: false},
+
+		// ---- operator ----
+		{Key: "operator_trusted_proxies", Category: "operator", Label: "Trusted proxies",
+			Help: "IPs or CIDRs of the ingress hops whose appended X-Forwarded-For the operator gate's brute-force throttle may trust. Default empty: the header is never read and the throttle keys on the socket peer, so a directly exposed instance needs no configuration. List every hop between the client and this listener that correctly appends the client address (the shipped same-host NGINX example: 127.0.0.1/32 and ::1/128). With a trusted peer the gate merges every X-Forwarded-For line, walks right to left skipping trusted addresses, and keys on the first untrusted one; an unparseable element stops the walk and an all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that passes a client-supplied header through without appending is spoofable, and trusting every address (0.0.0.0/0 or ::/0) reopens that spoofing. Hot-reloads; no restart required.",
+			Kind: KindStrings, HotReload: true},
 
 		// ---- dashboard ----
 		{Key: "dash_log_rows", Category: "dashboard", Label: "Request log rows",

@@ -66,7 +66,7 @@ func TestMCPHTTPEndpointScopedCredentials(t *testing.T) {
 	store := scopeTestStoreFromJSON(t, `{"credentials":[`+
 		entry("metrics", metricsToken, "read:metrics")+`,`+
 		entry("records", recordsToken, "read:records")+`]}`)
-	gate := newOperatorGateWithCredentials(mcpEndpointToken, store)
+	gate := newOperatorGateWithCredentials(mcpEndpointToken, store, nil)
 	mux, handler := newOperatorMux(gate, config.Default())
 
 	var escaped atomic.Bool
@@ -217,7 +217,7 @@ func TestMCPHTTPEndpointScopedToolExecution(t *testing.T) {
 			i, hex.EncodeToString(sum[:]), scopes))
 	}
 	store := scopeTestStoreFromJSON(t, `{"credentials":[`+strings.Join(entries, ",")+`]}`)
-	gate := newOperatorGateWithCredentials(mcpEndpointToken, store)
+	gate := newOperatorGateWithCredentials(mcpEndpointToken, store, nil)
 	mux, handler := newOperatorMux(gate, config.Default())
 
 	var escaped atomic.Bool

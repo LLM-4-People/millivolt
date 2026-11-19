@@ -120,7 +120,7 @@ func (e *configValueError) Unwrap() error { return e.err }
 // boundary. An invalid value must never be silently dropped.
 func failClosedYAMLKey(key string) bool {
 	switch key {
-	case "allowed_base_urls", "listen":
+	case "allowed_base_urls", "listen", "operator_trusted_proxies":
 		return true
 	default:
 		return false
@@ -130,9 +130,10 @@ func failClosedYAMLKey(key string) bool {
 // LoadFile is the lenient library/test read. It reads the YAML config at path
 // (may be empty) and merges recognized, valid keys over the built-in defaults;
 // a missing file yields the defaults. Unknown keys, extra YAML documents and an
-// invalid type or range for an ordinary key are omitted. `allowed_base_urls`
-// and `listen` are the exceptions: their invalid values describe a security or
-// bind boundary, so they fail the read instead of being dropped. Production
+// invalid type or range for an ordinary key are omitted. The fail-closed keys
+// (failClosedYAMLKey: allowed_base_urls, listen, operator_trusted_proxies) are
+// the exceptions: their invalid values describe a security or bind boundary,
+// so they fail the read instead of being dropped. Production
 // does not call it: boot uses LoadFileRepair, reload uses LoadFileStrict, and
 // Settings, backup and the healthcheck use their strict reads. A duplicate
 // top-level key is ambiguous and returns a parse error naming the key and line.
@@ -202,10 +203,11 @@ func LoadFileRepair(path string) (*Config, []string, error) {
 		if errors.As(err, &duplicate) {
 			return nil, nil, err
 		}
-		// The two fail-closed keys are salvaged from the debris before the
+		// The fail-closed keys are salvaged from the debris before the
 		// default document replaces it. Without this a corrupt file silently
-		// moved the bind address back to the default and emptied the origin
-		// allowlist, which are exactly the boundaries the sibling paths keep.
+		// moved the bind address back to the default, emptied the origin
+		// allowlist and dropped the operator trust list, which are exactly
+		// the boundaries the sibling paths keep.
 		// A key the debris names but cannot yield fails boot; the source stays
 		// in place so the failure is not repeated against a replacement.
 		cfg = Default()

@@ -77,13 +77,16 @@ func cloneSubConversations(ss []SubConversation) []SubConversation {
 
 // Clone returns a deep copy of c, so a reload can swap in a fully independent
 // snapshot: the Providers map, its nested slices/maps, the AllowedBaseURLs
-// slice and the rule-pack origins metadata are all copied, never shared with
-// a prior snapshot. The proxy treats each snapshot as immutable, so a live
-// snapshot is never mutated by a reload.
+// and OperatorTrustedProxies slices and the rule-pack origins metadata are
+// all copied, never shared with a prior snapshot. The proxy treats each
+// snapshot as immutable, so a live snapshot is never mutated by a reload.
 func (c *Config) Clone() *Config {
 	out := *c // value copy of all scalar fields
 	if c.AllowedBaseURLs != nil {
 		out.AllowedBaseURLs = append([]string(nil), c.AllowedBaseURLs...)
+	}
+	if c.OperatorTrustedProxies != nil {
+		out.OperatorTrustedProxies = append([]string(nil), c.OperatorTrustedProxies...)
 	}
 	if c.StormStatusCodes != nil {
 		out.StormStatusCodes = append([]string{}, c.StormStatusCodes...)

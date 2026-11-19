@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -130,6 +131,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("allowed_base_urls: %s: host must be lowercase (the runtime prefix match is byte-sensitive); use %q",
 				redactedBaseURL(entry), u.Scheme+"://"+strings.ToLower(u.Host)+u.EscapedPath())
 		}
+	}
+	if err := validateOperatorTrustedProxies(c); err != nil {
+		return err
 	}
 	// counts / sizes (>= 0; 0 means "unlimited" only where documented)
 	if c.HistorySize < 1 || c.HistorySize > 1_000_000 {
@@ -800,6 +804,68 @@ func validatePlugins(c *Config) error {
 			strings.ContainsAny(host, "/?#@ \t\r\n") {
 			return fmt.Errorf("plugin_http_allow_hosts: invalid host %q", host)
 		}
+	}
+	return nil
+}
+
+// ParseOperatorTrustedProxy parses one operator_trusted_proxies entry into
+// the canonical prefix the gate compares against: a CIDR masked to its
+// network, a bare IP as its host prefix (/32 or /128). It is the one parse
+// owner the load validation and the gate's live resolver share, so a
+// validated entry and a runtime trust check can never disagree about shape.
+// Addresses are not secrets, so a rejected entry is echoed verbatim in the
+// key-named error.
+func ParseOperatorTrustedProxy(entry string) (netip.Prefix, error) {
+	if strings.TrimSpace(entry) == "" {
+		return netip.Prefix{}, fmt.Errorf("operator_trusted_proxies: entry must not be empty or only whitespace")
+	}
+	if strings.Contains(entry, "/") {
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			return netip.Prefix{}, fmt.Errorf("operator_trusted_proxies: %q must be an IP address or CIDR prefix", entry)
+		}
+		// The gate compares unmapped addresses, so a v4-mapped CIDR could
+		// never match; normalizing its bits instead would silently widen or
+		// narrow the network. Refuse the spelling and name the usable one.
+		if prefix.Addr().Is4In6() {
+			return netip.Prefix{}, fmt.Errorf("operator_trusted_proxies: %q must use the plain IPv4 spelling: the gate compares unmapped addresses, so a v4-mapped CIDR could never match", entry)
+		}
+		return prefix.Masked(), nil
+	}
+	addr, err := netip.ParseAddr(entry)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("operator_trusted_proxies: %q must be an IP address or CIDR prefix", entry)
+	}
+	if addr.Zone() != "" {
+		return netip.Prefix{}, fmt.Errorf("operator_trusted_proxies: %q must not carry a zone: trust is matched on the bare address", entry)
+	}
+	// Fold v4-mapped spellings to plain IPv4 so "::ffff:127.0.0.1" and
+	// "127.0.0.1" are one trust entry, exactly as the gate folds the
+	// addresses it compares.
+	addr = addr.Unmap()
+	return netip.PrefixFrom(addr, addr.BitLen()), nil
+}
+
+// validateOperatorTrustedProxies checks the operator gate's trust list at the
+// load boundary: every entry parses to a canonical prefix, duplicates after
+// normalization are rejected (two spellings of one network are ambiguous
+// debris, not extra trust), and the count cap is reject-not-clamp. An invalid
+// list fails the whole load; the key is fail-closed, never salvaged to a
+// weaker default.
+func validateOperatorTrustedProxies(c *Config) error {
+	if len(c.OperatorTrustedProxies) > OperatorTrustedProxiesMax {
+		return fmt.Errorf("operator_trusted_proxies: at most %d entries, got %d", OperatorTrustedProxiesMax, len(c.OperatorTrustedProxies))
+	}
+	seen := make(map[string]bool, len(c.OperatorTrustedProxies))
+	for _, entry := range c.OperatorTrustedProxies {
+		prefix, err := ParseOperatorTrustedProxy(entry)
+		if err != nil {
+			return err
+		}
+		if seen[prefix.String()] {
+			return fmt.Errorf("operator_trusted_proxies: %q duplicates prefix %s after normalization", entry, prefix)
+		}
+		seen[prefix.String()] = true
 	}
 	return nil
 }

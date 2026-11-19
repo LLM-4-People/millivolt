@@ -24,10 +24,11 @@ import (
 // The header is trusted as given, so the value is only as good as the hop that
 // wrote it: a directly reachable caller can claim any address. That is
 // acceptable because this field is diagnostic, never authoritative - the
-// operator gate's brute-force limiter keys on the socket address
-// (cmd/proxy/operator.go), not on this value, and every renderer escapes it.
-// A deployment that needs a verified client address must not rely on it; see
-// SECURITY.md.
+// operator gate's brute-force limiter keys on the socket address by default
+// and resolves a client address from X-Forwarded-For only behind configured
+// trusted proxies (operator_trusted_proxies, cmd/proxy/operator.go), never
+// from this value, and every renderer escapes it. A deployment that needs a
+// verified client address must not rely on it; see SECURITY.md.
 func remoteIP(r *http.Request) string {
 	ip := ""
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {

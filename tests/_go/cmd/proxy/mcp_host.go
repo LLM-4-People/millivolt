@@ -19,7 +19,7 @@ import (
 // serve; the SDK's DNS-rebinding check would answer 403 here, so flipping the
 // option off must fail this test.
 func TestMCPHTTPEndpointServesTheReverseProxiedHost(t *testing.T) {
-	gate := newOperatorGate(mcpEndpointToken)
+	gate := newOperatorGate(mcpEndpointToken, nil)
 	endpoint := httptest.NewServer(newMCPHandler(gate, http.NotFoundHandler(), mcp.LimitsFromConfig(config.Default())))
 	t.Cleanup(endpoint.Close)
 

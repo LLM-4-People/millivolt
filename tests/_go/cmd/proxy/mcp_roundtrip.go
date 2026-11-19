@@ -201,7 +201,7 @@ func TestInProcessRecorderRetainsAtMostTheClientBudget(t *testing.T) {
 // new bound must not turn the client's explicit over-budget error into a
 // truncated success or a decode failure.
 func TestInProcessTransportOversizedBodyKeepsTheClientError(t *testing.T) {
-	gate := newOperatorGate(mcpEndpointToken)
+	gate := newOperatorGate(mcpEndpointToken, nil)
 	dispatch := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/metrics/prometheus" {
 			http.NotFound(w, r)

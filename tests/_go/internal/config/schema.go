@@ -317,6 +317,9 @@ func alternateSchemaValue(t *testing.T, f Field, base *Config) any {
 		if f.Key == "allowed_base_urls" {
 			return []any{"https://api.example.invalid"}
 		}
+		if f.Key == "operator_trusted_proxies" {
+			return []any{"127.0.0.1/32", "::1/128"}
+		}
 		if f.Key == "plugin_http_allow_hosts" {
 			return []any{"plugins.example.invalid:8443"}
 		}

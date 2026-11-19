@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -36,7 +37,7 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 
 	t.Run("open routes never see the credential gate", func(t *testing.T) {
-		h := protectOperatorRequests(next, newOperatorGate(token))
+		h := protectOperatorRequests(next, newOperatorGate(token, nil))
 		requests := []*http.Request{
 			httptest.NewRequest(http.MethodGet, "http://proxy.example/healthz", nil),
 			httptest.NewRequest(http.MethodGet, "http://proxy.example/readyz", nil),
@@ -63,7 +64,7 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 	})
 
 	t.Run("the whole dashboard needs the credential", func(t *testing.T) {
-		h := protectOperatorRequests(next, newOperatorGate(token))
+		h := protectOperatorRequests(next, newOperatorGate(token, nil))
 		requests := []*http.Request{
 			httptest.NewRequest(http.MethodGet, "http://proxy.example/index.html", nil),
 			httptest.NewRequest(http.MethodGet, "http://proxy.example/dash/js/core.js", nil),
@@ -88,7 +89,7 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 	})
 
 	t.Run("bearer and session cookie both admit the dashboard", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		h := protectOperatorRequests(next, gate)
 		authorized := []*http.Request{
 			httptest.NewRequest(http.MethodGet, "http://proxy.example/", nil),
@@ -147,7 +148,7 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 		}
 		// A new process with the same operator token must accept the cookie
 		// (container restart). A rotated token must not.
-		restart := protectOperatorRequests(next, newOperatorGate(token))
+		restart := protectOperatorRequests(next, newOperatorGate(token, nil))
 		w = httptest.NewRecorder()
 		again := httptest.NewRequest(http.MethodGet, "http://proxy.example/", nil)
 		again.AddCookie(set[0])
@@ -155,7 +156,7 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 		if w.Code != http.StatusNoContent {
 			t.Errorf("restarted process rejected the session cookie: status=%d want=204", w.Code)
 		}
-		rotated := protectOperatorRequests(next, newOperatorGate("rotated-fixture-credential"))
+		rotated := protectOperatorRequests(next, newOperatorGate("rotated-fixture-credential", nil))
 		w = httptest.NewRecorder()
 		stale := httptest.NewRequest(http.MethodGet, "http://proxy.example/", nil)
 		stale.AddCookie(set[0])
@@ -166,7 +167,7 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 	})
 
 	t.Run("unauthenticated HTML entry gets the login page", func(t *testing.T) {
-		h := protectOperatorRequests(next, newOperatorGate(token))
+		h := protectOperatorRequests(next, newOperatorGate(token, nil))
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://proxy.example/", nil))
 		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `action="/session"`) {
@@ -200,7 +201,7 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 	})
 
 	t.Run("same-origin checks stay armed behind the credential", func(t *testing.T) {
-		h := protectOperatorRequests(next, newOperatorGate(token))
+		h := protectOperatorRequests(next, newOperatorGate(token, nil))
 		for _, origin := range []string{"https://foreign.example", "null"} {
 			r := httptest.NewRequest(http.MethodPost, "http://proxy.example/admin/purge", nil)
 			r.Header.Set("Authorization", "Bearer "+token)
@@ -214,7 +215,7 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 	})
 
 	t.Run("unconfigured credential denies the whole plane", func(t *testing.T) {
-		h := protectOperatorRequests(next, newOperatorGate(""))
+		h := protectOperatorRequests(next, newOperatorGate("", nil))
 		requests := []*http.Request{
 			httptest.NewRequest(http.MethodGet, "http://proxy.example/", nil),
 			httptest.NewRequest(http.MethodGet, "http://proxy.example/metrics/bootstrap", nil),
@@ -241,13 +242,13 @@ func TestOperatorPlaneBoundary(t *testing.T) {
 	})
 
 	t.Run("session handshake mints cookies", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		h := gate.handleOperatorSession
 		// An unarmed plane never mints cookies.
 		w := httptest.NewRecorder()
 		disabled := httptest.NewRequest(http.MethodPost, "http://proxy.example/session", nil)
 		disabled.Header.Set("Authorization", "Bearer "+token)
-		newOperatorGate("").handleOperatorSession(w, disabled)
+		newOperatorGate("", nil).handleOperatorSession(w, disabled)
 		if w.Code != http.StatusForbidden {
 			t.Errorf("disabled session handshake: status=%d want=403", w.Code)
 		}
@@ -326,7 +327,7 @@ func TestOperatorNamespaceOwned(t *testing.T) {
 		hit = r.URL.Path
 		w.WriteHeader(http.StatusNoContent)
 	})
-	h := protectOperatorRequests(next, newOperatorGate("operator-fixture-credential"))
+	h := protectOperatorRequests(next, newOperatorGate("operator-fixture-credential", nil))
 	for _, target := range []string{"/admin/unregistered", "/metrics/unregistered"} {
 		r := httptest.NewRequest(http.MethodPost, "http://proxy.example"+target, nil)
 		r.Header.Set("Authorization", "Bearer operator-fixture-credential")
@@ -338,7 +339,7 @@ func TestOperatorNamespaceOwned(t *testing.T) {
 	}
 	// Unauthenticated look-alikes never reach the mux at all.
 	hit = ""
-	h2 := protectOperatorRequests(next, newOperatorGate("operator-fixture-credential"))
+	h2 := protectOperatorRequests(next, newOperatorGate("operator-fixture-credential", nil))
 	for _, target := range []string{"/admin", "/metrics", "/dash"} {
 		w := httptest.NewRecorder()
 		h2.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://proxy.example"+target, nil))
@@ -363,7 +364,7 @@ func TestOperatorNamespaceOwned(t *testing.T) {
 func TestOperatorLockout(t *testing.T) {
 	const token = "operator-fixture-credential"
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	gate := newOperatorGate(token)
+	gate := newOperatorGate(token, nil)
 	h := protectOperatorRequests(next, gate)
 
 	// asSource rebuilds the request with a chosen RemoteAddr and credential.
@@ -450,7 +451,7 @@ func TestOperatorLockout(t *testing.T) {
 // Retry-After retry 250ms before the lockout expires. The window must round
 // up to the full 10s.
 func TestOperatorLockoutRetryAfterNeverUnderstates(t *testing.T) {
-	gate := newOperatorGate("operator-fixture-credential")
+	gate := newOperatorGate("operator-fixture-credential", nil)
 	now := time.Now()
 	for i := 0; i < authFailureThreshold; i++ {
 		gate.limiter.failure("192.0.2.10", now)
@@ -466,7 +467,7 @@ func TestOperatorLockoutRetryAfterNeverUnderstates(t *testing.T) {
 // and only then the oldest lockout, while tracked IPs never trigger
 // eviction at all.
 func TestOperatorLockoutHoldsAtCap(t *testing.T) {
-	gate := newOperatorGate("operator-fixture-credential")
+	gate := newOperatorGate("operator-fixture-credential", nil)
 	now := time.Now()
 	gate.limiter.failure("victim", now)
 	gate.limiter.failure("victim", now)
@@ -1111,7 +1112,7 @@ func TestOperatorSessionCookieSecureFlag(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gate := newOperatorGate(token)
+			gate := newOperatorGate(token, nil)
 			h := protectOperatorRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusNoContent)
 			}), gate)
@@ -1141,35 +1142,96 @@ func TestOperatorSessionCookieSecureFlag(t *testing.T) {
 	}
 }
 
-// TestClientIPPrefersTheRightmostForwardedAddress pins the throttle key: the
-// immediate hop is the only trusted one, so only the address that hop appended
-// may count. A client can prepend anything to X-Forwarded-For, and using the
-// first element would hand it a fresh bucket per guess.
-func TestClientIPPrefersTheRightmostForwardedAddress(t *testing.T) {
+// TestClientIPTrustedProxyResolution pins the throttle key over the whole
+// trust model: default deny (no trust list, or an untrusted peer, means the
+// socket peer and the header is never read), the trusted right-to-left walk
+// (first untrusted wins, trusted hops skipped, garbage STOPS the walk, an
+// all-trusted chain falls back to the peer - the documented deviation from
+// nginx's leftmost choice), address normalization (ports, brackets, bare
+// IPv6, v4-mapped folding, zone stripping), multi-line header merging, and
+// the deterministic "invalid" bucket the in-process MCP dispatch shares.
+// Trust prefixes are derived from config.ParseOperatorTrustedProxy, the one
+// parse owner the load validation and the live resolver share.
+func TestClientIPTrustedProxyResolution(t *testing.T) {
+	prefixes := func(entries ...string) []netip.Prefix {
+		t.Helper()
+		out := make([]netip.Prefix, 0, len(entries))
+		for _, entry := range entries {
+			prefix, err := config.ParseOperatorTrustedProxy(entry)
+			if err != nil {
+				t.Fatalf("parse trust entry %q: %v", entry, err)
+			}
+			out = append(out, prefix)
+		}
+		return out
+	}
+	loopback := prefixes("127.0.0.1/32", "::1/128")
+	hops := prefixes("127.0.0.1/32", "::1/128", "10.0.0.0/8")
 	for _, tc := range []struct {
-		name      string
-		remote    string
-		forwarded string
-		want      string
+		name    string
+		remote  string
+		xff     []string // header lines in receive order; nil = no header
+		trusted []netip.Prefix
+		want    string
 	}{
-		{"no header falls back to the peer", "192.0.2.9:5000", "", "192.0.2.9"},
-		{"the appended element wins over a forged prefix", "127.0.0.1:5000", "10.9.9.9, 198.51.100.7", "198.51.100.7"},
-		{"a forged suffix after whitespace still loses", "127.0.0.1:5000", "198.51.100.7 ,  10.0.0.1", "10.0.0.1"},
-		{"a port is stripped", "127.0.0.1:5000", "198.51.100.7:44321", "198.51.100.7"},
-		{"a bracketed IPv6 is normalized", "127.0.0.1:5000", "[2001:db8::7]:443", "2001:db8::7"},
-		{"bare IPv6 is accepted", "127.0.0.1:5000", "2001:db8::7", "2001:db8::7"},
-		{"unparseable elements are skipped", "127.0.0.1:5000", "junk, 198.51.100.7, not-an-ip", "198.51.100.7"},
-		{"an all-junk header falls back to the peer", "192.0.2.9:5000", "junk", "192.0.2.9"},
-		{"an unparseable peer is named", "not-an-address", "", "invalid"},
+		// Default deny: the header is never read.
+		{"nil trust list keys the peer", "192.0.2.9:5000", []string{"198.51.100.7"}, nil, "192.0.2.9"},
+		{"empty trust list keys the peer", "192.0.2.9:5000", []string{"198.51.100.7"}, []netip.Prefix{}, "192.0.2.9"},
+		{"untrusted peer ignores the header", "192.0.2.9:5000", []string{"198.51.100.7"}, loopback, "192.0.2.9"},
+		{"rotated header still keys the peer", "192.0.2.9:5000", []string{"10.0.0.1"}, nil, "192.0.2.9"},
+		{"no header falls back to the peer", "192.0.2.9:5000", nil, nil, "192.0.2.9"},
+		// Trusted peer, simple walks.
+		{"trusted peer without header keys the peer", "127.0.0.1:5000", nil, loopback, "127.0.0.1"},
+		{"trusted peer with empty header keys the peer", "127.0.0.1:5000", []string{""}, loopback, "127.0.0.1"},
+		{"trusted peer with whitespace header keys the peer", "127.0.0.1:5000", []string{"  "}, loopback, "127.0.0.1"},
+		{"the appended element wins over a forged prefix", "127.0.0.1:5000", []string{"10.9.9.9, 198.51.100.7"}, loopback, "198.51.100.7"},
+		{"a forged suffix after whitespace still loses", "127.0.0.1:5000", []string{"198.51.100.7 ,  10.9.9.9"}, loopback, "10.9.9.9"},
+		{"comma-only spelling walks the same", "127.0.0.1:5000", []string{"10.9.9.9,198.51.100.7"}, loopback, "198.51.100.7"},
+		{"one trusted hop is skipped", "127.0.0.1:5000", []string{"198.51.100.7, 10.0.0.1"}, hops, "198.51.100.7"},
+		{"two trusted hops are skipped", "127.0.0.1:5000", []string{"198.51.100.7, 10.0.0.1, 10.0.0.2"}, hops, "198.51.100.7"},
+		{"a duplicate trusted hop is skipped", "127.0.0.1:5000", []string{"198.51.100.7, 10.0.0.1, 10.0.0.1"}, hops, "198.51.100.7"},
+		{"all-trusted chain keys the peer (documented deviation)", "127.0.0.1:5000", []string{"10.0.0.1, 10.0.0.2"}, hops, "127.0.0.1"},
+		// Garbage stops the walk; it is never skipped.
+		{"garbage after a forged address keys the peer", "127.0.0.1:5000", []string{"10.9.9.9, garbage"}, loopback, "127.0.0.1"},
+		{"garbage keeps the last valid address to its right", "127.0.0.1:5000", []string{"10.9.9.9, garbage, 10.0.0.1"}, hops, "10.0.0.1"},
+		{"garbage left of the client is never reached", "127.0.0.1:5000", []string{"garbage, 198.51.100.7"}, loopback, "198.51.100.7"},
+		{"an all-junk header falls back to the peer", "127.0.0.1:5000", []string{"junk"}, loopback, "127.0.0.1"},
+		{"a hostname element is garbage", "127.0.0.1:5000", []string{"example.com"}, loopback, "127.0.0.1"},
+		{"empty elements are skipped, not garbage", "127.0.0.1:5000", []string{"198.51.100.7,,"}, loopback, "198.51.100.7"},
+		{"leading empty elements are skipped", "127.0.0.1:5000", []string{", ,198.51.100.7"}, loopback, "198.51.100.7"},
+		// Address shapes.
+		{"a port is stripped", "127.0.0.1:5000", []string{"198.51.100.7:44321"}, loopback, "198.51.100.7"},
+		{"an out-of-range port is garbage", "127.0.0.1:5000", []string{"198.51.100.7:99999"}, loopback, "127.0.0.1"},
+		{"a bracketed IPv6 with port is normalized", "127.0.0.1:5000", []string{"[2001:db8::7]:443"}, loopback, "2001:db8::7"},
+		{"a bare bracketed IPv6 is normalized", "127.0.0.1:5000", []string{"[2001:db8::7]"}, loopback, "2001:db8::7"},
+		{"bare IPv6 is accepted", "127.0.0.1:5000", []string{"2001:db8::7"}, loopback, "2001:db8::7"},
+		{"a v4-mapped client folds to one key", "127.0.0.1:5000", []string{"::ffff:198.51.100.7"}, loopback, "198.51.100.7"},
+		{"a v4-mapped trusted hop folds into trust", "127.0.0.1:5000", []string{"198.51.100.7, ::ffff:127.0.0.1"}, loopback, "198.51.100.7"},
+		{"a v4-mapped peer folds into trust", "[::ffff:127.0.0.1]:5000", []string{"198.51.100.7"}, loopback, "198.51.100.7"},
+		{"a zoned element is stripped, not rejected", "127.0.0.1:5000", []string{"fe80::1%eth0"}, loopback, "fe80::1"},
+		{"an IPv6 trusted peer walks the header", "[::1]:5000", []string{"2001:db8::9"}, loopback, "2001:db8::9"},
+		// Multiple header lines merge in receive order; Get would read
+		// only the first line and hand the attacker its forged key.
+		{"two header lines merge", "127.0.0.1:5000", []string{"10.9.9.9", "198.51.100.7"}, loopback, "198.51.100.7"},
+		{"the walk continues into earlier lines", "127.0.0.1:5000", []string{"198.51.100.7, 10.0.0.1", "10.0.0.2"}, hops, "198.51.100.7"},
+		{"a forged first line loses to the appended second line", "127.0.0.1:5000", []string{"10.9.9.9", "10.9.9.8, 198.51.100.7"}, loopback, "198.51.100.7"},
+		// Peer shapes and the deterministic in-process bucket.
+		{"a host:port peer keys the host", "192.0.2.9:5000", nil, nil, "192.0.2.9"},
+		{"an unparseable peer is named", "not-an-address", nil, nil, "invalid"},
+		{"an unparseable peer stays invalid under trust", "not-an-address", []string{"198.51.100.7"}, loopback, "invalid"},
+		{"an empty peer (in-process MCP) is named", "", nil, loopback, "invalid"},
+		{"a hostname peer can never be trusted", "proxy.example:80", []string{"198.51.100.7"}, loopback, "proxy.example"},
 	} {
-		r := httptest.NewRequest(http.MethodGet, "/metrics/prometheus", nil)
-		r.RemoteAddr = tc.remote
-		if tc.forwarded != "" {
-			r.Header.Set("X-Forwarded-For", tc.forwarded)
-		}
-		if got := clientIP(r); got != tc.want {
-			t.Errorf("%s: clientIP = %q, want %q", tc.name, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/metrics/prometheus", nil)
+			r.RemoteAddr = tc.remote
+			if tc.xff != nil {
+				r.Header["X-Forwarded-For"] = tc.xff
+			}
+			if got := clientIP(r, tc.trusted); got != tc.want {
+				t.Errorf("clientIP = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -1259,7 +1321,7 @@ func TestCrossOriginCheckIsCaseInsensitive(t *testing.T) {
 		{"a different port still refuses", "proxy.example:8443", "https://proxy.example:9443", http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gate := newOperatorGate(token)
+			gate := newOperatorGate(token, nil)
 			h := protectOperatorRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusNoContent)
 			}), gate)
@@ -1315,7 +1377,7 @@ func TestNonCanonicalPathTable(t *testing.T) {
 // exists.
 func TestDoubleSlashIsRefusedNotRedirected(t *testing.T) {
 	const token = "operator-fixture-credential"
-	gate := newOperatorGate(token)
+	gate := newOperatorGate(token, nil)
 	_, handler := newOperatorMux(gate, config.Default())
 	for _, tc := range []struct{ path, credential string }{
 		{"//", ""},

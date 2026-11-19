@@ -15,6 +15,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	stdlibpath "path"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
+	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
 	"github.com/LLM-4-People/millivolt/internal/plugins"
@@ -70,14 +72,14 @@ const (
 	sessionFormBodyMax = 4096
 )
 
-// Failed-authentication throttle (per source IP as clientIP classifies it:
-// the rightmost well-formed X-Forwarded-For address, falling back to the
-// RemoteAddr peer). No trusted-proxy model exists, so on a directly exposed
-// instance a client can rotate the header and pick its own bucket: the
-// throttle is a rate limit, never the credential decision. The defaults
-// follow the fail2ban/OWASP practice of a small failure budget with
-// escalating lockout instead of permanent lockout, so a forgotten operator
-// cannot brick the dashboard.
+// Failed-authentication throttle (per source address). By default the key is
+// the socket peer: X-Forwarded-For is never read unless the peer is listed in
+// operator_trusted_proxies, so a directly exposed instance cannot be evaded
+// by rotating the header. Behind configured trusted hops the key is the
+// client address the chain resolves to (clientIP). The defaults follow the
+// fail2ban/OWASP practice of a small failure budget with escalating lockout
+// instead of permanent lockout, so a forgotten operator cannot brick the
+// dashboard.
 const (
 	authFailureThreshold = 5                // consecutive failures before a lockout
 	authLockoutBase      = 10 * time.Second // first lockout; doubles per further failure
@@ -136,17 +138,22 @@ type operatorGate struct {
 	// credentials. The full operator token never consults it and remains the
 	// superset; a nil store admits no scoped credential anywhere.
 	credentials *plugins.Credentials
+	// trustedProxies resolves the live operator_trusted_proxies prefixes
+	// (main wires the live-config reader). nil means trust nothing: the
+	// throttle keys on the socket peer, the default-deny shape unit tests
+	// and an unwired gate share.
+	trustedProxies func() []netip.Prefix
 }
 
-func newOperatorGate(token string) *operatorGate {
-	return newOperatorGateWithCredentials(token, nil)
+func newOperatorGate(token string, trustedProxies func() []netip.Prefix) *operatorGate {
+	return newOperatorGateWithCredentials(token, nil, trustedProxies)
 }
 
 // newOperatorGateWithCredentials is the production constructor: main passes
-// the boot-loaded scoped credential store. The token-only convenience keeps
-// the full-operator gate shape every existing test builds.
-func newOperatorGateWithCredentials(token string, credentials *plugins.Credentials) *operatorGate {
-	g := &operatorGate{armed: token != "", credentials: credentials}
+// the boot-loaded scoped credential store and the live trust resolver. The
+// convenience wrapper keeps the full-operator gate shape the tests build.
+func newOperatorGateWithCredentials(token string, credentials *plugins.Credentials, trustedProxies func() []netip.Prefix) *operatorGate {
+	g := &operatorGate{armed: token != "", credentials: credentials, trustedProxies: trustedProxies}
 	g.tokenHash = sha256.Sum256([]byte(token))
 	if token != "" {
 		g.sessionKey = sessionKeyFromToken(token)
@@ -154,6 +161,15 @@ func newOperatorGateWithCredentials(token string, credentials *plugins.Credentia
 		log.Fatalf("operator gate: session key: %v", err)
 	}
 	return g
+}
+
+// trustedPrefixes reads the live trust list for one request. A nil resolver
+// is the default-deny shape, never a panic.
+func (g *operatorGate) trustedPrefixes() []netip.Prefix {
+	if g.trustedProxies == nil {
+		return nil
+	}
+	return g.trustedProxies()
 }
 
 // sessionKeyFromToken derives the cookie MAC key from the operator token so
@@ -348,47 +364,120 @@ type ipState struct {
 	lastSeen    time.Time
 }
 
-// clientIP is the throttle key for one request: the source address the client
-// was seen from. The immediate hop is the only trusted one, so the RIGHTMOST
-// X-Forwarded-For element wins - that is the address the last proxy appended,
-// which a client cannot forge by prepending to the header. NGINX's default
-// $proxy_add_x_forwarded_for appends rather than overwrites, and the shipped
-// example resolves its own peer first (real_ip), so the rightmost element is
-// the real client. A parser-friendly address is required; an element that is
-// not an IP (a hostname, junk) is skipped rather than used as a fresh,
-// attacker-chosen bucket. A directly exposed instance still lets a client pick
-// its own key by setting the header: the throttle is a rate limit, never the
+// clientIP is the throttle key for one request. Default deny: with no
+// configured trusted proxies, or when the socket peer is not inside one, the
+// key is the socket peer and X-Forwarded-For is never read - a directly
+// exposed instance therefore keys every caller on its real source address,
+// and a rotating header cannot mint fresh failure buckets or burn another
+// source's budget. Only behind a configured trusted hop
+// (operator_trusted_proxies) is the header consulted: every X-Forwarded-For
+// line is merged in receive order (Header.Values, never the first-line-only
+// Get) and walked right to left, skipping trusted addresses; the first
+// untrusted address wins. An unparseable element STOPS the walk (nginx
+// real_ip semantics): everything left of garbage is client-supplied when a
+// trusted hop failed to append, so the key is the last valid address seen to
+// its right, or the socket peer. When every element is trusted the key is
+// the socket peer too - a deliberate conservative deviation from nginx's
+// leftmost fallback, because the leftmost entry can be client-supplied and
+// the peer never is. Trust must match reality: a listed hop that passes a
+// client-supplied header through without appending lets the caller choose
+// its key; that is a deployment obligation (docs/reverse-proxy.md), not
+// something the origin can detect. The throttle is a rate limit, never the
 // credential decision.
-func clientIP(r *http.Request) string {
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-		parts := strings.Split(forwarded, ",")
-		for i := len(parts) - 1; i >= 0; i-- {
-			if addr, ok := forwardedAddress(parts[i]); ok {
-				return addr
-			}
-		}
-	}
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
+		// In-process MCP dispatch synthesizes requests with an empty
+		// RemoteAddr; they share this one deterministic bucket, never an
+		// attacker-chosen key.
 		return "invalid"
 	}
-	return host
+	peer := host
+	peerAddr, peerErr := netip.ParseAddr(host)
+	if peerErr == nil {
+		peerAddr = canonicalThrottleAddr(peerAddr)
+		peer = peerAddr.String()
+	}
+	if len(trusted) == 0 || peerErr != nil || !trustedPrefixContains(trusted, peerAddr) {
+		return peer
+	}
+	merged := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+	if merged == "" {
+		return peer
+	}
+	var lastValid netip.Addr
+	haveValid := false
+	parts := strings.Split(merged, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		element := strings.TrimSpace(parts[i])
+		if element == "" {
+			// Trailing commas and whitespace are not addresses; nginx
+			// trims them and chi skips empty entries.
+			continue
+		}
+		addr, ok := forwardedAddress(element)
+		if !ok {
+			// Garbage stops the walk: keep the last valid address seen
+			// to its right (a trusted hop that appended correctly before
+			// the chain broke), else the socket peer.
+			if haveValid {
+				return lastValid.String()
+			}
+			return peer
+		}
+		if !trustedPrefixContains(trusted, addr) {
+			return addr.String()
+		}
+		lastValid, haveValid = addr, true
+	}
+	// Every element was a trusted hop: fall back to the socket peer (the
+	// documented deviation from nginx's leftmost choice).
+	return peer
 }
 
-// forwardedAddress normalizes one X-Forwarded-For element. Proxies send a bare
-// address; some append a port or bracket an IPv6 literal, so both shapes are
-// accepted through the same split.
-func forwardedAddress(element string) (string, bool) {
-	element = strings.TrimSpace(element)
-	if host, _, err := net.SplitHostPort(element); err == nil {
-		element = host
+// trustedPrefixContains reports whether addr falls inside any configured
+// trust prefix. Addresses arrive canonicalized (unmapped, zone-stripped):
+// netip.Prefix.Contains refuses v4-mapped and zoned addresses outright.
+func trustedPrefixContains(trusted []netip.Prefix, addr netip.Addr) bool {
+	for _, prefix := range trusted {
+		if prefix.Contains(addr) {
+			return true
+		}
 	}
-	element = strings.Trim(element, "[]")
-	ip := net.ParseIP(element)
-	if ip == nil {
-		return "", false
+	return false
+}
+
+// canonicalThrottleAddr folds one address to the single spelling the throttle
+// keys on: v4-mapped IPv6 becomes plain IPv4 and any zone is stripped, so
+// "::ffff:192.0.2.1" and "192.0.2.1" can never split one source into several
+// buckets, and a mapped or zoned spelling can never alias past a trust prefix.
+func canonicalThrottleAddr(addr netip.Addr) netip.Addr {
+	return addr.Unmap().WithZone("")
+}
+
+// forwardedAddress normalizes one X-Forwarded-For element to a canonical
+// address. Proxies send a bare address; some append a port or bracket an IPv6
+// literal, so all three shapes parse through this one owner. The bare parse
+// runs first because net.SplitHostPort errors on bare IPv6; a port, when
+// present, must be a valid TCP port (nginx rejects out-of-range ports, and an
+// invalid element stops the walk). Zones are stripped and v4-mapped spellings
+// folded exactly like the socket peer, so one source keeps one key.
+func forwardedAddress(element string) (netip.Addr, bool) {
+	if addr, err := netip.ParseAddr(element); err == nil {
+		return canonicalThrottleAddr(addr), true
 	}
-	return ip.String(), true
+	host := element
+	if h, port, err := net.SplitHostPort(element); err == nil {
+		if !config.ValidURLPort(port) {
+			return netip.Addr{}, false
+		}
+		host = h
+	}
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return canonicalThrottleAddr(addr), true
 }
 
 // locked reports whether the IP is currently locked out and for how long
@@ -645,7 +734,7 @@ func protectOperatorRequests(next http.Handler, gate *operatorGate) http.Handler
 			denyOperator(w, http.StatusForbidden, operatorPlaneDisabledMsg)
 			return
 		}
-		ip := clientIP(r)
+		ip := clientIP(r, gate.trustedPrefixes())
 		// Every admitted operator response is unretainable, whichever
 		// credential admitted it: the gate is the one owner so a handler cannot
 		// forget it, and a cookie-authenticated /metrics/query or pprof response
@@ -865,7 +954,7 @@ func (g *operatorGate) handleOperatorSession(w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	ip := clientIP(r)
+	ip := clientIP(r, g.trustedPrefixes())
 	form := false
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil {
 		form = mediaType == "application/x-www-form-urlencoded"

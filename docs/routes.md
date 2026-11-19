@@ -215,17 +215,28 @@ A double-encoded separator
 inside one segment, matches no reserved route, and is ordinary inference
 traffic.
 
-Failed authentications are throttled per source IP. The immediate hop is the
-only trusted one, so the throttle key is the rightmost `X-Forwarded-For`
-element (the address that hop appended) and `RemoteAddr` when the header is
-absent; a client can prepend anything, and an unparseable element is skipped.
+Failed authentications are throttled per source address. By default the
+throttle key is the socket peer (`RemoteAddr`): `X-Forwarded-For` is never
+read unless the peer is listed in `operator_trusted_proxies`, so a directly
+exposed instance keys every caller on its real source address and a rotating
+header cannot evade the lockout or burn another source's budget. The shipped
+[NGINX example](../deploy/nginx.conf) therefore needs one millivolt-side
+setting beside its `real_ip` block: list the loopback hop in
+`operator_trusted_proxies` (see [reverse proxy](reverse-proxy.md)).
 
-The shipped [NGINX example](../deploy/nginx.conf) resolves its own peer with
-`real_ip` first, so the rightmost element is the real client. A directly
-exposed instance lets a client choose its own key, which only ever relaxes the
-throttle, never the credential decision: after five rejected credentials the IP
-is locked out with a window that doubles from 10 seconds to a 15 minute
-ceiling.
+Behind a trusted peer the gate merges every `X-Forwarded-For` line in receive
+order and walks right to left, skipping trusted addresses; the first
+untrusted address is the key. An unparseable element stops the walk: the key
+is the last valid address seen to its right, or the socket peer. An
+all-trusted chain keys on the socket peer too - a deliberate conservative
+deviation from nginx's leftmost fallback, because the leftmost entry can be
+client-supplied.
+
+Trust must match reality: a listed hop that passes a client-supplied header
+through without appending lets the caller choose its key. The trust list
+hot-reloads, and none of this relaxes the credential decision: after five
+rejected credentials the source is locked out with a window that doubles
+from 10 seconds to a 15 minute ceiling.
 
 The throttle counts only
 presented-but-wrong credentials, so an expired-cookie dashboard polling in a

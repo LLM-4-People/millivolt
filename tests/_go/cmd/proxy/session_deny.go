@@ -68,7 +68,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	}
 
 	t.Run("wrong method", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		w := httptest.NewRecorder()
 		gate.handleOperatorSession(w, httptest.NewRequest(http.MethodGet, "http://proxy.example/session", nil))
 		assertDenial(t, "405", w, http.StatusMethodNotAllowed, "")
@@ -82,7 +82,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	// attributes, so the browser cannot keep a stale copy while a differently
 	// drawn cookie lingers beside it.
 	t.Run("sign-out expires the session cookie", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		r := httptest.NewRequest(http.MethodDelete, "https://proxy.example/session", nil)
 		w := httptest.NewRecorder()
 		gate.handleOperatorSession(w, r)
@@ -104,7 +104,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	})
 
 	t.Run("sign-out on an unarmed plane", func(t *testing.T) {
-		gate := newOperatorGate("")
+		gate := newOperatorGate("", nil)
 		w := httptest.NewRecorder()
 		gate.handleOperatorSession(w, httptest.NewRequest(http.MethodDelete, "http://proxy.example/session", nil))
 		assertDenial(t, "403 sign-out", w, http.StatusForbidden,
@@ -112,7 +112,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	})
 
 	t.Run("unarmed plane", func(t *testing.T) {
-		gate := newOperatorGate("")
+		gate := newOperatorGate("", nil)
 		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session", nil)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
@@ -122,7 +122,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	})
 
 	t.Run("wrong credential bearer", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session", nil)
 		r.Header.Set("Authorization", "Bearer "+token+"-wrong")
 		w := httptest.NewRecorder()
@@ -132,7 +132,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	})
 
 	t.Run("wrong credential form", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session",
 			strings.NewReader("token=wrong-credential-fixture"))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -142,7 +142,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	})
 
 	t.Run("oversized form body", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session",
 			strings.NewReader("token="+strings.Repeat("x", 8192)))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -152,7 +152,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	})
 
 	t.Run("unsupported connection deadline", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session",
 			strings.NewReader("token=fixture"))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -162,7 +162,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	})
 
 	t.Run("lockout after repeated rejections", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		for i := 0; i < authFailureThreshold; i++ {
 			r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session", nil)
 			r.Header.Set("Authorization", "Bearer "+token+"-wrong")
@@ -181,7 +181,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 	})
 
 	t.Run("moved route and retired spelling through the installed table", func(t *testing.T) {
-		gate := newOperatorGate(token)
+		gate := newOperatorGate(token, nil)
 		_, handler := newOperatorMux(gate, config.Default())
 		endpoint := httptest.NewServer(handler)
 		t.Cleanup(endpoint.Close)
@@ -286,7 +286,7 @@ func TestSessionPlaneDenialsCarryNoStoreAndCSP(t *testing.T) {
 // sessionNonceLen, so a changed constant would mint cookies the verifier
 // refuses. The table proves the minted nonce length and the acceptance agree.
 func TestSessionCookieNonceUsesTheDeclaredLength(t *testing.T) {
-	gate := newOperatorGate(strings.Repeat("k", 32))
+	gate := newOperatorGate(strings.Repeat("k", 32), nil)
 	cookie, err := gate.mintSessionCookie(httptest.NewRequest(http.MethodGet, "/", nil))
 	if err != nil {
 		t.Fatal(err)
@@ -314,7 +314,7 @@ func TestSessionCookieNonceUsesTheDeclaredLength(t *testing.T) {
 // the budget resets.
 func TestValidSessionCookieClearsTheFailureBudget(t *testing.T) {
 	const token = "0123456789abcdef0123456789abcdef"
-	gate := newOperatorGate(token)
+	gate := newOperatorGate(token, nil)
 	_, handler := newOperatorMux(gate, config.Default())
 	server := httptest.NewServer(handler)
 	defer server.Close()
@@ -378,7 +378,7 @@ func TestValidSessionCookieClearsTheFailureBudget(t *testing.T) {
 func TestSessionScopedCredentialIsLockoutNeutral(t *testing.T) {
 	const operatorToken = "operator-fixture-credential-long"
 	const scopedToken = "scoped-fixture-credential-long"
-	gate := newOperatorGateWithCredentials(operatorToken, scopeTestStore(t, scopedToken, "read:metrics"))
+	gate := newOperatorGateWithCredentials(operatorToken, scopeTestStore(t, scopedToken, "read:metrics"), nil)
 	const ip = "198.51.100.7"
 	postForm := func(credential string) *httptest.ResponseRecorder {
 		body := ""
@@ -483,7 +483,7 @@ func (d *deadlineRecorder) SetReadDeadline(time.Time) error {
 // form must still be read.
 func TestSessionHandshakeBodyDeadlineAppliesToEveryRead(t *testing.T) {
 	const token = "0123456789abcdef0123456789abcdef"
-	gate := newOperatorGate(token)
+	gate := newOperatorGate(token, nil)
 	form := url.Values{"token": {token}}.Encode()
 	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 	r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session", strings.NewReader(form))

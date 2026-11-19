@@ -37,6 +37,7 @@ const SETTINGS_CAT_REF = {
   storage:    { dim: 'key' },
   backup:     { dim: null, icon: '⬇', color: 'var(--accent)' },
   mcp:        { dim: 'tool' },
+  operator:   { dim: 'key' },
   dashboard:  { dim: 'time' },
   models:     { dim: 'model' },
   providers:  { dim: 'provider' },

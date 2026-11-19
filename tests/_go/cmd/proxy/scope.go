@@ -65,7 +65,7 @@ func scopeTestVocabularyStore(t *testing.T) (*plugins.Credentials, map[mcp.Capab
 }
 
 func scopeTestHandler(store *plugins.Credentials) http.Handler {
-	gate := newOperatorGateWithCredentials(scopeTestFullToken, store)
+	gate := newOperatorGateWithCredentials(scopeTestFullToken, store, nil)
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -227,7 +227,7 @@ func TestSpoofedInternalHeaderIsIgnored(t *testing.T) {
 // a wrong or absent credential (or an unarmed plane) never authorizes.
 func TestAuthorizeMCPScopes(t *testing.T) {
 	const scoped = "plugin-scoped-fixture-credential"
-	gate := newOperatorGateWithCredentials(scopeTestFullToken, scopeTestStore(t, scoped, "read:metrics"))
+	gate := newOperatorGateWithCredentials(scopeTestFullToken, scopeTestStore(t, scoped, "read:metrics"), nil)
 
 	token, scopes, ok := gate.authorizeMCP(requestWithToken(http.MethodPost, "/mcp", scopeTestFullToken, false))
 	if !ok || token != scopeTestFullToken || !scopes.Allows(mcp.CapabilityAdminHistory) {
@@ -243,7 +243,7 @@ func TestAuthorizeMCPScopes(t *testing.T) {
 	if _, _, ok := gate.authorizeMCP(httptest.NewRequest(http.MethodPost, "/mcp", nil)); ok {
 		t.Fatal("a credential-less request must not authorize")
 	}
-	unarmed := newOperatorGateWithCredentials("", scopeTestStore(t, scoped, "read:metrics"))
+	unarmed := newOperatorGateWithCredentials("", scopeTestStore(t, scoped, "read:metrics"), nil)
 	if _, _, ok := unarmed.authorizeMCP(requestWithToken(http.MethodPost, "/mcp", scoped, false)); ok {
 		t.Fatal("an unarmed plane must not authorize a scoped credential")
 	}
@@ -260,7 +260,7 @@ func TestAuthorizeMCPScopes(t *testing.T) {
 // working, and only a correct operator credential clears the history.
 func TestScopedAdmissionIsLockoutNeutral(t *testing.T) {
 	const scoped = "plugin-scoped-fixture-credential"
-	gate := newOperatorGateWithCredentials(scopeTestFullToken, scopeTestStore(t, scoped, "read:metrics"))
+	gate := newOperatorGateWithCredentials(scopeTestFullToken, scopeTestStore(t, scoped, "read:metrics"), nil)
 	h := protectOperatorRequests(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}), gate)
@@ -305,7 +305,7 @@ func TestScopedAdmissionIsLockoutNeutral(t *testing.T) {
 // counts toward the operator lockout.
 func TestScopedAdmissionDoesNotBurnTheBudget(t *testing.T) {
 	const scoped = "plugin-scoped-fixture-credential"
-	gate := newOperatorGateWithCredentials(scopeTestFullToken, scopeTestStore(t, scoped, "read:metrics"))
+	gate := newOperatorGateWithCredentials(scopeTestFullToken, scopeTestStore(t, scoped, "read:metrics"), nil)
 	h := protectOperatorRequests(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}), gate)
