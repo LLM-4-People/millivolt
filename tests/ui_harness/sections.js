@@ -37,4 +37,10 @@ module.exports = [
   require('./sections/regressions_c'),
   require('./sections/drawer_redesign'),
   require('./sections/timeframe'),
+  // Plugins view: isolated-page sections for the shell, descriptors, mutations
+  // and the server-declared settings category.
+  require('./sections/plugins_view'),
+  require('./sections/plugins_descriptors'),
+  require('./sections/plugins_mutations'),
+  require('./sections/plugins_settings'),
 ];

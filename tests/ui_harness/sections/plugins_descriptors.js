@@ -1,0 +1,144 @@
+// Plugins descriptor rendering boundaries: structured quota meters are bounded
+// and finite-validated with an honest unavailable state (never fail-open), every
+// guest string is escaped (XSS) and bounded (oversized), unknown shapes degrade
+// to key/value text, and money/model strings reuse the shared formatters.
+const { pluginPage, pluginDocFixture, neutralModule } = require('../plugin_fixtures');
+
+const panel = (id, data, title) => ({ id, title: title || id, data });
+const descriptor = (panels, tools) => ({ plugin_id: 'example-plugin', tools: tools || [], panels });
+
+async function renderDoc(H, state, doc) {
+  const page = await pluginPage(H, state);
+  page.state.doc = doc;
+  page.sw.setDashView('plugins');
+  await page.sw.fetchBootstrap('full');
+  await H.settleUntil(() => page.sd.querySelectorAll('#plugin-descriptors .plug-panel').length > 0 ||
+    page.sd.getElementById('plugin-descriptors').textContent.includes('No plugin panels'));
+  return page;
+}
+
+module.exports = async function pluginsDescriptors(H) {
+  const { check, settleUntil } = H;
+
+  // ---- structured quota meters use the guest's own left value ----
+  {
+    const doc = pluginDocFixture({ status: { descriptors: [descriptor([panel('usage', {
+      quota_status: 'ok', rolling_percent: '62', rolling_left: '38',
+      weekly_percent: '81', weekly_left: '19', monthly_percent: '37', monthly_left: '63',
+    })])] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const meters = [...sd.querySelectorAll('.plug-meter')];
+    check('an ok quota renders one bounded meter per window',
+      meters.length === 3 && meters.every(m => m.dataset.state === 'ok'));
+    const rolling = sd.querySelector('.plug-meter[data-window="rolling"]');
+    check('the meter fill is the used percent and the label is the guest left value',
+      rolling.querySelector('.plug-meter-rail i').style.width === '62%' &&
+      rolling.querySelector('.plug-meter-val').textContent.includes('38% left') &&
+      rolling.querySelector('.plug-meter-rail').getAttribute('aria-label').includes('62% used, 38% left'));
+    check('the quota group is marked ok', sd.querySelector('.plug-quota').dataset.quota === 'ok');
+    sw.close();
+  }
+
+  // ---- malformed quota fails closed, never fail-open 100% left ----
+  {
+    const doc = pluginDocFixture({ status: { descriptors: [descriptor([panel('usage', {
+      quota_status: 'ok', rolling_percent: 'not-a-number', rolling_left: '',
+      weekly_percent: '1e999', weekly_left: '50', monthly_percent: '150', monthly_left: '-5',
+    })])] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const meters = [...sd.querySelectorAll('.plug-meter')];
+    check('malformed, infinite and out-of-range quota windows are unavailable',
+      meters.length === 3 && meters.every(m => m.dataset.state === 'unavailable'));
+    check('no malformed window paints a fail-open gauge or a 100% left label',
+      !sd.querySelector('.plug-meter-rail') && !sd.getElementById('plugin-descriptors').textContent.includes('100% left'));
+    sw.close();
+  }
+
+  // ---- a non-ok quota_status is unavailable whole; missing keys are unavailable ----
+  {
+    const doc = pluginDocFixture({ status: { descriptors: [
+      descriptor([panel('a', { quota_status: 'unavailable', rolling_percent: '10', rolling_left: '90' })]),
+      descriptor([panel('b', { quota_status: 'ok', rolling_percent: '10' })]),
+    ] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    check('a non-ok quota_status renders the whole group unavailable',
+      sd.querySelector('.plug-quota[data-quota="unavailable"]') &&
+      sd.querySelector('.plug-quota[data-quota="unavailable"]').textContent.includes('unavailable'));
+    check('a window missing its left value is unavailable, not derived',
+      sd.querySelector('.plug-meter[data-window="rolling"]').dataset.state === 'unavailable');
+    sw.close();
+  }
+
+  // ---- XSS payloads are escaped to text, never rendered as markup ----
+  {
+    const xss = '<img src=x onerror=alert(1)>';
+    const doc = pluginDocFixture({ status: { descriptors: [descriptor(
+      [panel('p', { note: xss, cost: '1.5' })],
+      [{ name: xss, description: '<script>alert(2)</script>', capability: 'log' }],
+    )] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const box = sd.getElementById('plugin-descriptors');
+    check('an img-onerror panel value renders as escaped text, not an element',
+      box.querySelectorAll('img').length === 0 && box.textContent.includes(xss));
+    check('a tool name/description XSS payload renders as text, not script',
+      box.querySelectorAll('script').length === 0 && box.textContent.includes('<script>alert(2)</script>'));
+    sw.close();
+  }
+
+  // ---- oversized strings stay bounded through vt ----
+  {
+    const big = 'x'.repeat(5000);
+    const doc = pluginDocFixture({ status: { descriptors: [descriptor([panel('p', { note: big })])] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const vt = sd.querySelector('#plugin-descriptors .plug-kv-row dd .vt');
+    check('an oversized value is rendered through the bounded vt owner',
+      !!vt && vt.textContent.length === 5000 && sw.getComputedStyle(vt).whiteSpace === 'nowrap' &&
+      sw.getComputedStyle(vt).textOverflow === 'ellipsis');
+    sw.close();
+  }
+
+  // ---- unknown shapes degrade to key/value text; money/model reuse owners ----
+  {
+    const doc = pluginDocFixture({ status: { descriptors: [descriptor([panel('p', {
+      custom_key: 'custom value', cost: '1.5', last_model: 'Vendor/Model-A:latest', model_list: 'Vendor/Model-A:latest, model-b',
+    })])] } });
+    const page = await renderDoc(H, {}, doc);
+    const { sw, sd } = page;
+    // The canonicalizer is a server-dictionary lookup (Go owns the rule
+    // execution, never a client regex), so seed the authoritative names map and
+    // re-apply through the production gate: the model revision busts the
+    // signature and the panels re-canonicalize.
+    const mc = { rules: [{ mode: 'lower' }], revision: H.modelFixture([{ mode: 'lower' }]).revision,
+      names: { 'Vendor/Model-A:latest': 'model-a', 'model-b': 'model-b' } };
+    sw.applyModelCanon(mc, true);
+    sw.applyPluginState(sw.eval('pluginDoc'));
+    const valOf = key => {
+      const r = [...sd.querySelectorAll('.plug-kv-row')].find(x => x.querySelector('dt').textContent === key);
+      return r ? r.querySelector('dd').textContent : null;
+    };
+    await settleUntil(() => valOf('last_model') === 'model-a');
+    check('an unknown panel shape renders as bounded key/value text with no quota group',
+      !sd.querySelector('.plug-quota') && valOf('custom_key') === 'custom value');
+    check('money routes through fmtMoney', valOf('cost') === '$1.5');
+    check('model strings route through groupByCanonical',
+      valOf('last_model') === 'model-a' && valOf('model_list') === 'model-a, model-b');
+    sw.close();
+  }
+
+  // ---- empty descriptors and failures>0 rendering ----
+  {
+    const doc = pluginDocFixture({ status: {
+      modules: [neutralModule('example-plugin', { failures: 3, denials: 2 })], descriptors: [],
+    } });
+    const { sw, sd } = await pluginPage(H, { doc });
+    sw.setDashView('plugins');
+    await settleUntil(() => sd.querySelector('.plug-module'));
+    check('an empty descriptor list says no panels were declared',
+      sd.getElementById('plugin-descriptors').textContent.includes('No plugin panels'));
+    const counts = sd.querySelector('.plug-counts');
+    check('failures and denials render with their warn/error tones',
+      counts.textContent.includes('3 failures') && counts.textContent.includes('2 denials') &&
+      counts.querySelector('.plug-bad') && counts.querySelector('.plug-warn'));
+    sw.close();
+  }
+};

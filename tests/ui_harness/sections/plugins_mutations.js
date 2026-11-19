@@ -1,0 +1,221 @@
+// Plugins management mutations driven through the real controls and the shared
+// operator gates: request payloads, the double-click busy gate, destructive
+// confirmations, the update capability allowance, revision gating, post-state
+// rendering and the restart badge. fetch is mocked; ocConfirm is stubbed per
+// scenario exactly as the delegated-actions section does.
+const { pluginPage, pluginDocFixture, neutralModule } = require('../plugin_fixtures');
+
+const installReport = { id: 'example-plugin', version: '1.1.0', archive: 'example-plugin.mvplugin', archive_sha256: 'a'.repeat(64), signature: 'sig', pin: 'pin', restart_required: true };
+
+async function ready(H, state) {
+  const page = await pluginPage(H, state);
+  page.sw.setDashView('plugins');
+  await H.settleUntil(() => !page.sd.getElementById('view-plugins').hidden && page.sd.querySelector('.plug-module'));
+  return page;
+}
+const postsTo = (state, route) => state.requests.filter(r => r.route === route && r.method === 'POST');
+
+module.exports = async function pluginsMutations(H) {
+  const { check, settleUntil, sleep } = H;
+
+  // ---- install from source: payload, receipt, restart badge, post-state ----
+  {
+    const state = { reports: { '/admin/plugins/install': installReport } };
+    const { sw, sd } = await ready(H, state);
+    sd.getElementById('plugin-source').value = 'github:owner/repo@v1.1.0';
+    sd.querySelector('[data-operator="plugin-install-source"]').click();
+    await settleUntil(() => postsTo(state, '/admin/plugins/install').length === 1);
+    const post = postsTo(state, '/admin/plugins/install')[0];
+    check('install from source posts exactly the source reference',
+      post.body.source === 'github:owner/repo@v1.1.0' && post.headers['Content-Type'] === 'application/json');
+    await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Installed example-plugin v1.1.0'));
+    check('the install receipt carries the restart truth',
+      sd.getElementById('plugin-status').textContent.includes('restart required to load') &&
+      sd.getElementById('plugin-status').dataset.tone === 'warn');
+    // The post-mutation resync re-reads the document and renders the new state.
+    state.doc = pluginDocFixture({ status: { modules: [neutralModule('example-plugin', { version: '1.1.0' })] } });
+    await settleUntil(() => sd.querySelector('.plug-module .plug-ver').textContent === 'v1.1.0');
+    check('the post-state resync renders the installed version', !!sd.querySelector('.plug-module'));
+    sw.close();
+  }
+
+  // ---- inbox scan: action payload and counted receipt ----
+  {
+    const state = { reports: { '/admin/plugins/install': { scanned: 2, installed: [installReport], failed: [{ file: 'bad.mvplugin', error: 'invalid filename' }], restart_required: true } } };
+    const { sw, sd } = await ready(H, state);
+    sd.querySelector('[data-operator="plugin-inbox"]').click();
+    await settleUntil(() => postsTo(state, '/admin/plugins/install').length === 1);
+    check('inbox scan posts the install_inbox action',
+      postsTo(state, '/admin/plugins/install')[0].body.action === 'install_inbox');
+    await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Inbox scan'));
+    check('the inbox receipt counts installed/failed/scanned and names the failure',
+      sd.getElementById('plugin-status').textContent.includes('1 installed, 1 failed of 2 scanned') &&
+      sd.getElementById('plugin-status').textContent.includes('bad.mvplugin: invalid filename'));
+    sw.close();
+  }
+
+  // ---- multipart upload: a real file part ----
+  {
+    const state = { reports: { '/admin/plugins/install': installReport } };
+    const { sw, sd } = await ready(H, state);
+    const input = sd.getElementById('plugin-file');
+    const file = new sw.File(['package-bytes'], 'example.mvplugin', { type: 'application/octet-stream' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    sd.querySelector('[data-operator="plugin-upload"]').click();
+    await settleUntil(() => postsTo(state, '/admin/plugins/install').length === 1);
+    const body = postsTo(state, '/admin/plugins/install')[0].body;
+    check('upload posts a multipart form with the file part',
+      body instanceof sw.FormData && body.get('file') && body.get('file').name === 'example.mvplugin');
+    await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Installed'));
+    sw.close();
+  }
+
+  // ---- double-click busy gate fires once ----
+  {
+    let release;
+    const hold = new Promise(r => { release = r; });
+    const state = { hold, reports: { '/admin/plugins/rollback': { id: 'example-plugin', version: '1.0.0', restart_required: true } } };
+    const { sw, sd } = await ready(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      const btn = sd.querySelector('[data-operator="plugin-rollback"]');
+      btn.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      check('the first rollback click disables the controls while busy',
+        sd.querySelector('[data-operator="plugin-rollback"]').disabled === true);
+      sd.querySelector('[data-operator="plugin-rollback"]').click();
+      await sleep(20);
+      check('a second click on the disabled control posts nothing',
+        postsTo(state, '/admin/plugins/rollback').length === 1);
+      // The shared busy gate itself refuses a concurrent write and names it.
+      const refused = await sw.mutateOperator('plugins', { id: 'example-plugin' }, null,
+        { route: '/admin/plugins/rollback', valid: st => !!st && typeof st.id === 'string' });
+      check('the shared busy gate fires once and names the in-flight change',
+        refused === false && postsTo(state, '/admin/plugins/rollback').length === 1 &&
+        sd.getElementById('toast').textContent.includes('still in flight'));
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false);
+      check('the controls re-enable once the mutation settles',
+        sd.querySelector('[data-operator="plugin-rollback"]').disabled === false);
+    } finally { sw.ocConfirm = originalConfirm; }
+    sw.close();
+  }
+
+  // ---- rollback and uninstall are confirmed; cancel posts nothing ----
+  {
+    for (const spec of [
+      { action: 'plugin-rollback', route: '/admin/plugins/rollback', report: { id: 'example-plugin', version: '1.0.0', restart_required: true }, receipt: 'Rolled back example-plugin to v1.0.0' },
+      { action: 'plugin-uninstall', route: '/admin/plugins/uninstall', report: { id: 'example-plugin', restart_required: true }, receipt: 'Uninstalled example-plugin' },
+    ]) {
+      const state = { reports: { [spec.route]: spec.report } };
+      const { sw, sd } = await ready(H, state);
+      const originalConfirm = sw.ocConfirm;
+      let asked = null;
+      sw.ocConfirm = opts => { asked = opts; return Promise.resolve(false); };
+      try {
+        sd.querySelector(`[data-operator="${spec.action}"]`).click();
+        await sleep(30);
+        check(spec.action + ' asks for confirmation before posting',
+          !!asked && asked.danger === true && postsTo(state, spec.route).length === 0);
+        sw.ocConfirm = () => Promise.resolve(true);
+        sd.querySelector(`[data-operator="${spec.action}"]`).click();
+        await settleUntil(() => postsTo(state, spec.route).length === 1);
+        check(spec.action + ' posts the module id only after confirmation',
+          postsTo(state, spec.route)[0].body.id === 'example-plugin');
+        await settleUntil(() => sd.getElementById('plugin-status').textContent.includes(spec.receipt));
+        check(spec.action + ' receipt carries the restart truth',
+          sd.getElementById('plugin-status').textContent.includes('restart required to load'));
+      } finally { sw.ocConfirm = originalConfirm; }
+      sw.close();
+    }
+  }
+
+  // ---- update check + capability allowance confirmation ----
+  {
+    const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0', resolved_version: '1.1.0' };
+    const state = { reports: {
+      '/admin/plugins/updates/check': { candidates: [candidate] },
+      '/admin/plugins/update': { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', capability_changes: { added: ['http:fetch'] }, restart_required: true },
+    } };
+    const { sw, sd } = await ready(H, state);
+    sd.querySelector('[data-operator="plugin-check"]').click();
+    await settleUntil(() => sd.querySelector('[data-operator="plugin-update"]'));
+    check('the update check is a GET naming the module and renders the candidate',
+      state.requests.some(r => r.route === '/admin/plugins/updates/check' && r.method === 'GET' && r.url.includes('id=example-plugin')) &&
+      sd.querySelector('.plug-candidate').textContent.includes('1.0.0 → 1.1.0'));
+    const originalConfirm = sw.ocConfirm;
+    let asked = null;
+    sw.ocConfirm = opts => { asked = opts; return Promise.resolve(true); };
+    try {
+      // Allowance unchecked: the confirmation says added capabilities are not allowed.
+      sd.querySelector('[data-operator="plugin-update"]').click();
+      await settleUntil(() => postsTo(state, '/admin/plugins/update').length === 1);
+      check('update without the allowance posts confirm_capability_change false and says so',
+        postsTo(state, '/admin/plugins/update')[0].body.confirm_capability_change === false &&
+        asked.body.includes('not allowed'));
+      await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('capabilities added: http:fetch'));
+      // Re-check and update with the allowance checked.
+      sd.querySelector('[data-operator="plugin-check"]').click();
+      await settleUntil(() => sd.querySelector('[data-operator="plugin-update"]'));
+      sd.getElementById('plugin-allow-cap').checked = true;
+      sd.querySelector('[data-operator="plugin-update"]').click();
+      await settleUntil(() => postsTo(state, '/admin/plugins/update').length === 2);
+      check('update with the allowance posts confirm_capability_change true',
+        postsTo(state, '/admin/plugins/update')[1].body.confirm_capability_change === true &&
+        asked.body.includes('allowed.'));
+    } finally { sw.ocConfirm = originalConfirm; }
+    sw.close();
+  }
+
+  // ---- global verify and pin act on the whole directory ----
+  {
+    const state = { reports: { '/admin/plugins': body => body.action === 'verify'
+      ? { ok: true, modules: [{ file: 'example-plugin.mvplugin', id: 'example-plugin', ok: true }] }
+      : { pinned: ['example-plugin.mvplugin'] } } };
+    const { sw, sd } = await ready(H, state);
+    sd.querySelector('[data-operator="plugin-verify"]').click();
+    await settleUntil(() => postsTo(state, '/admin/plugins').length === 1);
+    check('verify posts the global verify action',
+      postsTo(state, '/admin/plugins')[0].body.action === 'verify');
+    await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Verified'));
+    check('verify reports all modules ok',
+      sd.getElementById('plugin-status').textContent.includes('Verified 1 module: all ok'));
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-operator="plugin-pin"]').click();
+      await settleUntil(() => postsTo(state, '/admin/plugins').length === 2);
+      check('pin posts the global pin action after confirmation',
+        postsTo(state, '/admin/plugins')[1].body.action === 'pin');
+      await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Pinned'));
+      check('pin reports the pinned module count',
+        sd.getElementById('plugin-status').textContent.includes('Pinned 1 module'));
+    } finally { sw.ocConfirm = originalConfirm; }
+    sw.close();
+  }
+
+  // ---- revision gating: a stale document is rejected, a current one applies ----
+  {
+    const { sw, sd, state } = await ready(H, {});
+    const revision = sw.eval('operatorState.plugins.revision');
+    const stale = pluginDocFixture({ status: { modules: [neutralModule('stale-plugin')] } });
+    sw.applyPluginState(stale, revision - 1);
+    check('a stale-revision status document is rejected by the shared gate',
+      !sd.querySelector('[data-plugin-id="stale-plugin"]'));
+    const current = pluginDocFixture({ status: { modules: [neutralModule('current-plugin')] } });
+    sw.applyPluginState(current, sw.eval('operatorState.plugins.revision'));
+    await settleUntil(() => sd.querySelector('[data-plugin-id="current-plugin"]'));
+    check('a current-revision status document applies', !!sd.querySelector('[data-plugin-id="current-plugin"]'));
+    const before = sw.eval('operatorState.plugins.revision');
+    state.reports['/admin/plugins/rollback'] = { id: 'example-plugin', version: '1.0.0', restart_required: true };
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-operator="plugin-rollback"]').click();
+      await settleUntil(() => sw.eval('operatorState.plugins.revision') > before);
+      check('a mutation advances the shared issue-order revision', sw.eval('operatorState.plugins.revision') > before);
+    } finally { sw.ocConfirm = originalConfirm; }
+    sw.close();
+  }
+};

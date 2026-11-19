@@ -8,8 +8,8 @@
 // - The render is signature-gated like the KPI swap gate in live.js: an
 //   unchanged bootstrap tick does no paint work, so focus, selection and scroll
 //   survive. The module/descriptor regions rebuild only when their own content
-//   changes; the install form (a later commit) is static and never rebuilt, so
-//   a draft file/source survives every tick.
+//   changes; the install form is static and never rebuilt, so a draft
+//   file/source survives every tick.
 // - Descriptors are data, never markup. Every guest string is escaped through
 //   core's escapeHtml and bounded with vt(); there is no provider literal and
 //   no id branch anywhere in this module. Structured numeric quota keys render
@@ -44,7 +44,9 @@ const PLUG_QUOTA_KEYS = new Set(['quota_status',
 // gate's shape check here; their receipt is rendered by the mutation callback.
 function applyPluginState(doc, revision = operatorState.plugins.revision) {
   if (!acceptOperator('plugins', doc, revision)) return;
-  const sig = JSON.stringify(doc);
+  // The model revision rides the signature so a grouping-rule change repaints
+  // the canonicalized guest model strings even when the raw document is unchanged.
+  const sig = JSON.stringify(doc) + '|' + modelRevision;
   if (sig === _pluginSig) return;
   _pluginSig = sig;
   pluginDoc = doc;
@@ -279,7 +281,10 @@ function renderPluginDescriptors() {
   const box = $('plugin-descriptors');
   if (!box) return;
   const descriptors = Array.isArray(pluginDoc.status?.descriptors) ? pluginDoc.status.descriptors : [];
-  const sig = JSON.stringify(descriptors);
+  // The model revision rides the signature: guest model strings are canonicalized
+  // at render time, so a grouping-rule change must repaint the panels even when
+  // the raw document is unchanged.
+  const sig = JSON.stringify(descriptors) + '|' + modelRevision;
   if (sig === _pluginDescriptorsSig) return;
   _pluginDescriptorsSig = sig;
   box.innerHTML = descriptors.length ? descriptors.map(plugDescriptorHTML).join('')
@@ -504,3 +509,7 @@ registerOperatorAction('plugin-check', id => pluginCheck(id));
 registerOperatorAction('plugin-update', (value, button) => pluginUpdate(button));
 registerOperatorAction('plugin-rollback', id => pluginRollback(id));
 registerOperatorAction('plugin-uninstall', id => pluginUninstall(id));
+
+// Reflect availability before the first status document lands: with no config
+// known yet the config-dependent controls stay disabled (deny by default).
+syncPluginControls();

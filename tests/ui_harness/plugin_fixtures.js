@@ -1,0 +1,92 @@
+// Neutral plugin fixtures and the isolated-page fetch stub for the Plugins view
+// sections. No real provider names: example.test style, like the rest of the
+// harness. The stub serves the plugin management routes and merges the plugin
+// document into the bootstrap the shared stub already builds, so an isolated
+// page boots and ticks exactly as in production. Mutation responses, refusals
+// and a hold gate are rebindable per scenario through the returned state.
+
+// neutralModule is one loaded module in the server's ModuleStatus shape.
+const neutralModule = (id, over = {}) => ({
+  id, version: '1.0.0', abi: 'v1', module: id + '.mvplugin', license: 'MIT',
+  capabilities: ['log', 'emit_metric'], failures: 0, denials: 0, metrics: [],
+  ...over,
+});
+
+// pluginDocFixture is the management document (GET /admin/plugins and the
+// bootstrap Plugins section): status + config + delivery.
+const pluginDocFixture = (over = {}) => ({
+  status: {
+    enabled: true,
+    modules: [neutralModule('example-plugin')],
+    descriptors: [],
+    recoveries: [],
+    ...(over.status || {}),
+  },
+  config: {
+    enabled: true, dir: '/plugins', credentials_file: '', trust_file: '/trust.json',
+    lock_file: '/locks.json', inbox_dir: '/inbox', downloads_enabled: true,
+    ...(over.config || {}),
+  },
+  delivery: { queue_capacity: 256, dropped: 0, ...(over.delivery || {}) },
+});
+
+const safeParse = text => { try { return JSON.parse(text); } catch (e) { return text; } };
+
+// installPluginStub wraps the page's fetch. state.doc is the served status
+// document; state.reports maps a route to its response (value or body-function);
+// state.fail simulates a refusal; state.hold holds mutation responses open so a
+// scenario can exercise the busy gate; state.requests records every call.
+function installPluginStub(sw, state) {
+  state.requests = [];
+  state.doc = state.doc || pluginDocFixture();
+  state.reports = state.reports || {};
+  const original = sw.fetch;
+  const json = (data, ok = true, status = 200) => ({ ok, status, json: async () => data });
+  const reportFor = (route, body) => {
+    if (state.fail && state.fail.route === route) {
+      return json({ error: state.fail.error || 'refused' }, false, state.fail.status || 400);
+    }
+    const r = state.reports[route];
+    const data = typeof r === 'function' ? r(body) : r;
+    return json(data === undefined ? { ok: true } : data);
+  };
+  sw.fetch = (url, opts = {}) => {
+    const u = String(url);
+    const method = (opts.method || 'GET').toUpperCase();
+    if (u.includes('/admin/plugins')) {
+      const route = u.split('?')[0];
+      const body = opts.body == null ? null : (typeof opts.body === 'string' ? safeParse(opts.body) : opts.body);
+      state.requests.push({ url: u, route, method, body, headers: opts.headers || {} });
+      const respond = () => {
+        if (method === 'GET' && route === '/admin/plugins') return json(JSON.parse(JSON.stringify(state.doc)));
+        return reportFor(route, body);
+      };
+      return state.hold ? Promise.resolve(state.hold).then(respond) : Promise.resolve(respond());
+    }
+    if (u.includes('/metrics/bootstrap')) {
+      return Promise.resolve(original(url, opts)).then(async r => {
+        const p = await r.json();
+        p.plugins = JSON.parse(JSON.stringify(state.doc));
+        return json(p);
+      });
+    }
+    return original(url, opts);
+  };
+  return state;
+}
+
+// pluginPage builds an isolated dashboard, installs the stub and boots it so the
+// plugin document is applied through the real bootstrap gate. The caller drives
+// the view and the controls from the returned window/document.
+async function pluginPage(H, state = {}) {
+  const { assembleHTML, dashboardDOM, loaded, pageOptions, settleUntil } = H;
+  const dom = dashboardDOM(assembleHTML(), pageOptions);
+  await loaded(dom);
+  const sw = dom.window, sd = sw.document;
+  installPluginStub(sw, state);
+  sw.fetchBootstrap('full');
+  await settleUntil(() => sw.eval('typeof pluginDoc !== "undefined" && !!pluginDoc'));
+  return { dom, sw, sd, state };
+}
+
+module.exports = { neutralModule, pluginDocFixture, installPluginStub, pluginPage };
