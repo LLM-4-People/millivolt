@@ -84,11 +84,13 @@ type pluginDeliveryStatus struct {
 
 // pluginStatusDocument builds the one plugin management document shared by
 // GET /admin/plugins and the bootstrap Plugins section. A nil runtime answers
-// the disabled, empty status; a nil delivery omits the delivery section.
-func pluginStatusDocument(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery) pluginStatusDoc {
+// the disabled, empty status; a nil delivery omits the delivery section. The
+// trust store is the boot-loaded policy the install and check handlers gate
+// on, so the document's availability facts come from the same owner.
+func pluginStatusDocument(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust) pluginStatusDoc {
 	doc := pluginStatusDoc{
 		Status: runtime.Status(),
-		Config: pluginConfigFrom(cfg),
+		Config: pluginConfigFrom(cfg, trust),
 	}
 	if delivery != nil {
 		doc.Delivery = &pluginDeliveryStatus{
@@ -104,6 +106,10 @@ type pluginConfig struct {
 	Dir             string `json:"dir"`
 	CredentialsFile string `json:"credentials_file"`
 	TrustFile       string `json:"trust_file"`
+	// TrustConfigured is the boot-loaded trust policy's Configured() fact,
+	// the same gate the remote check handler enforces; the dashboard mirrors
+	// it instead of inferring configured-ness from the path (R2-C18).
+	TrustConfigured bool   `json:"trust_configured"`
 	LockFile        string `json:"lock_file"`
 	InboxDir        string `json:"inbox_dir"`
 	Downloads       bool   `json:"downloads_enabled"`
@@ -115,13 +121,13 @@ type pluginConfig struct {
 // response reports every module, never one row. Enabling and disabling remain
 // boot-time config changes; there is no route that pretends to hot-swap a
 // WASM module.
-func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery) http.Handler {
+func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		switch r.Method {
 		case http.MethodGet:
-			writePluginsJSON(w, pluginStatusDocument(runtime, cfg, delivery))
+			writePluginsJSON(w, pluginStatusDocument(runtime, cfg, delivery, trust))
 		case http.MethodPost:
 			r.Body = http.MaxBytesReader(w, r.Body, pluginActionBodyCap)
 			var request struct {
@@ -490,12 +496,13 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 	return plugins.InstallFile(tempPath, cfg.PluginDir, cfg.PluginLockFile, trust, true)
 }
 
-func pluginConfigFrom(cfg *config.Config) pluginConfig {
+func pluginConfigFrom(cfg *config.Config, trust *plugins.Trust) pluginConfig {
 	return pluginConfig{
 		Enabled:         cfg.PluginsEnabled,
 		Dir:             cfg.PluginDir,
 		CredentialsFile: cfg.PluginCredentialsFile,
 		TrustFile:       cfg.PluginTrustFile,
+		TrustConfigured: trust.Configured(),
 		LockFile:        cfg.PluginLockFile,
 		InboxDir:        cfg.PluginInboxDir,
 		Downloads:       cfg.PluginDownloadsEnabled,

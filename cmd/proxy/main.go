@@ -473,7 +473,7 @@ func main() {
 	// GET /admin/plugins. A nil runtime answers the disabled, empty status,
 	// so the section is safe when plugins are off; the config half reads the
 	// boot snapshot because every plugin key is boot-bound.
-	agg.Plugins = func() any { return pluginStatusDocument(pluginRuntime, bootCfg, pluginDelivery) }
+	agg.Plugins = func() any { return pluginStatusDocument(pluginRuntime, bootCfg, pluginDelivery, trust) }
 	// Model canonicalization rules (config.CanonicalModel semantics) ride the
 	// bootstrap so the client mirror groups identically to the server fold;
 	// read live per request so a Settings save hot-applies on the next tick.
@@ -526,7 +526,7 @@ func main() {
 	// policy owners (every plugin key is boot-bound); the source client is
 	// the allowlisted GitHub fetcher. Verify and pin are global actions.
 	pluginSource := plugins.NewGitHubSource()
-	mux.Handle("/admin/plugins", handlePlugins(pluginRuntime, bootCfg, pluginDelivery))
+	mux.Handle("/admin/plugins", handlePlugins(pluginRuntime, bootCfg, pluginDelivery, trust))
 	mux.Handle("/admin/plugins/install", handlePluginInstall(bootCfg, trust, pluginSource))
 	mux.Handle("/admin/plugins/uninstall", handlePluginUninstall(bootCfg))
 	mux.Handle("/admin/plugins/updates/check", handlePluginUpdatesCheck(bootCfg, trust, pluginSource))

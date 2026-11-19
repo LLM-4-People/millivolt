@@ -129,6 +129,41 @@ module.exports = async function pluginsView(H) {
     sw.close();
   }
 
+  // ---- config-driven availability mirrors the server gates (R2-C18):
+  // requirePluginStorage runs before every install mode dispatch, and the
+  // remote check requires downloads plus a configured trust store, so the
+  // controls must answer the same availability the server would ----
+  {
+    const control = (sd, action) => sd.querySelector(`[data-operator="${action}"]`);
+    // Storage unconfigured: install-source and inbox join upload in the
+    // disabled set; the remote check needs no storage and stays available.
+    const noStorage = await pluginPage(H, { doc: pluginDocFixture({ config: { dir: '', lock_file: '' } }) });
+    noStorage.sw.setDashView('plugins');
+    await settleUntil(() => noStorage.sd.getElementById('plugin-summary').textContent.length > 0);
+    check('install-source and inbox are disabled when plugin storage is unconfigured',
+      control(noStorage.sd, 'plugin-install-source').disabled && control(noStorage.sd, 'plugin-inbox').disabled);
+    check('the remote check stays available without storage when downloads and trust are configured',
+      !control(noStorage.sd, 'plugin-check').disabled);
+    noStorage.sw.close();
+    // Trust unconfigured: the check button mirrors the server's 403 gate.
+    const noTrust = await pluginPage(H, { doc: pluginDocFixture({ config: { trust_configured: false } }) });
+    noTrust.sw.setDashView('plugins');
+    await settleUntil(() => noTrust.sd.getElementById('plugin-summary').textContent.length > 0);
+    check('the remote check is disabled when the trust store is unconfigured',
+      control(noTrust.sd, 'plugin-check').disabled);
+    check('install-source and inbox stay available with storage and downloads configured',
+      !control(noTrust.sd, 'plugin-install-source').disabled && !control(noTrust.sd, 'plugin-inbox').disabled);
+    noTrust.sw.close();
+    // Fully configured: every management control is available.
+    const ready = await pluginPage(H);
+    ready.sw.setDashView('plugins');
+    await settleUntil(() => ready.sd.getElementById('plugin-summary').textContent.length > 0);
+    check('every install and check control is available when storage, downloads and trust are configured',
+      !control(ready.sd, 'plugin-install-source').disabled && !control(ready.sd, 'plugin-inbox').disabled &&
+      !control(ready.sd, 'plugin-check').disabled);
+    ready.sw.close();
+  }
+
   // ---- empty and disabled states ----
   {
     const { sw, sd } = await pluginPage(H, { doc: pluginDocFixture({ status: { enabled: false, modules: [], descriptors: [] } }) });

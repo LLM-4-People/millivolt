@@ -168,7 +168,7 @@ func TestPluginUploadCapsReferenceTheArchiveOwner(t *testing.T) {
 
 func TestAdminPluginsGetWithoutRuntime(t *testing.T) {
 	rec := httptest.NewRecorder()
-	handlePlugins(nil, pluginHandlerConfig(), nil).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+	handlePlugins(nil, pluginHandlerConfig(), nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -178,6 +178,49 @@ func TestAdminPluginsGetWithoutRuntime(t *testing.T) {
 	}
 	if doc.Status.Enabled || len(doc.Status.Modules) != 0 || doc.Config.Enabled {
 		t.Fatalf("doc = %+v", doc)
+	}
+}
+
+// TestAdminPluginsDocumentTrustConfigured pins the availability fact the
+// dashboard mirrors: the management document reports the boot-loaded trust
+// store's Configured() state, the same fact the remote check handler gates
+// on, so one owner answers whether the check is available (R2-C18).
+func TestAdminPluginsDocumentTrustConfigured(t *testing.T) {
+	cfg, trust, key := trustedPluginUpdateFixture(t)
+	docFact := func(store *plugins.Trust) bool {
+		rec := httptest.NewRecorder()
+		handlePlugins(nil, cfg, nil, store).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("document status = %d: %s", rec.Code, rec.Body.String())
+		}
+		var doc struct {
+			Config struct {
+				TrustConfigured bool `json:"trust_configured"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Config.TrustConfigured
+	}
+	if !docFact(trust) {
+		t.Fatal("a configured trust store must report trust_configured=true in the management document")
+	}
+	if docFact(nil) {
+		t.Fatal("an unconfigured trust store must report trust_configured=false in the management document")
+	}
+	// The check handler gates on the same fact: the configured store serves
+	// the check, the nil store refuses it with the trust-required 403.
+	source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
+	rec := httptest.NewRecorder()
+	handlePluginUpdatesCheck(cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins/updates/check?id=fixture", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("configured-trust check status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	handlePluginUpdatesCheck(cfg, nil, source).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins/updates/check?id=fixture", ""))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("unconfigured-trust check status = %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -193,7 +236,7 @@ func TestAdminPluginsVerifyAndPinAreGlobal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
-	h := handlePlugins(runtime, cfg, nil)
+	h := handlePlugins(runtime, cfg, nil, nil)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
@@ -233,7 +276,7 @@ func TestAdminPluginsVerifyAndPinAreGlobal(t *testing.T) {
 }
 
 func TestAdminPluginsRejectsUnknownActionAndMethod(t *testing.T) {
-	h := handlePlugins(nil, pluginHandlerConfig(), nil)
+	h := handlePlugins(nil, pluginHandlerConfig(), nil, nil)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"enable"}`))
@@ -252,7 +295,7 @@ func TestAdminPluginsRejectsUnknownActionAndMethod(t *testing.T) {
 }
 
 func TestAdminPluginsRejectsMalformedAndOversizedAction(t *testing.T) {
-	h := handlePlugins(nil, pluginHandlerConfig(), nil)
+	h := handlePlugins(nil, pluginHandlerConfig(), nil, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":`))
 	if rec.Code != http.StatusBadRequest {
@@ -269,7 +312,7 @@ func TestAdminPluginsPinRequiresLockFile(t *testing.T) {
 	cfg := pluginHandlerConfig()
 	cfg.PluginDir = t.TempDir()
 	rec := httptest.NewRecorder()
-	handlePlugins(nil, cfg, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+	handlePlugins(nil, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "plugin_lock_file") {
 		t.Fatalf("pin without lock file: %d %s", rec.Code, rec.Body.String())
 	}
@@ -825,12 +868,12 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
 	rec = httptest.NewRecorder()
-	handlePlugins(runtime, cfg, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+	handlePlugins(runtime, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pin: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	handlePlugins(runtime, cfg, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
+	handlePlugins(runtime, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", rec.Code, rec.Body.String())
 	}

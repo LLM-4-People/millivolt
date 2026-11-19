@@ -24,7 +24,7 @@ const pluginDocFixture = (over = {}) => ({
   },
   config: {
     enabled: true, dir: '/plugins', credentials_file: '', trust_file: '/trust.json',
-    lock_file: '/locks.json', inbox_dir: '/inbox', downloads_enabled: true,
+    trust_configured: true, lock_file: '/locks.json', inbox_dir: '/inbox', downloads_enabled: true,
     ...(over.config || {}),
   },
   delivery: { queue_capacity: 256, dropped: 0, ...(over.delivery || {}) },
