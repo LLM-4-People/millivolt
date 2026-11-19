@@ -294,6 +294,10 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 // commit restores the active file, and the previous archive is removed only
 // after the commit, so a crash at any point leaves a recoverable state.
 func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *Trust, locks *Locks) (*Package, error) {
+	// Recovery mutates the active archive and the lock document, so it takes
+	// the same process-wide mutation fence as every operator mutation.
+	mutationMu.Lock()
+	defer mutationMu.Unlock()
 	if !r.bootRecovery {
 		return nil, fmt.Errorf("plugin_boot_recovery is disabled; inspect the active archive")
 	}
@@ -371,6 +375,8 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 // Pin records the current digest of every valid module or archive and keeps
 // any existing install metadata. It verifies signatures before writing.
 func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
+	mutationMu.Lock()
+	defer mutationMu.Unlock()
 	if r == nil || dir == "" {
 		return nil, fmt.Errorf("plugin dir is required")
 	}

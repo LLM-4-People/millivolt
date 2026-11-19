@@ -1,0 +1,763 @@
+package plugins
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+type fakeSource struct {
+	fetched FetchedPlugin
+	err     error
+}
+
+func (f fakeSource) Fetch(context.Context, string) (FetchedPlugin, error) {
+	return f.fetched, f.err
+}
+
+func trustedTestTrust(t *testing.T, key ed25519.PrivateKey) *Trust {
+	t.Helper()
+	pub := key.Public().(ed25519.PublicKey)
+	trust, err := LoadTrust(writeTrust(t, t.TempDir(), "release", pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return trust
+}
+
+// fetchedArchive builds one signed in-memory release the fake source serves.
+func fetchedArchive(t *testing.T, id, version string, key ed25519.PrivateKey, capabilities ...string) FetchedPlugin {
+	t.Helper()
+	raw := signedArchiveBytes(t, id, version, key, "release", capabilities...)
+	pkg, err := ReadPackage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return FetchedPlugin{
+		Raw:             raw,
+		Package:         pkg,
+		Source:          "github:owner/repo@" + version,
+		ResolvedVersion: version,
+	}
+}
+
+// installFixture installs one signed archive through the source installer so
+// the committed state carries a GitHub source line, and returns the locks.
+func installFixture(t *testing.T, dir, lockPath string, key ed25519.PrivateKey, id, version string) *Locks {
+	t.Helper()
+	fetched := fetchedArchive(t, id, version, key)
+	if _, err := InstallSource(context.Background(), "github:owner/repo@"+version, dir, lockPath, trustedTestTrust(t, key), fakeSource{fetched: fetched}); err != nil {
+		t.Fatal(err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return locks
+}
+
+// seedNearCapLock pads the lock document with one oversized-version install
+// so it loads under the read cap but the next mutation's added bytes push its
+// Save over the cap: a deterministic commit-stage failure after the archive
+// writes, independent of file permissions.
+func seedNearCapLock(t *testing.T, lockPath string, seed *Locks) {
+	t.Helper()
+	const target = maxLockBytes - 100
+	digits := 1
+	for attempt := 0; attempt < 8; attempt++ {
+		state := InstallState{
+			Version:         "0.0." + strings.Repeat("9", digits),
+			Archive:         "other.mvplugin",
+			Source:          "local",
+			ResolvedVersion: "0.0.1",
+			ArchiveSHA256:   strings.Repeat("a", 64),
+			InstalledAt:     "2026-01-01T00:00:00Z",
+		}
+		if err := seed.SetInstall("other", state); err != nil {
+			t.Fatal(err)
+		}
+		err := seed.Save(lockPath)
+		if err == nil {
+			info, statErr := os.Stat(lockPath)
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			if info.Size() >= target {
+				return
+			}
+			digits += int(target - info.Size())
+			continue
+		}
+		if !strings.Contains(err.Error(), "exceeds") {
+			t.Fatal(err)
+		}
+		digits -= 512
+		if digits < 1 {
+			t.Fatal("cannot seed a near-cap lock document")
+		}
+	}
+	t.Fatal("near-cap lock seeding did not converge")
+}
+
+// refuseCommitByPermissions makes the lock directory read-only so the lock
+// commit fails after the archive writes while every read still succeeds.
+// Root bypasses directory permissions, so the injection skips there.
+func refuseCommitByPermissions(t *testing.T, lockDir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("permission-based commit failure injection requires a non-root user")
+	}
+	if err := os.Chmod(lockDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(lockDir, 0o700) })
+}
+
+func TestUpdateStagesNewVersionAndRollback(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	updateReport, err := Update(context.Background(), UpdateRequest{ID: "fixture", Source: "github:owner/repo@latest"}, dir, lockPath, trust, fakeSource{fetched: next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updateReport.FromVersion != "0.1.0" || updateReport.ToVersion != "0.2.0" || !updateReport.RestartRequired {
+		t.Fatalf("update report = %+v", updateReport)
+	}
+	updatedLocks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, ok := updatedLocks.Install("fixture")
+	if !ok || state.Version != "0.2.0" || state.Previous == nil || state.Previous.Version != "0.1.0" {
+		t.Fatalf("state = %+v, %v", state, ok)
+	}
+	prevRaw, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil {
+		t.Fatalf("previous archive missing: %v", err)
+	}
+	activeRaw, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(activeRaw) != string(next.Raw) {
+		t.Fatalf("active archive is not the updated bytes: %v", err)
+	}
+
+	rollback, err := Rollback(dir, lockPath, "fixture", trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rollback.Version != "0.1.0" || !rollback.RestartRequired {
+		t.Fatalf("rollback report = %+v", rollback)
+	}
+	after, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, ok = after.Install("fixture")
+	if !ok || state.Version != "0.1.0" {
+		t.Fatalf("state after rollback = %+v, %v", state, ok)
+	}
+	// Roll-forward preserved: the rolled-from version is the new previous,
+	// fully verified, and a second rollback returns to it (R1-35).
+	if state.Previous == nil || state.Previous.Version != "0.2.0" {
+		t.Fatalf("rollback discarded the roll-forward state: %+v", state.Previous)
+	}
+	newPrev, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil || string(newPrev) != string(next.Raw) {
+		t.Fatalf("previous archive is not the rolled-from bytes: %v", err)
+	}
+	forward, err := Rollback(dir, lockPath, "fixture", trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forward.Version != "0.2.0" {
+		t.Fatalf("roll-forward version = %s, want 0.2.0", forward.Version)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin")); err != nil || string(got) != string(next.Raw) {
+		t.Fatalf("roll-forward did not restore the active bytes: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev")); err != nil || string(got) != string(prevRaw) {
+		t.Fatalf("roll-forward previous bytes wrong: %v", err)
+	}
+}
+
+func TestUpdateRequiresCapabilityConfirmation(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	grown := fetchedArchive(t, "fixture", "0.2.0", key, "emit_metric", "read:records")
+	req := UpdateRequest{ID: "fixture", Source: "github:owner/repo@latest"}
+	if _, err := Update(context.Background(), req, dir, lockPath, trust, fakeSource{fetched: grown}); err == nil || !strings.Contains(err.Error(), "capabilities") {
+		t.Fatalf("capability growth accepted: %v", err)
+	}
+	req.ConfirmCapabilityChange = true
+	report, err := Update(context.Background(), req, dir, lockPath, trust, fakeSource{fetched: grown})
+	if err != nil {
+		t.Fatalf("confirmed capability growth refused: %v", err)
+	}
+	if len(report.CapabilityChanges.Added) != 1 || report.CapabilityChanges.Added[0] != "read:records" {
+		t.Fatalf("capability changes = %+v", report.CapabilityChanges)
+	}
+}
+
+func TestUpdateDowngradeGuardAndFloor(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.2.0")
+	trust := trustedTestTrust(t, key)
+	older := fetchedArchive(t, "fixture", "0.1.0", key)
+	req := UpdateRequest{ID: "fixture", Source: "github:owner/repo@latest"}
+	if _, err := Update(context.Background(), req, dir, lockPath, trust, fakeSource{fetched: older}); err == nil ||
+		!strings.Contains(err.Error(), "not newer") {
+		t.Fatalf("downgrade accepted without confirmation: %v", err)
+	}
+	req.AllowDowngrade = true
+	if _, err := Update(context.Background(), req, dir, lockPath, trust, fakeSource{fetched: older}); err != nil {
+		t.Fatalf("confirmed downgrade refused: %v", err)
+	}
+
+	// The version floor is enforced on the update path too (R1-20).
+	module := fixtureModule()
+	manifest := &PluginManifest{
+		ID:           "fixture",
+		Version:      "0.3.0",
+		ABI:          "v1",
+		MinMillivolt: "99.0.0",
+		Capabilities: []string{"emit_metric"},
+		Module:       packageModuleName,
+		ModuleSHA256: pluginHash(module),
+		License:      "MIT",
+	}
+	signManifest(manifest, "release", key)
+	raw := makePackageZip(t,
+		packageZipEntry{name: packageManifestName, data: []byte(mustManifestJSON(t, manifest))},
+		packageZipEntry{name: packageModuleName, data: module},
+	)
+	pkg, err := ReadPackage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := FetchedPlugin{Raw: raw, Package: pkg, Source: "github:owner/repo@0.3.0", ResolvedVersion: "0.3.0"}
+	if _, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: future}); err == nil ||
+		!strings.Contains(err.Error(), "requires millivolt") {
+		t.Fatalf("version floor not enforced at update: %v", err)
+	}
+}
+
+func TestUpdateRestoresOnLockCommitFailure(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	currentRaw, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed the committed document near the byte cap: the update's added
+	// previous-state bytes push the lock commit over it after both archive
+	// writes landed.
+	seed, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedNearCapLock(t, lockPath, seed)
+	seedBytes, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	_, err = Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trustedTestTrust(t, key), fakeSource{fetched: next})
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected the lock commit cap failure, got %v", err)
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(currentRaw) {
+		t.Fatalf("active archive not restored after the failed commit: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "fixture.mvplugin.prev")); !os.IsNotExist(err) {
+		t.Fatalf("previous archive created by the failed commit survived: %v", err)
+	}
+	committed, err := os.ReadFile(lockPath)
+	if err != nil || string(committed) != string(seedBytes) {
+		t.Fatalf("failed commit mutated the lock document: %v", err)
+	}
+}
+
+func TestRollbackRefusesTamperedOrUntrustedPrevious(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	if _, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next}); err != nil {
+		t.Fatal(err)
+	}
+	prevPath := filepath.Join(dir, "fixture.mvplugin.prev")
+	original, err := os.ReadFile(prevPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Tampered bytes: the digest no longer matches the recorded state.
+	if err := os.WriteFile(prevPath, append([]byte(nil), original[:len(original)-1]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Rollback(dir, lockPath, "fixture", trust); err == nil {
+		t.Fatal("tampered previous archive accepted")
+	}
+
+	// Wrong key under the trusted signer id: the digest record is rewritten
+	// to the forged archive (the file-write attacker's reach), so the
+	// signature check is the refusal that must fire.
+	_, wrongKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := signedArchiveBytes(t, "fixture", "0.1.0", wrongKey, "release")
+	if err := os.WriteFile(prevPath, forged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	forgedLocks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgedState, _ := forgedLocks.Install("fixture")
+	forgedState.Previous.ArchiveSHA256 = pluginHash(forged)
+	if err := forgedLocks.SetInstall("fixture", forgedState); err != nil {
+		t.Fatal(err)
+	}
+	if err := forgedLocks.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Rollback(dir, lockPath, "fixture", trust); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Fatalf("wrong-key previous archive accepted: %v", err)
+	}
+
+	// No previous recorded: explicit refusal, never an invented rollback.
+	if err := os.WriteFile(prevPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	freshDir := t.TempDir()
+	freshLock := filepath.Join(freshDir, "plugins.lock.json")
+	installFixture(t, freshDir, freshLock, key, "fixture", "0.1.0")
+	if _, err := Rollback(freshDir, freshLock, "fixture", trust); err == nil || !strings.Contains(err.Error(), "no previous version") {
+		t.Fatalf("rollback without previous accepted: %v", err)
+	}
+}
+
+func TestRollbackRefusesTamperedActive(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	if _, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next}); err != nil {
+		t.Fatal(err)
+	}
+	// The rolled-from archive becomes the new previous, so it must pass the
+	// full verification chain too; a tampered active archive refuses.
+	activePath := filepath.Join(dir, "fixture.mvplugin")
+	if err := os.WriteFile(activePath, []byte("tampered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Rollback(dir, lockPath, "fixture", trust); err == nil {
+		t.Fatal("tampered active archive accepted for roll-forward")
+	}
+}
+
+func TestRollbackRestoresOnLockCommitFailure(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockDir := t.TempDir()
+	lockPath := filepath.Join(lockDir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	if _, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next}); err != nil {
+		t.Fatal(err)
+	}
+	currentRaw, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevRaw, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuseCommitByPermissions(t, lockDir)
+	if _, err := Rollback(dir, lockPath, "fixture", trust); err == nil {
+		t.Fatal("expected the lock commit failure")
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(currentRaw) {
+		t.Fatalf("active archive not restored: %v", err)
+	}
+	prev, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil || string(prev) != string(prevRaw) {
+		t.Fatalf("previous archive not restored: %v", err)
+	}
+}
+
+func TestUninstallRestoresStagedFilesOnCommitFailure(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockDir := t.TempDir()
+	lockPath := filepath.Join(lockDir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	raw, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevPath := filepath.Join(dir, "fixture.mvplugin.prev")
+	prevRaw := []byte("previous bytes")
+	if err := os.WriteFile(prevPath, prevRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refuseCommitByPermissions(t, lockDir)
+	if err := Uninstall(dir, lockPath, "fixture"); err == nil {
+		t.Fatal("expected the lock commit failure")
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(raw) {
+		t.Fatalf("active archive not restored: %v", err)
+	}
+	prev, err := os.ReadFile(prevPath)
+	if err != nil || string(prev) != string(prevRaw) {
+		t.Fatalf("previous archive not restored: %v", err)
+	}
+}
+
+func TestCheckUpdatesReportsNewerRelease(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	candidates, err := CheckUpdates(context.Background(), "fixture", lockPath, trustedTestTrust(t, key), fakeSource{fetched: next})
+	if err != nil || len(candidates) != 1 || candidates[0].Version != "0.2.0" || candidates[0].CurrentVersion != "0.1.0" {
+		t.Fatalf("candidates = %+v, %v", candidates, err)
+	}
+	// Same version: no candidate, no mutation.
+	same := fetchedArchive(t, "fixture", "0.1.0", key)
+	candidates, err = CheckUpdates(context.Background(), "fixture", lockPath, trustedTestTrust(t, key), fakeSource{fetched: same})
+	if err != nil || len(candidates) != 0 {
+		t.Fatalf("same-version candidates = %+v, %v", candidates, err)
+	}
+}
+
+func TestCheckUpdatesRefusesUnverifiedCandidate(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+
+	// Unsigned candidate under configured trust: never surfaced (R1-36).
+	unsigned := signedArchiveBytes(t, "fixture", "0.2.0", nil, "")
+	pkg, err := ReadPackage(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = CheckUpdates(context.Background(), "fixture", lockPath, trust,
+		fakeSource{fetched: FetchedPlugin{Raw: unsigned, Package: pkg, Source: "github:owner/repo@0.2.0", ResolvedVersion: "0.2.0"}})
+	if err == nil || !strings.Contains(err.Error(), "unsigned") {
+		t.Fatalf("unverified candidate surfaced: %v", err)
+	}
+
+	// Wrong key under the trusted signer id: refused too.
+	_, wrongKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := fetchedArchive(t, "fixture", "0.2.0", wrongKey)
+	if _, err := CheckUpdates(context.Background(), "fixture", lockPath, trust, fakeSource{fetched: forged}); err == nil ||
+		!strings.Contains(err.Error(), "signature") {
+		t.Fatalf("wrong-key candidate surfaced: %v", err)
+	}
+
+	// Local source: no remote resolution, empty candidates.
+	localDir := t.TempDir()
+	localLock := filepath.Join(localDir, "plugins.lock.json")
+	src := writeSourceArchive(t, "fixture", signedArchiveBytes(t, "fixture", "0.1.0", key, "release"))
+	if _, err := InstallFile(src, localDir, localLock, trust, true); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := CheckUpdates(context.Background(), "fixture", localLock, trust, fakeSource{})
+	if err != nil || len(candidates) != 0 {
+		t.Fatalf("local-source candidates = %+v, %v", candidates, err)
+	}
+	if _, err := CheckUpdates(context.Background(), "absent", localLock, trust, fakeSource{}); err == nil ||
+		!strings.Contains(err.Error(), "not installed") {
+		t.Fatalf("unknown id accepted: %v", err)
+	}
+}
+
+// TestConcurrentSameIDUpdates proves the fence serializes the version check
+// with the commit: two concurrent updates to one version yield exactly one
+// success and one not-newer refusal, never a double commit.
+func TestConcurrentSameIDUpdates(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+
+	var wg sync.WaitGroup
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next})
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	successes := 0
+	for err := range results {
+		if err == nil {
+			successes++
+			continue
+		}
+		if !strings.Contains(err.Error(), "not newer") {
+			t.Fatalf("concurrent update refusal = %v, want not-newer", err)
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("%d concurrent updates succeeded, want exactly 1", successes)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, _ := locks.Install("fixture")
+	if state.Version != "0.2.0" || state.Previous == nil || state.Previous.Version != "0.1.0" {
+		t.Fatalf("state after the race = %+v", state)
+	}
+}
+
+// TestConcurrentUpdateAndPinSerialize proves a pin committing beside an
+// update loses neither mutation: the fence re-reads the committed document,
+// so the final lock carries the update's install state and the pin.
+func TestConcurrentUpdateAndPinSerialize(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	r := newTestRuntime(t)
+	r.trust = trust
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next})
+		errs <- err
+	}()
+	go func() {
+		defer wg.Done()
+		_, err := r.Pin(dir, lockPath)
+		errs <- err
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent mutation failed: %v", err)
+		}
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, ok := locks.Install("fixture")
+	if !ok || state.Version != "0.2.0" || state.Previous == nil {
+		t.Fatalf("update state lost by the concurrent pin: %+v", state)
+	}
+	if err := locks.Check("fixture.mvplugin", next.Package.ArchiveSHA256); err != nil {
+		t.Fatalf("pin lost by the concurrent update: %v", err)
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(next.Raw) {
+		t.Fatalf("active archive inconsistent after the race: %v", err)
+	}
+}
+
+// TestConcurrentRollbackAndUpdateSerialize runs rollback beside a second
+// update: whichever commits first, the other re-reads the committed state and
+// the final document stays coherent (no lost previous, no stale pin).
+func TestConcurrentRollbackAndUpdateSerialize(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	if _, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next}); err != nil {
+		t.Fatal(err)
+	}
+	newer := fetchedArchive(t, "fixture", "0.3.0", key)
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, err := Rollback(dir, lockPath, "fixture", trust)
+		errs <- err
+	}()
+	go func() {
+		defer wg.Done()
+		// The update may legitimately refuse when rollback committed first
+		// and the fetched version is no longer newer than the rolled-from
+		// state; both outcomes keep the document coherent.
+		_, err := Update(context.Background(), UpdateRequest{ID: "fixture", AllowDowngrade: true}, dir, lockPath, trust, fakeSource{fetched: newer})
+		errs <- err
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent rollback/update failed: %v", err)
+		}
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, ok := locks.Install("fixture")
+	if !ok {
+		t.Fatal("install record lost by the race")
+	}
+	if err := locks.Check(state.Archive, state.ArchiveSHA256); err != nil {
+		t.Fatalf("pin and install state disagree after the race: %v", err)
+	}
+	active, err := os.ReadFile(filepath.Join(dir, state.Archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := ReadPackage(active)
+	if err != nil || pkg.ArchiveSHA256 != state.ArchiveSHA256 || pkg.Manifest.Version != state.Version {
+		t.Fatalf("active archive disagrees with the committed state: %v", err)
+	}
+	if state.Previous != nil {
+		prev, err := os.ReadFile(filepath.Join(dir, state.Previous.Archive))
+		if err != nil {
+			t.Fatalf("previous archive missing after the race: %v", err)
+		}
+		prevPkg, err := ReadPackage(prev)
+		if err != nil || prevPkg.ArchiveSHA256 != state.Previous.ArchiveSHA256 {
+			t.Fatalf("previous archive disagrees with the committed state: %v", err)
+		}
+	}
+}
+
+// TestUpdateActiveArchiveNeverMissing pins the atomic-write invariant: the
+// active archive is replaced by rename-over, so a concurrent reader never
+// observes a missing-file window (the PR removed the live archive before
+// renaming its replacement, R1-13).
+func TestUpdateActiveArchiveNeverMissing(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	activePath := filepath.Join(dir, "fixture.mvplugin")
+
+	stop := make(chan struct{})
+	missing := make(chan struct{}, 1)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := os.Lstat(activePath); os.IsNotExist(err) {
+				select {
+				case missing <- struct{}{}:
+				default:
+				}
+				return
+			}
+		}
+	}()
+	for i := 0; i < 40; i++ {
+		version := fmt.Sprintf("0.2.%d", i)
+		next := fetchedArchive(t, "fixture", version, key)
+		if _, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next}); err != nil {
+			close(stop)
+			wg.Wait()
+			t.Fatalf("update %d failed: %v", i, err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	select {
+	case <-missing:
+		t.Fatal("the active archive vanished during an update (remove-before-rename window)")
+	default:
+	}
+}
