@@ -472,7 +472,7 @@
   .plug-module { border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); padding: 10px 12px; margin-bottom: 8px; }
   .plug-module-hd { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .plug-id { font: 650 12px var(--mono); color: var(--text); overflow-wrap: anywhere; }
-  .plug-ver { font: 10.5px var(--mono); color: var(--accent); }
+  .plug-ver { font: 10.5px var(--mono); color: var(--accent); overflow-wrap: anywhere; }
   .plug-abi { font: 10px var(--mono); color: var(--muted); }
   .plug-module-meta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; color: var(--muted); font: 10.5px var(--mono); }
   .plug-file { max-width: 100%; }
@@ -483,11 +483,13 @@
   .plug-bad { color: var(--err); }
   .plug-warn { color: var(--warn); }
   .plug-metrics { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font: 10.5px var(--mono); color: var(--muted); }
+  .plug-metric { overflow-wrap: anywhere; }
   .plug-metric b { color: var(--text); font-weight: 600; }
   .plug-delivery { display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); font: 10.5px var(--mono); color: var(--muted); }
   .plug-delivery-label, .plug-recoveries-label { color: var(--text); font-weight: 600; }
   .plug-recoveries { margin-top: 8px; font: 10.5px var(--mono); color: var(--muted); }
   .plug-recoveries ul { margin: 4px 0 0; padding-left: 16px; }
+  .plug-recoveries li { overflow-wrap: anywhere; }
   .plug-descriptor { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
   .plug-descriptor-hd { font: 650 11px var(--mono); color: var(--accent); margin-bottom: 6px; overflow-wrap: anywhere; }
   .plug-tools-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }

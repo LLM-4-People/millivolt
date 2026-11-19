@@ -127,7 +127,7 @@ function plugModuleHTML(m) {
     `<span class="plug-ver">v${escapeHtml(String(m.version))}</span>` +
     `<span class="plug-abi">${escapeHtml(String(m.abi))}</span></div>` +
     `<div class="plug-module-meta"><span class="plug-file">${vt(String(m.module || ''))}</span>` +
-    (m.license ? `<span class="plug-license">${escapeHtml(String(m.license))}</span>` : '') + `</div>` +
+    (m.license ? `<span class="plug-license">${vt(String(m.license))}</span>` : '') + `</div>` +
     `<div class="plug-caps">${caps || '<span class="plug-none">no capabilities</span>'}</div>` +
     `<div class="plug-counts"><span class="${failures ? 'plug-bad' : ''}">${countPhrase(failures, 'failure')}</span>` +
     `<span class="${denials ? 'plug-warn' : ''}">${countPhrase(denials, 'denial')}</span></div>` +
@@ -153,7 +153,7 @@ function plugDeliveryHTML(delivery) {
 function plugRecoveriesHTML(recoveries) {
   if (!Array.isArray(recoveries) || !recoveries.length) return '';
   const rows = recoveries.map(r => `<li><span class="plug-id">${escapeHtml(String(r.id))}</span> ` +
-    `<span class="plug-ver">v${escapeHtml(String(r.version))}</span> recovered from ${escapeHtml(String(r.archive))}</li>`).join('');
+    `<span class="plug-ver">v${escapeHtml(String(r.version))}</span> recovered from ${vt(String(r.archive))}</li>`).join('');
   return `<div class="plug-recoveries"><span class="plug-recoveries-label">Boot recoveries</span><ul>${rows}</ul></div>`;
 }
 

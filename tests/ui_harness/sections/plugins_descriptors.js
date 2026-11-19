@@ -135,6 +135,37 @@ module.exports = async function pluginsDescriptors(H) {
     sw.close();
   }
 
+  // ---- oversized module identity labels wrap or recover through vt (R2-C19):
+  // the version pattern and license field carry no length cap at the trust
+  // boundary, so the display must wrap or recover every unbounded label ----
+  {
+    const version = '9'.repeat(4000);
+    const license = 'L'.repeat(16384);
+    const metric = 'm'.repeat(128);
+    const archive = 'a'.repeat(300) + '.mvplugin';
+    const doc = pluginDocFixture({ status: {
+      modules: [neutralModule('example-plugin', { version, license, metrics: [{ name: metric, value: 1 }] })],
+      recoveries: [{ id: 'example-plugin', version: '0.9.0', archive }],
+    } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const ver = sd.querySelector('#plugin-modules .plug-ver');
+    check('an unbounded guest version renders whole and wraps anywhere',
+      !!ver && ver.textContent === 'v' + version && sw.getComputedStyle(ver).overflowWrap === 'anywhere');
+    const lic = sd.querySelector('#plugin-modules .plug-license .vt');
+    check('an oversized license recovers through the bounded vt owner',
+      !!lic && lic.textContent === license && lic.title === license &&
+      sw.getComputedStyle(lic).whiteSpace === 'nowrap' && sw.getComputedStyle(lic).textOverflow === 'ellipsis');
+    const met = sd.querySelector('#plugin-modules .plug-metric');
+    check('an unbroken max-length metric name wraps anywhere',
+      !!met && met.textContent.includes(metric) && sw.getComputedStyle(met).overflowWrap === 'anywhere');
+    const row = sd.querySelector('#plugin-modules .plug-recoveries li');
+    const recVt = row && row.querySelector('.vt');
+    check('a recovery row wraps and its archive token recovers through vt',
+      !!row && sw.getComputedStyle(row).overflowWrap === 'anywhere' &&
+      !!recVt && recVt.textContent === archive && recVt.title === archive);
+    sw.close();
+  }
+
   // ---- unknown shapes degrade to key/value text; money/model reuse owners ----
   {
     const doc = pluginDocFixture({ status: { descriptors: [descriptor([panel('p', {
