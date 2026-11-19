@@ -1,7 +1,8 @@
 // Plugins descriptor rendering boundaries: structured quota meters are bounded
 // and finite-validated with an honest unavailable state (never fail-open), every
-// guest string is escaped (XSS) and bounded (oversized), unknown shapes degrade
-// to key/value text, and money/model strings reuse the shared formatters.
+// guest string is escaped (XSS) and bounded (oversized), identity labels wrap
+// unbroken max-length names instead of clipping, unknown shapes degrade to
+// key/value text, and money/model strings reuse the shared formatters.
 const { pluginPage, pluginDocFixture, neutralModule } = require('../plugin_fixtures');
 
 const panel = (id, data, title) => ({ id, title: title || id, data });
@@ -94,6 +95,26 @@ module.exports = async function pluginsDescriptors(H) {
     check('an oversized value is rendered through the bounded vt owner',
       !!vt && vt.textContent.length === 5000 && sw.getComputedStyle(vt).whiteSpace === 'nowrap' &&
       sw.getComputedStyle(vt).textOverflow === 'ellipsis');
+    sw.close();
+  }
+
+  // ---- an unbroken max-length tool name wraps instead of clipping ----
+  {
+    const name = 't'.repeat(128);
+    const doc = pluginDocFixture({ status: { descriptors: [descriptor(
+      [panel('p', { note: 'ok' })],
+      [{ name, capability: 'log' }],
+    )] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const label = sd.querySelector('#plugin-descriptors .plug-tool-name');
+    check('a 128-byte unbroken tool name renders whole and wraps anywhere',
+      !!label && label.textContent === name && sw.getComputedStyle(label).overflowWrap === 'anywhere');
+    check('the sibling identity labels share the anywhere wrap',
+      ['#plugin-modules .plug-id', '#plugin-descriptors .plug-descriptor-hd',
+        '#plugin-descriptors .plug-cap', '#plugin-descriptors .plug-panel-hd'].every(sel => {
+        const el = sd.querySelector(sel);
+        return !!el && sw.getComputedStyle(el).overflowWrap === 'anywhere';
+      }));
     sw.close();
   }
 

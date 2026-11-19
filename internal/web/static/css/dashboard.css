@@ -490,7 +490,7 @@
   .plug-descriptor-hd { font: 650 11px var(--mono); color: var(--accent); margin-bottom: 6px; overflow-wrap: anywhere; }
   .plug-tools-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
   .plug-tool { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font: 10.5px var(--mono); }
-  .plug-tool-name { color: var(--text); font-weight: 600; }
+  .plug-tool-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
   .plug-tool-desc { color: var(--muted); min-width: 0; }
   .plug-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
   .plug-panel { border: 1px solid var(--border); border-radius: 7px; background: var(--panel2); padding: 8px 10px; min-width: 0; }
