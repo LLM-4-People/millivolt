@@ -182,10 +182,14 @@ func WritePackage(manifestBytes, module []byte) ([]byte, error) {
 // structures. A 32MiB archive can declare tens of thousands of entries;
 // parsing them all only to refuse at the entry cap is transient-memory
 // amplification on operator-authenticated upload and boot (H5). The ZIP64
-// sentinel values exceed both caps, so an amplified ZIP64 directory is
-// refused here too; the producer never needs ZIP64. A missing or truncated
-// record falls through to the zip reader, which refuses it as an invalid
-// archive (the boot-recovery path depends on that refusal).
+// entry-count and directory-size sentinels exceed their caps, and the
+// directory-offset sentinel is refused explicitly: Go's zip reader follows
+// ZIP64 when ANY of the three fields is a sentinel, so an offset sentinel
+// with small declared counts would otherwise slip past the count gates and
+// parse the amplified real directory (R2-C5). The producer never writes
+// ZIP64. A missing or truncated record falls through to the zip reader,
+// which refuses it as an invalid archive (the boot-recovery path depends on
+// that refusal).
 func checkPackageDirectory(raw []byte) error {
 	const eocdLen = 22
 	// The record sits in the last 22 bytes plus up to 65535 comment bytes.
@@ -202,11 +206,15 @@ func checkPackageDirectory(raw []byte) error {
 	diskEntries := uint64(binary.LittleEndian.Uint16(eocd[8:10]))
 	totalEntries := uint64(binary.LittleEndian.Uint16(eocd[10:12]))
 	dirSize := uint64(binary.LittleEndian.Uint32(eocd[12:16]))
+	dirOffset := uint64(binary.LittleEndian.Uint32(eocd[16:20]))
 	if diskEntries > maxPackageEntries || totalEntries > maxPackageEntries {
 		return fmt.Errorf("plugin package: more than %d entries", maxPackageEntries)
 	}
 	if dirSize > maxPackageCentralDirBytes {
 		return fmt.Errorf("plugin package: central directory exceeds the %d byte cap", maxPackageCentralDirBytes)
+	}
+	if dirOffset == 0xFFFFFFFF {
+		return fmt.Errorf("plugin package: ZIP64 central directory offset is not supported")
 	}
 	return nil
 }

@@ -70,12 +70,13 @@ func TestWritePackageIsDeterministicAndReadable(t *testing.T) {
 // fixture carries no real directory bytes, so the old path could only fail
 // as an invalid zip after attempting the parse.
 func TestReadPackageRefusesAmplifiedDirectoryCheaply(t *testing.T) {
-	eocd := func(entries uint16, dirSize uint32) []byte {
+	eocd := func(entries uint16, dirSize uint32, dirOffset uint32) []byte {
 		record := make([]byte, 22)
 		copy(record, []byte{0x50, 0x4b, 0x05, 0x06})
 		binary.LittleEndian.PutUint16(record[8:10], entries)
 		binary.LittleEndian.PutUint16(record[10:12], entries)
 		binary.LittleEndian.PutUint32(record[12:16], dirSize)
+		binary.LittleEndian.PutUint32(record[16:20], dirOffset)
 		return append([]byte("PK\x03\x04fixture-local-header"), record...)
 	}
 	for _, tc := range []struct {
@@ -83,10 +84,11 @@ func TestReadPackageRefusesAmplifiedDirectoryCheaply(t *testing.T) {
 		raw  []byte
 		want string
 	}{
-		{"declared entry amplification", eocd(100, 64), "more than 8 entries"},
-		{"zip64 entry sentinel", eocd(0xFFFF, 64), "more than 8 entries"},
-		{"declared directory amplification", eocd(2, 1<<20), "central directory exceeds"},
-		{"zip64 directory sentinel", eocd(2, 0xFFFFFFFF), "central directory exceeds"},
+		{"declared entry amplification", eocd(100, 64, 0), "more than 8 entries"},
+		{"zip64 entry sentinel", eocd(0xFFFF, 64, 0), "more than 8 entries"},
+		{"declared directory amplification", eocd(2, 1<<20, 0), "central directory exceeds"},
+		{"zip64 directory sentinel", eocd(2, 0xFFFFFFFF, 0), "central directory exceeds"},
+		{"zip64 offset sentinel", eocd(2, 64, 0xFFFFFFFF), "ZIP64"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := ReadPackage(tc.raw)
@@ -94,6 +96,100 @@ func TestReadPackageRefusesAmplifiedDirectoryCheaply(t *testing.T) {
 				t.Fatalf("amplified directory = %v, want the pre-parse refusal %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// makeZip64OffsetBypass crafts an archive whose trailing EOCD declares <=8
+// entries and a tiny central directory (passing the count and size gates)
+// but sets the central-directory OFFSET to the ZIP64 sentinel 0xFFFFFFFF.
+// Go's zip reader follows ZIP64 when any of records/size/offset is a
+// sentinel, so it parses the LARGE real central directory the EOCD's small
+// counts never described (R2-C5).
+func makeZip64OffsetBypass(t *testing.T, entries int) []byte {
+	t.Helper()
+	// Local file header for one stored entry, so offset 0 is a plausible
+	// archive start; the central directory follows.
+	var local bytes.Buffer
+	nameB := []byte(PackageManifestName)
+	hdr := make([]byte, 30)
+	copy(hdr[0:4], []byte{0x50, 0x4b, 0x03, 0x04})
+	binary.LittleEndian.PutUint16(hdr[4:6], 20)
+	binary.LittleEndian.PutUint16(hdr[8:10], 0) // stored
+	binary.LittleEndian.PutUint16(hdr[26:28], uint16(len(nameB)))
+	local.Write(hdr)
+	local.Write(nameB)
+	dataLen := local.Len()
+
+	// Central directory: `entries` minimal 46-byte records with empty names.
+	var cd bytes.Buffer
+	for i := 0; i < entries; i++ {
+		rec := make([]byte, 46)
+		copy(rec[0:4], []byte{0x50, 0x4b, 0x01, 0x02})
+		binary.LittleEndian.PutUint16(rec[4:6], 20)
+		binary.LittleEndian.PutUint16(rec[6:8], 20)
+		binary.LittleEndian.PutUint16(rec[10:12], 0) // stored
+		cd.Write(rec)
+	}
+	cdSize := cd.Len()
+	cdStart := dataLen
+
+	// ZIP64 end of central directory record (56 bytes).
+	z64 := make([]byte, 56)
+	copy(z64[0:4], []byte{0x50, 0x4b, 0x06, 0x06})
+	binary.LittleEndian.PutUint64(z64[4:12], 44) // size of remaining record
+	binary.LittleEndian.PutUint16(z64[12:14], 45)
+	binary.LittleEndian.PutUint16(z64[14:16], 45)
+	// diskNbr=0, dirDiskNbr=0 at 16:20, 20:24
+	binary.LittleEndian.PutUint64(z64[24:32], uint64(entries))
+	binary.LittleEndian.PutUint64(z64[32:40], uint64(entries))
+	binary.LittleEndian.PutUint64(z64[40:48], uint64(cdSize))
+	binary.LittleEndian.PutUint64(z64[48:56], uint64(cdStart))
+	z64Start := cdStart + cdSize
+
+	// ZIP64 locator (20 bytes), immediately before the EOCD.
+	loc := make([]byte, 20)
+	copy(loc[0:4], []byte{0x50, 0x4b, 0x06, 0x07})
+	binary.LittleEndian.PutUint32(loc[4:8], 0)
+	binary.LittleEndian.PutUint64(loc[8:16], uint64(z64Start))
+	binary.LittleEndian.PutUint32(loc[16:20], 1)
+
+	// EOCD (22 bytes): small counts + small dir size, OFFSET sentinel.
+	eocd := make([]byte, 22)
+	copy(eocd[0:4], []byte{0x50, 0x4b, 0x05, 0x06})
+	binary.LittleEndian.PutUint16(eocd[8:10], 2)           // entries this disk
+	binary.LittleEndian.PutUint16(eocd[10:12], 2)          // total entries
+	binary.LittleEndian.PutUint32(eocd[12:16], 100)        // dir size (small)
+	binary.LittleEndian.PutUint32(eocd[16:20], 0xFFFFFFFF) // dir offset sentinel
+
+	var out bytes.Buffer
+	out.Write(local.Bytes())
+	out.Write(cd.Bytes())
+	out.Write(z64)
+	out.Write(loc)
+	out.Write(eocd)
+	return out.Bytes()
+}
+
+// TestReadPackageRefusesZip64OffsetSentinelCheaply is the R2-C5 regression:
+// the offset sentinel with small declared counts slipped past the count and
+// size gates, and zip.NewReader then parsed the amplified real directory
+// before the entry cap refused it. The cheap gate must refuse the crafted
+// archive before any parse; the mechanism arm proves the amplification the
+// gate prevents is real.
+func TestReadPackageRefusesZip64OffsetSentinelCheaply(t *testing.T) {
+	raw := makeZip64OffsetBypass(t, 20000)
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("crafted archive no longer exercises the ZIP64 path: %v", err)
+	}
+	if len(zr.File) <= maxPackageEntries {
+		t.Fatalf("crafted archive parsed %d entries, want more than the %d cap", len(zr.File), maxPackageEntries)
+	}
+	if err := checkPackageDirectory(raw); err == nil || !strings.Contains(err.Error(), "ZIP64") {
+		t.Fatalf("checkPackageDirectory on the offset-sentinel archive = %v, want the cheap ZIP64 refusal", err)
+	}
+	if _, err := ReadPackage(raw); err == nil || !strings.Contains(err.Error(), "ZIP64") {
+		t.Fatalf("ReadPackage on the offset-sentinel archive = %v, want the cheap ZIP64 refusal", err)
 	}
 }
 
