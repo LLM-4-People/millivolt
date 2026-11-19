@@ -127,7 +127,9 @@ func TestRulePacksRejectAliasDuplicateAgainstBase(t *testing.T) {
 // external-text return in ApplyRulePacks. Non-whitespace C0/DEL bytes pass
 // validateProviderLabel, so without the boundary they reached the boot/reload
 // sinks raw (R2-C1, R3-C2). The refusal stays fail-closed and names the later
-// pack; the newline arm is blocked earlier by the label guard.
+// pack exactly once: the single-prefix shape is load-bearing, so a
+// re-introduced inner prefix (doubled naming, R3-C7-class drift) reddens the
+// count assertion. The newline arm is blocked earlier by the label guard.
 func TestRulePacksDuplicateLabelRefusalEscapesControlBytes(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -161,9 +163,9 @@ func TestRulePacksDuplicateLabelRefusalEscapesControlBytes(t *testing.T) {
 			if strings.ContainsAny(err.Error(), errtext.ControlBytes) {
 				t.Fatalf("raw C0/DEL byte survives in the refusal: %q", err.Error())
 			}
-			if !strings.Contains(err.Error(), `rule pack "b.yaml"`) ||
+			if strings.Count(err.Error(), `rule pack "b.yaml"`) != 1 ||
 				!strings.Contains(err.Error(), "duplicates an existing key") {
-				t.Fatalf("refusal must name the later pack and the duplicate: %q", err.Error())
+				t.Fatalf("refusal must name the later pack exactly once and the duplicate: %q", err.Error())
 			}
 			if !strings.Contains(err.Error(), test.key+"."+test.want+"forged") {
 				t.Fatalf("refusal lost the escaped label diagnostic %q: %q", test.want, err.Error())
