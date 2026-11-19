@@ -305,7 +305,9 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 	if !r.bootRecovery {
 		return nil, fmt.Errorf("plugin_boot_recovery is disabled; inspect the active archive")
 	}
-	if r == nil || locks == nil || r.lockPath == "" {
+	// The sole caller (LoadDirWithPolicy) refuses a nil runtime at its entry,
+	// and bootRecovery above already dereferences r.
+	if locks == nil || r.lockPath == "" {
 		return nil, fmt.Errorf("recovery requires a configured lock file")
 	}
 	id := strings.TrimSuffix(name, ".mvplugin")
