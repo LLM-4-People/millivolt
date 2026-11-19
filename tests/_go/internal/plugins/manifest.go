@@ -16,6 +16,11 @@ import (
 // every manifest fixture reads it so the value cannot drift per file.
 const fixtureMinMillivolt = "0.1.0"
 
+// fixtureFutureFloor is above every running release, for the boundary
+// regressions that must refuse a candidate or stored archive requiring a
+// newer millivolt (GAP3).
+const fixtureFutureFloor = "99.0.0"
+
 func fixtureManifest() *PluginManifest {
 	sum := sha256.Sum256([]byte("module bytes"))
 	return &PluginManifest{

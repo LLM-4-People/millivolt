@@ -226,6 +226,55 @@ func TestBootRecoveryRequiresVerifiedPrev(t *testing.T) {
 	}
 }
 
+// TestBootRecoveryRefusesFutureFloorPrev is the GAP3 floor row at the boot
+// recovery boundary: a fully signed, digest-matched previous archive whose
+// min_millivolt floor is above the running version never heals the invalid
+// active archive. Deleting the floor check inside verifyStoredPackage ships
+// green without this row.
+func TestBootRecoveryRefusesFutureFloorPrev(t *testing.T) {
+	dir, lockPath, trust, _, activeRaw := recoveryFixture(t)
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trust the new signer too, so the refusal is the floor, not the signature.
+	trustPath := writeTrust(t, dir, "fixture-signer", pub)
+	trust, err = LoadTrust(trustPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := signedArchiveBytesWithFloor(t, "fixture", "0.1.0", fixtureFutureFloor, key, "fixture-signer")
+	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin.prev"), future, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin"), activeRaw[:len(activeRaw)-10], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, _ := locks.Install("fixture")
+	state.Previous.ArchiveSHA256 = pluginHash(future)
+	if err := locks.SetInstall("fixture", state); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	r.SetBootRecovery(true)
+	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
+	if err == nil || !strings.Contains(err.Error(), "requires millivolt") {
+		t.Fatalf("future-floor previous archive healed the boot: %v", err)
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(activeRaw[:len(activeRaw)-10]) {
+		t.Fatal("the floor refusal mutated the active archive")
+	}
+}
+
 // TestBootRecoveryRequiresLockFile proves recovery never invents state: with
 // no configured lock file the invalid archive fails boot.
 func TestBootRecoveryRequiresLockFile(t *testing.T) {

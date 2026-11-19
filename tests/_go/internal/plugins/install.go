@@ -17,6 +17,14 @@ import (
 // manifest floor is the fixture minimum every install/update suite shares.
 func signedArchiveBytes(t *testing.T, id, version string, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
 	t.Helper()
+	return signedArchiveBytesWithFloor(t, id, version, fixtureMinMillivolt, key, signer, capabilities...)
+}
+
+// signedArchiveBytesWithFloor is the one signed-archive fixture builder; the
+// floor is a parameter so the boundary regressions can serve a future-floor
+// release without a parallel builder (GAP3).
+func signedArchiveBytesWithFloor(t *testing.T, id, version, floor string, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
+	t.Helper()
 	if len(capabilities) == 0 {
 		capabilities = []string{"emit_metric"}
 	}
@@ -25,7 +33,7 @@ func signedArchiveBytes(t *testing.T, id, version string, key ed25519.PrivateKey
 		ID:           id,
 		Version:      version,
 		ABI:          "v1",
-		MinMillivolt: fixtureMinMillivolt,
+		MinMillivolt: floor,
 		Capabilities: append([]string(nil), capabilities...),
 		Module:       PackageModuleName,
 		ModuleSHA256: pluginHash(module),

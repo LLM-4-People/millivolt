@@ -650,6 +650,118 @@ func TestCheckUpdatesRefusesUnverifiedCandidate(t *testing.T) {
 	}
 }
 
+// TestCheckUpdatesRefusesFutureFloorCandidate is the GAP3 floor row at the
+// update-check boundary: a signed, newer release whose min_millivolt floor
+// is above the running version is never surfaced as an available update.
+// Deleting the CheckMinMillivolt call in CheckUpdates ships green without
+// this row.
+func TestCheckUpdatesRefusesFutureFloorCandidate(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	raw := signedArchiveBytesWithFloor(t, "fixture", "0.2.0", fixtureFutureFloor, key, "release")
+	pkg, err := ReadPackage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := FetchedPlugin{Raw: raw, Package: pkg, Source: "github:owner/repo@0.2.0", ResolvedVersion: "0.2.0"}
+	_, err = CheckUpdates(context.Background(), "fixture", lockPath, trustedTestTrust(t, key), fakeSource{fetched: future})
+	if err == nil || !strings.Contains(err.Error(), "requires millivolt") {
+		t.Fatalf("future-floor candidate surfaced: %v", err)
+	}
+}
+
+// rollbackFloorFixture builds one committed rollback scene with the future
+// floor on the named side: both archives are signed and their digests are
+// recorded, so verification reaches the floor check instead of refusing
+// earlier on a digest or signature mismatch.
+func rollbackFloorFixture(t *testing.T, floorSide string) (dir, lockPath string, trust *Trust) {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = t.TempDir()
+	prevFloor, activeFloor := fixtureMinMillivolt, fixtureMinMillivolt
+	if floorSide == "previous" {
+		prevFloor = fixtureFutureFloor
+	} else {
+		activeFloor = fixtureFutureFloor
+	}
+	prevRaw := signedArchiveBytesWithFloor(t, "fixture", "0.1.0", prevFloor, key, "release")
+	activeRaw := signedArchiveBytesWithFloor(t, "fixture", "0.2.0", activeFloor, key, "release")
+	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin.prev"), prevRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin"), activeRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lockPath = filepath.Join(dir, "plugins.lock.json")
+	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
+	if err := locks.SetPin("fixture.mvplugin", pluginHash(activeRaw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.SetInstall("fixture", InstallState{
+		Version:         "0.2.0",
+		Archive:         "fixture.mvplugin",
+		Source:          "github:owner/repo@0.2.0",
+		ResolvedVersion: "0.2.0",
+		ArchiveSHA256:   pluginHash(activeRaw),
+		InstalledAt:     "2026-01-01T00:00:00Z",
+		Previous: &PreviousInstallState{
+			Version:       "0.1.0",
+			Archive:       "fixture.mvplugin.prev",
+			ArchiveSHA256: pluginHash(prevRaw),
+			Source:        "github:owner/repo@0.1.0",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	return dir, lockPath, trustedTestTrust(t, key)
+}
+
+// TestRollbackRefusesFutureFloorArchives is the GAP3 floor row at both
+// rollback verification sides: a future-floor previous archive is never
+// staged as the roll-back target, and a future-floor active archive is never
+// verified as the roll-forward source. Both refusals land before any commit,
+// so the archives and the lock document stay untouched.
+func TestRollbackRefusesFutureFloorArchives(t *testing.T) {
+	for _, side := range []string{"previous", "active"} {
+		t.Run(side, func(t *testing.T) {
+			dir, lockPath, trust := rollbackFloorFixture(t, side)
+			before, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforePrev, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeLock, err := os.ReadFile(lockPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = Rollback(dir, lockPath, "fixture", trust)
+			if err == nil || !strings.Contains(err.Error(), "requires millivolt") {
+				t.Fatalf("future-floor %s archive rolled back: %v", side, err)
+			}
+			after, _ := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+			afterPrev, _ := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+			afterLock, _ := os.ReadFile(lockPath)
+			if string(after) != string(before) || string(afterPrev) != string(beforePrev) || string(afterLock) != string(beforeLock) {
+				t.Fatalf("the %s-side floor refusal mutated committed state", side)
+			}
+		})
+	}
+}
+
 // TestConcurrentSameIDUpdates proves the fence serializes the version check
 // with the commit: two concurrent updates to one version yield exactly one
 // success and one not-newer refusal, never a double commit.
