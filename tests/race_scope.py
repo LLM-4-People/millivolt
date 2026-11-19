@@ -177,6 +177,15 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # Ring buffer, live views and the stream handlers are built on mutexes,
     # atomics and per-subscriber goroutines. Small enough to race completely.
     f"{MODULE}/internal/metrics": ("*",),
+    # The WASM runtime serializes guest calls per instance (callMu) beside
+    # the instances snapshot mutex and atomic failure/denial counters. The
+    # concurrent publish regression and the Close-versus-publish choreography
+    # exercise those primitives; manifest, trust, fetch-boundary and status
+    # tables are single-goroutine and run plain.
+    f"{MODULE}/internal/plugins": (
+        "*Concurrent*",
+        "*Serializ*",
+    ),
     # Per-request goroutines, stream pump, SSE fan-out, retry pacing, holds,
     # throttles and storm scheduling. The named areas cover the concurrent
     # executors; parsing and pure translation stay plain where they do not

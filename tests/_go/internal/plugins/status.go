@@ -1,0 +1,331 @@
+package plugins
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestStatusAndDescriptors(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "fixture", fixtureModule(), []string{"declare_ui_panel"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+
+	status := r.Status()
+	if !status.Enabled || len(status.Modules) != 1 {
+		t.Fatalf("status = %+v", status)
+	}
+	module := status.Modules[0]
+	if module.ID != "fixture" || module.ABI != "v1" || len(module.Capabilities) != 1 {
+		t.Fatalf("module status = %+v", module)
+	}
+	if len(status.Descriptors) != 1 {
+		t.Fatalf("fixture declared one panel, got %+v", status.Descriptors)
+	}
+	ui := status.Descriptors[0]
+	if ui.PluginID != "fixture" || len(ui.Panels) != 1 || ui.Panels[0].ID != "fixture" || ui.Panels[0].Data["status"] != "ok" {
+		t.Fatalf("descriptor = %+v", ui)
+	}
+	if len(ui.Tools) != 0 {
+		t.Fatalf("fixture declared no tools, got %+v", ui.Tools)
+	}
+}
+
+func TestStatusNilReceiver(t *testing.T) {
+	var r *Runtime
+	status := r.Status()
+	if status.Enabled || len(status.Modules) != 0 || len(status.Descriptors) != 0 {
+		t.Fatalf("nil runtime status = %+v", status)
+	}
+	if r.Enabled() || r.Failures() != 0 || r.Denials() != 0 || r.LastOutput() != nil {
+		t.Fatal("nil runtime must answer disabled empty state")
+	}
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatalf("nil runtime Close = %v", err)
+	}
+}
+
+// TestStatusDenialsArePerInstance is the R1-35 regression: the PR kept only
+// the last instance's denial count, so a multi-plugin set misreported. Each
+// instance accumulates its own refusals across calls.
+func TestStatusDenialsArePerInstance(t *testing.T) {
+	bad := []byte(`{"panels":`)
+	dir := t.TempDir()
+	deniedCode := fixtureModuleWith([]string{"mv_write_output"},
+		handleBody(callImport(0, 0, len(bad))), []dataChunk{{0, bad}})
+	writePlugin(t, dir, "denied", deniedCode, []string{"declare_ui_panel"})
+	writePlugin(t, dir, "quiet", fixtureModule(), []string{"declare_ui_panel"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	r.PublishRecord(context.Background(), recordForTest())
+	status := r.Status()
+	byID := map[string]ModuleStatus{}
+	for _, module := range status.Modules {
+		byID[module.ID] = module
+	}
+	if byID["denied"].Denials != 2 {
+		t.Fatalf("denied instance denials = %d, want 2 accumulated", byID["denied"].Denials)
+	}
+	if byID["quiet"].Denials != 0 {
+		t.Fatalf("quiet instance denials = %d, want 0 (no last-instance-wins)", byID["quiet"].Denials)
+	}
+	if total := r.Denials(); total != 2 {
+		t.Fatalf("Denials() = %d, want the per-instance sum 2", total)
+	}
+}
+
+func TestStatusReportsArchiveFilename(t *testing.T) {
+	dir := t.TempDir()
+	writeRuntimeArchive(t, dir, "fixture", "0.1.0", fixtureModule(), []string{"declare_ui_panel"}, "", nil)
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	status := r.Status()
+	if len(status.Modules) != 1 || status.Modules[0].Module != "fixture.mvplugin" {
+		t.Fatalf("status = %+v", status)
+	}
+	if len(status.Descriptors) != 1 {
+		t.Fatalf("fixture declared one panel, got %+v", status.Descriptors)
+	}
+}
+
+func TestVerifyReportsDigestDrift(t *testing.T) {
+	dir := t.TempDir()
+	code := fixtureModule()
+	writePlugin(t, dir, "fixture", code, []string{"declare_ui_panel"})
+	r := newTestRuntime(t)
+
+	report, err := r.Verify(dir)
+	if err != nil || !report.OK || len(report.Modules) != 1 || !report.Modules[0].OK {
+		t.Fatalf("verify = %+v, %v", report, err)
+	}
+
+	manifestPath := filepath.Join(dir, "fixture.json")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(raw), pluginHash(code), strings.Repeat("0", 64), 1)
+	if err := os.WriteFile(manifestPath, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err = r.Verify(dir)
+	if err != nil || report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, "digest") {
+		t.Fatalf("verify after drift = %+v, %v", report, err)
+	}
+}
+
+func TestVerifyAcceptsArchive(t *testing.T) {
+	dir := t.TempDir()
+	writeRuntimeArchive(t, dir, "fixture", "0.1.0", fixtureModule(), []string{"log"}, "", nil)
+	r := newTestRuntime(t)
+	report, err := r.Verify(dir)
+	if err != nil || !report.OK || len(report.Modules) != 1 {
+		t.Fatalf("verify = %+v, %v", report, err)
+	}
+	if report.Modules[0].File != "fixture.mvplugin" || report.Modules[0].ID != "fixture" {
+		t.Fatalf("verify entry = %+v", report.Modules[0])
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin"), []byte("bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err = r.Verify(dir)
+	if err != nil || report.OK || len(report.Modules) != 1 || report.Modules[0].OK {
+		t.Fatalf("verify after tamper = %+v, %v", report, err)
+	}
+}
+
+func TestPinArchivePreservesInstallState(t *testing.T) {
+	dir := t.TempDir()
+	raw := writeRuntimeArchive(t, dir, "fixture", "0.1.0", fixtureModule(), []string{"log"}, "", nil)
+	pkg, err := ReadPackage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
+	if err := locks.SetInstall("fixture", InstallState{
+		Version:         "0.1.0",
+		Archive:         "fixture.mvplugin",
+		Source:          "local",
+		ResolvedVersion: "0.1.0",
+		ArchiveSHA256:   pkg.ArchiveSHA256,
+		InstalledAt:     "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	if err := r.LoadDirWithPolicy(context.Background(), dir, nil, locks); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := r.Pin(dir, lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pinned) != 1 || pinned[0] != "fixture.mvplugin" {
+		t.Fatalf("pinned = %q", pinned)
+	}
+	loaded, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := loaded.Check("fixture.mvplugin", pkg.ArchiveSHA256); err != nil {
+		t.Fatalf("pin missing: %v", err)
+	}
+	if _, ok := loaded.Install("fixture"); !ok {
+		t.Fatal("install metadata lost by Pin")
+	}
+}
+
+func TestPinPreservesStateInstalledAfterBoot(t *testing.T) {
+	dir := t.TempDir()
+	raw := writeRuntimeArchive(t, dir, "fixture", "0.1.0", fixtureModule(), []string{"log"}, "", nil)
+	pkg, err := ReadPackage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	r := newTestRuntime(t)
+	bootLocks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
+	if err := bootLocks.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LoadDirWithPolicy(context.Background(), dir, nil, bootLocks); err != nil {
+		t.Fatal(err)
+	}
+	// The installer commits its own state to disk and does not hot-swap the
+	// boot-loaded runtime. Pin must read that authoritative state, not the
+	// stale snapshot captured before the install.
+	installed := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
+	if err := installed.SetInstall("fixture", InstallState{
+		Version:         "0.1.0",
+		Archive:         "fixture.mvplugin",
+		Source:          "local",
+		ResolvedVersion: "0.1.0",
+		ArchiveSHA256:   pkg.ArchiveSHA256,
+		InstalledAt:     "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := installed.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Pin(dir, lockPath); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loaded.Install("fixture"); !ok {
+		t.Fatal("install metadata committed after boot was lost by Pin")
+	}
+}
+
+func TestLoadDirWithPolicyRejectsArchivePinMismatch(t *testing.T) {
+	dir := t.TempDir()
+	writeRuntimeArchive(t, dir, "fixture", "0.1.0", fixtureModule(), []string{"log"}, "", nil)
+	locks := &Locks{
+		Pins:     map[string]string{"fixture.mvplugin": strings.Repeat("0", 64)},
+		Installs: map[string]InstallState{},
+	}
+	r := newTestRuntime(t)
+	err := r.LoadDirWithPolicy(context.Background(), dir, nil, locks)
+	if err == nil || !strings.Contains(err.Error(), "pinned") {
+		t.Fatalf("pin mismatch accepted: %v", err)
+	}
+}
+
+// TestValidateGuestOutput drives every descriptor bound and capability gate
+// at the validation owner: over-cap documents are rejected whole, never
+// truncated, and every refusal is a static class string.
+func TestValidateGuestOutput(t *testing.T) {
+	bothCaps := &PluginManifest{Capabilities: []string{"declare_tool", "declare_ui_panel"}}
+	toolOnly := &PluginManifest{Capabilities: []string{"declare_tool"}}
+	panelOnly := &PluginManifest{Capabilities: []string{"declare_ui_panel"}}
+	logOnly := &PluginManifest{Capabilities: []string{"log"}}
+	manyTools := func(n int) string {
+		var entries []string
+		for i := 0; i < n; i++ {
+			entries = append(entries, fmt.Sprintf(`{"name":"t%d","description":"d","capability":"read:metrics"}`, i))
+		}
+		return `{"tools":[` + strings.Join(entries, ",") + `]}`
+	}
+	manyPanels := func(n int) string {
+		var entries []string
+		for i := 0; i < n; i++ {
+			entries = append(entries, fmt.Sprintf(`{"id":"p%d","title":"t"}`, i))
+		}
+		return `{"panels":[` + strings.Join(entries, ",") + `]}`
+	}
+	manyData := func(n int) string {
+		var entries []string
+		for i := 0; i < n; i++ {
+			entries = append(entries, fmt.Sprintf(`"k%d":"v"`, i))
+		}
+		return `{"panels":[{"id":"p","title":"t","data":{` + strings.Join(entries, ",") + `}}]}`
+	}
+	for _, tc := range []struct {
+		name     string
+		raw      string
+		manifest *PluginManifest
+		valid    bool
+	}{
+		{"empty document", `{}`, bothCaps, true},
+		{"valid tool", `{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`, toolOnly, true},
+		{"valid panel", string(fixtureResponse), panelOnly, true},
+		{"malformed", `{"tools":`, bothCaps, false},
+		{"unknown field", `{"tools":[],"logs":[]}`, bothCaps, false},
+		{"duplicate key", `{"tools":[],"tools":[]}`, bothCaps, false},
+		{"too many tools", manyTools(maxDescriptorTools + 1), bothCaps, false},
+		{"tools at the cap", manyTools(maxDescriptorTools), bothCaps, true},
+		{"too many panels", manyPanels(maxDescriptorPanels + 1), bothCaps, false},
+		{"panels at the cap", manyPanels(maxDescriptorPanels), bothCaps, true},
+		{"empty tool name", `{"tools":[{"name":"","description":"d","capability":"c"}]}`, bothCaps, false},
+		{"oversized tool name", `{"tools":[{"name":"` + strings.Repeat("n", maxDescriptorNameBytes+1) + `","description":"d","capability":"c"}]}`, bothCaps, false},
+		{"tool name at the cap", `{"tools":[{"name":"` + strings.Repeat("n", maxDescriptorNameBytes) + `","description":"d","capability":"c"}]}`, bothCaps, true},
+		{"oversized description", `{"tools":[{"name":"t","description":"` + strings.Repeat("d", maxDescriptorNameBytes+1) + `","capability":"c"}]}`, bothCaps, false},
+		{"oversized capability", `{"tools":[{"name":"t","description":"d","capability":"` + strings.Repeat("c", maxDescriptorNameBytes+1) + `"}]}`, bothCaps, false},
+		{"empty panel id", `{"panels":[{"id":"","title":"t"}]}`, bothCaps, false},
+		{"oversized panel id", `{"panels":[{"id":"` + strings.Repeat("p", maxDescriptorNameBytes+1) + `","title":"t"}]}`, bothCaps, false},
+		{"oversized title", `{"panels":[{"id":"p","title":"` + strings.Repeat("t", maxDescriptorNameBytes+1) + `"}]}`, bothCaps, false},
+		{"too many data entries", manyData(maxPanelDataEntries + 1), bothCaps, false},
+		{"data at the cap", manyData(maxPanelDataEntries), bothCaps, true},
+		{"empty data key", `{"panels":[{"id":"p","title":"t","data":{"":"v"}}]}`, bothCaps, false},
+		{"oversized data key", `{"panels":[{"id":"p","title":"t","data":{"` + strings.Repeat("k", maxPanelDataKeyBytes+1) + `":"v"}}]}`, bothCaps, false},
+		{"oversized data value", `{"panels":[{"id":"p","title":"t","data":{"k":"` + strings.Repeat("v", maxPanelDataValueBytes+1) + `"}}]}`, bothCaps, false},
+		{"tools without declare_tool", `{"tools":[{"name":"t","description":"d","capability":"c"}]}`, panelOnly, false},
+		{"panels without declare_ui_panel", string(fixtureResponse), toolOnly, false},
+		{"log-only guest publishes nothing", string(fixtureResponse), logOnly, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := validateGuestOutput([]byte(tc.raw), tc.manifest)
+			if tc.valid && (err != nil || doc == nil) {
+				t.Fatalf("valid document rejected: %v", err)
+			}
+			if !tc.valid {
+				if err == nil {
+					t.Fatal("invalid document accepted")
+				}
+				if doc != nil {
+					t.Fatal("a rejected document returned a partial result")
+				}
+			}
+		})
+	}
+}

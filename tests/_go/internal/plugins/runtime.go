@@ -1,0 +1,979 @@
+package plugins
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/LLM-4-People/millivolt/internal/metrics"
+	"github.com/LLM-4-People/millivolt/internal/plugincred"
+)
+
+func pluginHash(code []byte) string {
+	sum := sha256.Sum256(code)
+	return hex.EncodeToString(sum[:])
+}
+
+// capturePluginLog points the standard logger at a buffer for one test and
+// restores the process sink afterwards, the same pattern the logging owner's
+// own tests use.
+func capturePluginLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	oldOut, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(oldOut)
+		log.SetFlags(oldFlags)
+	})
+	return &buf
+}
+
+func writePlugin(t *testing.T, dir, id string, code []byte, capabilities []string) {
+	t.Helper()
+	manifest := &PluginManifest{
+		ID:           id,
+		Version:      "0.1.0",
+		ABI:          "v1",
+		MinMillivolt: fixtureMinMillivolt,
+		Capabilities: capabilities,
+		Module:       id + ".wasm",
+		ModuleSHA256: pluginHash(code),
+		License:      "MIT",
+	}
+	writePluginFromManifest(t, dir, manifest, code)
+}
+
+func writePluginFromManifest(t *testing.T, dir string, manifest *PluginManifest, code []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, manifest.Module), code, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name := strings.TrimSuffix(manifest.Module, ".wasm") + ".json"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(mustManifestJSON(t, manifest)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeRuntimeArchive builds one .mvplugin archive in dir, optionally signed,
+// and returns its raw bytes. The module entry is always module.wasm.
+func writeRuntimeArchive(t *testing.T, dir, id, version string, code []byte, capabilities []string, signer string, key ed25519.PrivateKey) []byte {
+	t.Helper()
+	manifest := &PluginManifest{
+		ID:           id,
+		Version:      version,
+		ABI:          "v1",
+		MinMillivolt: fixtureMinMillivolt,
+		Capabilities: capabilities,
+		Module:       packageModuleName,
+		ModuleSHA256: pluginHash(code),
+		License:      "MIT",
+	}
+	if signer != "" {
+		signManifest(manifest, signer, key)
+	}
+	raw := makePackageZip(t,
+		packageZipEntry{name: packageManifestName, data: []byte(mustManifestJSON(t, manifest))},
+		packageZipEntry{name: packageModuleName, data: code},
+	)
+	if err := os.WriteFile(filepath.Join(dir, id+".mvplugin"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func newTestRuntime(t *testing.T) *Runtime {
+	t.Helper()
+	r, err := NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close(context.Background()) })
+	return r
+}
+
+func recordForTest() *metrics.Record {
+	now := time.Now()
+	return &metrics.Record{
+		ID:         "req-1",
+		Provider:   "example.test",
+		Model:      "model-a",
+		Client:     "fixture-client",
+		StatusCode: 200,
+		Start:      now,
+		End:        now.Add(5 * time.Millisecond),
+	}
+}
+
+func TestRuntimeLoadsAndPublishesRecord(t *testing.T) {
+	dir := t.TempDir()
+	code := fixtureModule()
+	writePlugin(t, dir, "fixture", code, []string{"declare_ui_panel"})
+
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Enabled() {
+		t.Fatal("runtime must report a loaded plugin")
+	}
+
+	rec := recordForTest()
+	rec.Usage.InputTokens = 11
+	rec.Usage.OutputTokens = 3
+	r.PublishRecord(context.Background(), rec)
+
+	if got := string(r.LastOutput()); got != string(fixtureResponse) {
+		t.Fatalf("guest output = %q, want %q", got, fixtureResponse)
+	}
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("Failures() = %d, want 0", failures)
+	}
+	if denials := r.Denials(); denials != 0 {
+		t.Fatalf("Denials() = %d, want 0", denials)
+	}
+}
+
+func TestRuntimeRefusesDigestMismatch(t *testing.T) {
+	dir := t.TempDir()
+	manifest := &PluginManifest{
+		ID:           "bad",
+		Version:      "0.1.0",
+		ABI:          "v1",
+		MinMillivolt: fixtureMinMillivolt,
+		Capabilities: []string{"log"},
+		Module:       "bad.wasm",
+		ModuleSHA256: strings.Repeat("0", 64),
+		License:      "MIT",
+	}
+	writePluginFromManifest(t, dir, manifest, fixtureModule())
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("LoadDir error = %v, want digest mismatch", err)
+	}
+}
+
+func TestRuntimeEmptyDirIsDisabled(t *testing.T) {
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if r.Enabled() {
+		t.Fatal("empty dir must not enable plugins")
+	}
+	r.PublishRecord(context.Background(), &metrics.Record{ID: "noop"})
+	if r.LastOutput() != nil {
+		t.Fatal("disabled runtime produced output")
+	}
+}
+
+// TestRuntimeConcurrentPublishRecord is the R1-2 regression: wazero's
+// api.Function.Call is not goroutine-safe, so concurrent PublishRecord calls
+// on one shared instance raced the call engine before per-instance
+// serialization. The race detector must stay silent and no call may fail.
+func TestRuntimeConcurrentPublishRecord(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "fixture", fixtureModule(), []string{"declare_ui_panel"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	const goroutines, callsEach = 4, 100
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < callsEach; i++ {
+				r.PublishRecord(context.Background(), recordForTest())
+			}
+		}()
+	}
+	wg.Wait()
+
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("Failures() = %d, want 0 after %d concurrent calls", failures, goroutines*callsEach)
+	}
+	if got := string(r.LastOutput()); got != string(fixtureResponse) {
+		t.Fatalf("guest output = %q, want %q", got, fixtureResponse)
+	}
+}
+
+// TestRuntimeCloseSerializesWithPublish proves Close orders mv_shutdown
+// against in-flight guest calls through the same per-instance lock: a
+// publisher running beside Close neither races nor panics.
+func TestRuntimeCloseSerializesWithPublish(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "fixture", fixtureModule(), []string{"declare_ui_panel"})
+	r, err := NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				r.PublishRecord(context.Background(), recordForTest())
+			}
+		}
+	}()
+	// Let the publisher enter guest calls, then shut down beside it.
+	time.Sleep(5 * time.Millisecond)
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatalf("Close beside in-flight publishes: %v", err)
+	}
+	close(stop)
+	wg.Wait()
+}
+
+// TestRuntimeInfiniteLoopTerminatesAtCallLimit proves a spinning guest is
+// terminated by the call deadline derived from the caller's context, its
+// failure is counted, and the rest of the runtime stays usable.
+func TestRuntimeInfiniteLoopTerminatesAtCallLimit(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "fixture", fixtureModule(), []string{"declare_ui_panel"})
+	writePlugin(t, dir, "loop", fixtureModuleWith(nil, loopHandleBody(), nil), []string{"log"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	r.PublishRecord(ctx, recordForTest())
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("looping guest was not terminated at the call limit: %v", elapsed)
+	}
+	if failures := r.Failures(); failures != 1 {
+		t.Fatalf("Failures() = %d, want the looping guest counted once", failures)
+	}
+	if got := string(r.LastOutput()); got != string(fixtureResponse) {
+		t.Fatalf("healthy guest output = %q, want %q", got, fixtureResponse)
+	}
+
+	// The runtime stays usable: the next publish returns promptly (the
+	// looping guest's module is closed, its call fails fast) and the healthy
+	// guest still publishes.
+	start = time.Now()
+	r.PublishRecord(context.Background(), recordForTest())
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("publish after termination hung: %v", elapsed)
+	}
+	if failures := r.Failures(); failures != 2 {
+		t.Fatalf("Failures() = %d, want the closed looping guest counted again", failures)
+	}
+	if got := string(r.LastOutput()); got != string(fixtureResponse) {
+		t.Fatalf("healthy guest stopped working after the loop: %q", got)
+	}
+}
+
+// TestRuntimeTrapIsolation proves one trapping guest never affects another:
+// the trap is counted as that instance's failure and the healthy guest keeps
+// publishing.
+func TestRuntimeTrapIsolation(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "fixture", fixtureModule(), []string{"declare_ui_panel"})
+	writePlugin(t, dir, "trap", fixtureModuleWith(nil, trapHandleBody(), nil), []string{"log"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 1 {
+		t.Fatalf("Failures() = %d, want the trapping guest counted once", failures)
+	}
+	if got := string(r.LastOutput()); got != string(fixtureResponse) {
+		t.Fatalf("healthy guest output = %q, want %q", got, fixtureResponse)
+	}
+	status := r.Status()
+	for _, module := range status.Modules {
+		switch module.ID {
+		case "trap":
+			if module.Failures != 1 {
+				t.Fatalf("trap module failures = %d, want 1", module.Failures)
+			}
+		case "fixture":
+			if module.Failures != 0 {
+				t.Fatalf("healthy module failures = %d, want 0", module.Failures)
+			}
+		}
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 2 {
+		t.Fatalf("Failures() = %d, want the trap counted per call", failures)
+	}
+}
+
+func TestRuntimeDuplicateIDRejected(t *testing.T) {
+	dir := t.TempDir()
+	code := fixtureModule()
+	writePlugin(t, dir, "fixture", code, []string{"declare_ui_panel"})
+	writeRuntimeArchive(t, dir, "fixture", "0.1.0", code, []string{"log"}, "", nil)
+	r := newTestRuntime(t)
+	err := r.LoadDir(context.Background(), dir)
+	if err == nil || !strings.Contains(err.Error(), "duplicate plugin id") {
+		t.Fatalf("LoadDir error = %v, want an explicit duplicate-id refusal", err)
+	}
+}
+
+func TestRuntimeMinMillivoltEnforcedAtBoot(t *testing.T) {
+	dir := t.TempDir()
+	code := fixtureModule()
+	manifest := &PluginManifest{
+		ID:           "future",
+		Version:      "0.1.0",
+		ABI:          "v1",
+		MinMillivolt: "999.0.0",
+		Capabilities: []string{"log"},
+		Module:       "future.wasm",
+		ModuleSHA256: pluginHash(code),
+		License:      "MIT",
+	}
+	writePluginFromManifest(t, dir, manifest, code)
+	r := newTestRuntime(t)
+	err := r.LoadDir(context.Background(), dir)
+	if err == nil || !strings.Contains(err.Error(), "requires millivolt 999.0.0") {
+		t.Fatalf("LoadDir error = %v, want the min_millivolt floor enforced at boot", err)
+	}
+}
+
+// TestRuntimeCapabilityDenials drives every gated import without its
+// capability: the refusal is counted and the effect never happens. Deleting
+// the allow() gate reddens both the denial counts and the effect assertions.
+func TestRuntimeCapabilityDenials(t *testing.T) {
+	metricDoc := []byte(`{"name":"fixture.metric","value":1}`)
+	fetchDoc := []byte(`{"url":"https://example.test/usage"}`)
+	for _, tc := range []struct {
+		name         string
+		imports      []string
+		capabilities []string
+		chunks       []dataChunk
+		calls        [][]byte
+		wantDenials  uint64
+		checkEffect  func(t *testing.T, r *Runtime, logs *bytes.Buffer)
+	}{
+		{
+			name:         "mv_read_input without read:records",
+			imports:      []string{"mv_read_input"},
+			capabilities: []string{"log"},
+			calls:        [][]byte{callImport(0, guestBufferOffset, 8192)},
+			wantDenials:  1,
+			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+				mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 64)
+				if !ok {
+					t.Fatal("guest memory unreadable")
+				}
+				for _, b := range mem {
+					if b != 0 {
+						t.Fatal("record data reached a guest without read:records")
+					}
+				}
+			},
+		},
+		{
+			name:         "mv_log without log",
+			imports:      []string{"mv_log"},
+			capabilities: []string{"emit_metric"},
+			chunks:       []dataChunk{{0, []byte("denied log line")}},
+			calls:        [][]byte{callImport(0, 0, len("denied log line"))},
+			wantDenials:  1,
+			checkEffect: func(t *testing.T, _ *Runtime, logs *bytes.Buffer) {
+				if strings.Contains(logs.String(), "denied log line") {
+					t.Fatal("a guest without log emitted a log line")
+				}
+			},
+		},
+		{
+			name:         "mv_emit_metric without emit_metric",
+			imports:      []string{"mv_emit_metric"},
+			capabilities: []string{"log"},
+			chunks:       []dataChunk{{0, metricDoc}},
+			calls:        [][]byte{callImport(0, 0, len(metricDoc))},
+			wantDenials:  1,
+			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+				if metrics := r.Status().Modules[0].Metrics; len(metrics) != 0 {
+					t.Fatalf("a guest without emit_metric recorded %v", metrics)
+				}
+			},
+		},
+		{
+			name:         "fetch pair without http:fetch",
+			imports:      []string{"mv_http_fetch_request", "mv_http_fetch_response"},
+			capabilities: []string{"log"},
+			chunks:       []dataChunk{{0, fetchDoc}},
+			calls: [][]byte{
+				callImport(0, 0, len(fetchDoc)),
+				callImport(1, guestBufferOffset, 8192),
+			},
+			wantDenials: 2,
+			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+				mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 64)
+				if !ok {
+					t.Fatal("guest memory unreadable")
+				}
+				for _, b := range mem {
+					if b != 0 {
+						t.Fatal("fetch response reached a guest without http:fetch")
+					}
+				}
+			},
+		},
+		{
+			name:         "mv_write_output without declare capabilities",
+			imports:      []string{"mv_write_output"},
+			capabilities: []string{"log"},
+			chunks:       []dataChunk{{0, fixtureResponse}},
+			calls:        [][]byte{callImport(0, 0, len(fixtureResponse))},
+			wantDenials:  1,
+			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+				if r.LastOutput() != nil {
+					t.Fatal("a log-only guest published output")
+				}
+				if descriptors := r.Status().Descriptors; len(descriptors) != 0 {
+					t.Fatalf("a log-only guest published descriptors: %+v", descriptors)
+				}
+			},
+		},
+		{
+			name:         "tools without declare_tool",
+			imports:      []string{"mv_write_output"},
+			capabilities: []string{"declare_ui_panel"},
+			chunks:       []dataChunk{{0, []byte(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`)}},
+			calls:        [][]byte{callImport(0, 0, len(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`))},
+			wantDenials:  1,
+			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+				if r.LastOutput() != nil {
+					t.Fatal("tools published without declare_tool")
+				}
+			},
+		},
+		{
+			name:         "panels without declare_ui_panel",
+			imports:      []string{"mv_write_output"},
+			capabilities: []string{"declare_tool"},
+			chunks:       []dataChunk{{0, fixtureResponse}},
+			calls:        [][]byte{callImport(0, 0, len(fixtureResponse))},
+			wantDenials:  1,
+			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+				if r.LastOutput() != nil {
+					t.Fatal("panels published without declare_ui_panel")
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := capturePluginLog(t)
+			dir := t.TempDir()
+			code := fixtureModuleWith(tc.imports, handleBody(tc.calls...), tc.chunks)
+			writePlugin(t, dir, "fixture", code, tc.capabilities)
+			r := newTestRuntime(t)
+			if err := r.LoadDir(context.Background(), dir); err != nil {
+				t.Fatal(err)
+			}
+			r.PublishRecord(context.Background(), recordForTest())
+			if denials := r.Denials(); denials != tc.wantDenials {
+				t.Fatalf("Denials() = %d, want %d", denials, tc.wantDenials)
+			}
+			if failures := r.Failures(); failures != 0 {
+				t.Fatalf("Failures() = %d, want 0 (denials are not call failures)", failures)
+			}
+			tc.checkEffect(t, r, logs)
+			if !strings.Contains(logs.String(), "denied") {
+				t.Fatalf("denials were not logged: %q", logs.String())
+			}
+			if !strings.Contains(logs.String(), "request req-1:") {
+				t.Fatalf("denial line lacks the record correlation: %q", logs.String())
+			}
+		})
+	}
+}
+
+// TestRuntimeReadInputDeliversTheRecord proves the gated read path: with
+// read:records the guest receives the exact event envelope, and the size
+// contract returns the total length.
+func TestRuntimeReadInputDeliversTheRecord(t *testing.T) {
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_read_input"},
+		handleBody(callImport(0, guestBufferOffset, 8192)), nil)
+	writePlugin(t, dir, "fixture", code, []string{"read:records"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if denials := r.Denials(); denials != 0 {
+		t.Fatalf("Denials() = %d, want 0", denials)
+	}
+	mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 512)
+	if !ok {
+		t.Fatal("guest memory unreadable")
+	}
+	if !bytes.Contains(mem, []byte(`"type":"request.recorded"`)) || !bytes.Contains(mem, []byte(`"id":"req-1"`)) {
+		t.Fatalf("guest did not receive the record envelope: %q", mem)
+	}
+}
+
+func TestRuntimeLogAndMetricEffects(t *testing.T) {
+	logs := capturePluginLog(t)
+	line := []byte("fixture log line")
+	metricDoc := []byte(`{"name":"fixture.metric","value":1.5}`)
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_log", "mv_emit_metric"},
+		handleBody(callImport(0, 0, len(line)), callImport(1, 256, len(metricDoc))),
+		[]dataChunk{{0, line}, {256, metricDoc}})
+	writePlugin(t, dir, "fixture", code, []string{"log", "emit_metric"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if denials := r.Denials(); denials != 0 {
+		t.Fatalf("Denials() = %d, want 0", denials)
+	}
+	if want := "request req-1: plugin fixture: fixture log line"; !strings.Contains(logs.String(), want) {
+		t.Fatalf("log line = %q, want it to contain %q", logs.String(), want)
+	}
+	metrics := r.Status().Modules[0].Metrics
+	if len(metrics) != 1 || metrics[0].Name != "fixture.metric" || metrics[0].Value != 1.5 {
+		t.Fatalf("status metrics = %+v, want one fixture.metric observation of 1.5", metrics)
+	}
+	// A second observation under the same name replaces the value.
+	metricDoc2 := []byte(`{"name":"fixture.metric","value":2}`)
+	code2 := fixtureModuleWith([]string{"mv_emit_metric"},
+		handleBody(callImport(0, 0, len(metricDoc2))), []dataChunk{{0, metricDoc2}})
+	dir2 := t.TempDir()
+	writePlugin(t, dir2, "fixture", code2, []string{"emit_metric"})
+	r2 := newTestRuntime(t)
+	if err := r2.LoadDir(context.Background(), dir2); err != nil {
+		t.Fatal(err)
+	}
+	r2.PublishRecord(context.Background(), recordForTest())
+	metrics = r2.Status().Modules[0].Metrics
+	if len(metrics) != 1 || metrics[0].Value != 2 {
+		t.Fatalf("status metrics = %+v, want the latest value per name", metrics)
+	}
+}
+
+func TestRuntimeLogFloodIsBounded(t *testing.T) {
+	logs := capturePluginLog(t)
+	line := []byte("flood line")
+	var calls [][]byte
+	for i := 0; i < maxLogsPerCall+1; i++ {
+		calls = append(calls, callImport(0, 0, len(line)))
+	}
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_log"}, handleBody(calls...), []dataChunk{{0, line}})
+	writePlugin(t, dir, "fixture", code, []string{"log"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if denials := r.Denials(); denials != 1 {
+		t.Fatalf("Denials() = %d, want the line past the per-call cap denied", denials)
+	}
+	if got := strings.Count(logs.String(), "plugin fixture: flood line"); got != maxLogsPerCall {
+		t.Fatalf("logged lines = %d, want the per-call cap %d", got, maxLogsPerCall)
+	}
+}
+
+func TestRuntimeMetricBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  string
+	}{
+		{"oversized name", `{"name":"` + strings.Repeat("m", maxMetricNameBytes+1) + `","value":1}`},
+		{"empty name", `{"name":"","value":1}`},
+		{"string value", `{"name":"m","value":"nan"}`},
+		{"overflowing value", `{"name":"m","value":1e999}`},
+		{"unknown field", `{"name":"m","value":1,"labels":{}}`},
+		{"malformed", `{"name":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			doc := []byte(tc.doc)
+			code := fixtureModuleWith([]string{"mv_emit_metric"},
+				handleBody(callImport(0, 0, len(doc))), []dataChunk{{0, doc}})
+			writePlugin(t, dir, "fixture", code, []string{"emit_metric"})
+			r := newTestRuntime(t)
+			if err := r.LoadDir(context.Background(), dir); err != nil {
+				t.Fatal(err)
+			}
+			r.PublishRecord(context.Background(), recordForTest())
+			if denials := r.Denials(); denials != 1 {
+				t.Fatalf("Denials() = %d, want the invalid observation denied", denials)
+			}
+			if metrics := r.Status().Modules[0].Metrics; len(metrics) != 0 {
+				t.Fatalf("invalid observation stored: %+v", metrics)
+			}
+		})
+	}
+}
+
+func TestRuntimeMetricNameCapIsBounded(t *testing.T) {
+	var chunks []dataChunk
+	var calls [][]byte
+	for i := 0; i <= maxPluginMetrics; i++ {
+		doc := []byte(fmt.Sprintf(`{"name":"m%02d","value":1}`, i))
+		offset := i * 48
+		chunks = append(chunks, dataChunk{offset, doc})
+		calls = append(calls, callImport(0, offset, len(doc)))
+	}
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_emit_metric"}, handleBody(calls...), chunks)
+	writePlugin(t, dir, "fixture", code, []string{"emit_metric"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if denials := r.Denials(); denials != 1 {
+		t.Fatalf("Denials() = %d, want the name past the cap denied", denials)
+	}
+	if metrics := r.Status().Modules[0].Metrics; len(metrics) != maxPluginMetrics {
+		t.Fatalf("stored metrics = %d, want the cap %d", len(metrics), maxPluginMetrics)
+	}
+}
+
+func TestRuntimeMalformedOutputIsCountedAndLogged(t *testing.T) {
+	logs := capturePluginLog(t)
+	bad := []byte(`{"panels":`)
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_write_output"},
+		handleBody(callImport(0, 0, len(bad))), []dataChunk{{0, bad}})
+	writePlugin(t, dir, "fixture", code, []string{"declare_ui_panel"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if denials := r.Denials(); denials != 1 {
+		t.Fatalf("Denials() = %d, want the malformed document counted", denials)
+	}
+	if r.LastOutput() != nil {
+		t.Fatal("malformed output was stored")
+	}
+	if !strings.Contains(logs.String(), "output rejected") {
+		t.Fatalf("malformed output was not logged: %q", logs.String())
+	}
+}
+
+// fetchTestServer starts one allowlisted loopback TLS server and returns a
+// client that trusts its certificate, so the HTTPS-only boundary is exercised
+// against a real TLS handshake without a paid provider.
+func fetchTestServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, map[string]struct{}, *http.Client) {
+	t.Helper()
+	server := httptest.NewTLSServer(handler)
+	t.Cleanup(server.Close)
+	host := strings.TrimPrefix(server.URL, "https://")
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+	client := &http.Client{
+		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return server, map[string]struct{}{host: {}}, client
+}
+
+// TestRuntimeFetchSizeContract proves the no-truncation response contract:
+// a buffer smaller than the encoded response receives nothing and learns the
+// required size from the return value; a second call with a fitting buffer
+// receives the whole document.
+func TestRuntimeFetchSizeContract(t *testing.T) {
+	body := strings.Repeat("x", 4096)
+	server, _, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	})
+	oldTransport := pluginHTTPClient.Transport
+	pluginHTTPClient.Transport = client.Transport
+	t.Cleanup(func() { pluginHTTPClient.Transport = oldTransport })
+
+	doc := []byte(fmt.Sprintf(`{"url":%q}`, server.URL+"/big"))
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
+		handleBody(
+			callImport(0, 0, len(doc)),
+			callImport(1, guestBufferOffset, 1),
+			callImport(1, guestBufferOffset, 16384),
+		), []dataChunk{{0, doc}})
+	writePlugin(t, dir, "fixture", code, []string{"http:fetch"})
+	r := newTestRuntime(t)
+	r.SetHTTPAllowHosts([]string{strings.TrimPrefix(server.URL, "https://")})
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("Failures() = %d, want 0", failures)
+	}
+	if denials := r.Denials(); denials != 0 {
+		t.Fatalf("Denials() = %d, want 0 (a small buffer is a size signal, not a denial)", denials)
+	}
+	mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 16384)
+	if !ok {
+		t.Fatal("guest memory unreadable")
+	}
+	if !bytes.Contains(mem, []byte(body)) {
+		t.Fatal("the fitting second call did not receive the whole response")
+	}
+}
+
+// TestRuntimeMultiPluginFanOutAndCredentialIsolation proves per-call state
+// isolation across instances: two guests fetch with different credentials in
+// one publish, each server request carries only its own credential, and each
+// guest reads back only its own response.
+func TestRuntimeMultiPluginFanOutAndCredentialIsolation(t *testing.T) {
+	t.Setenv("MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_ALPHA", "fixture-alpha-value")
+	t.Setenv("MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_BETA", "fixture-beta-value")
+	var mu sync.Mutex
+	observed := map[string]string{}
+	server, _, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		observed[r.URL.Path] = r.Header.Get("Cookie")
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"path":"` + r.URL.Path + `"}`))
+	})
+	oldTransport := pluginHTTPClient.Transport
+	pluginHTTPClient.Transport = client.Transport
+	t.Cleanup(func() { pluginHTTPClient.Transport = oldTransport })
+
+	dir := t.TempDir()
+	for _, id := range []string{"alpha", "beta"} {
+		doc := []byte(fmt.Sprintf(`{"url":%q,"credential_id":%q,"credential_header":"Cookie"}`, server.URL+"/"+id, id))
+		code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
+			handleBody(callImport(0, 0, len(doc)), callImport(1, guestBufferOffset, 8192)),
+			[]dataChunk{{0, doc}})
+		writePlugin(t, dir, id, code, []string{"http:fetch"})
+	}
+	r := newTestRuntime(t)
+	r.SetHTTPAllowHosts([]string{strings.TrimPrefix(server.URL, "https://")})
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("Failures() = %d, want 0", failures)
+	}
+	if denials := r.Denials(); denials != 0 {
+		t.Fatalf("Denials() = %d, want 0", denials)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if observed["/alpha"] != "fixture-alpha-value" || observed["/beta"] != "fixture-beta-value" {
+		t.Fatalf("credential isolation broken: %v", observed)
+	}
+	for i, inst := range r.instances {
+		mem, ok := inst.module.Memory().Read(guestBufferOffset, 512)
+		if !ok {
+			t.Fatal("guest memory unreadable")
+		}
+		// The response body is JSON-encoded inside the fetch envelope, so
+		// the path appears escaped; each guest must see only its own path.
+		if !bytes.Contains(mem, []byte("/"+inst.id)) || bytes.Contains(mem, []byte("/"+otherID(inst.id))) {
+			t.Fatalf("instance %d (%s) read another guest's response: %q", i, inst.id, mem)
+		}
+	}
+}
+
+func otherID(id string) string {
+	if id == "alpha" {
+		return "beta"
+	}
+	return "alpha"
+}
+
+// TestRuntimePublishRecordUsesCallerContext proves the drain-aware contract:
+// a caller context already canceled before the publish terminates the guest
+// call immediately instead of running it under a fresh background budget.
+func TestRuntimePublishRecordUsesCallerContext(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "loop", fixtureModuleWith(nil, loopHandleBody(), nil), []string{"log"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	r.PublishRecord(ctx, recordForTest())
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("a canceled caller context did not bound the guest call: %v", elapsed)
+	}
+	if failures := r.Failures(); failures != 1 {
+		t.Fatalf("Failures() = %d, want the canceled call counted", failures)
+	}
+}
+
+// TestRuntimeRequestCredentialHostBinding proves the runtime-level wiring of
+// the provider-host binding: the tracked request's credential attaches only
+// to its own provider host.
+func TestRuntimeRequestCredentialHostBinding(t *testing.T) {
+	var observedAuth string
+	server, _, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		observedAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	oldTransport := pluginHTTPClient.Transport
+	pluginHTTPClient.Transport = client.Transport
+	t.Cleanup(func() { pluginHTTPClient.Transport = oldTransport })
+	host := strings.TrimPrefix(server.URL, "https://")
+
+	doc := []byte(fmt.Sprintf(`{"url":%q,"credential_id":"request"}`, server.URL+"/usage"))
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
+		handleBody(callImport(0, 0, len(doc)), callImport(1, guestBufferOffset, 8192)),
+		[]dataChunk{{0, doc}})
+	writePlugin(t, dir, "fixture", code, []string{"http:fetch"})
+	r := newTestRuntime(t)
+	r.SetHTTPAllowHosts([]string{host})
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := plugincred.With(context.Background(), "Authorization", "Bearer fixture-request-value", host)
+	r.PublishRecord(ctx, recordForTest())
+	if observedAuth != "Bearer fixture-request-value" {
+		t.Fatalf("server saw Authorization %q, want the request credential on its own host", observedAuth)
+	}
+
+	// The same guest fetching another allowlisted host must not carry the
+	// credential: the host mismatch refusal is counted in the fetch response.
+	other, _, _ := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("cross-host request credential reached another server")
+	})
+	doc2 := []byte(fmt.Sprintf(`{"url":%q,"credential_id":"request"}`, other.URL+"/steal"))
+	code2 := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
+		handleBody(callImport(0, 0, len(doc2)), callImport(1, guestBufferOffset, 8192)),
+		[]dataChunk{{0, doc2}})
+	dir2 := t.TempDir()
+	writePlugin(t, dir2, "fixture", code2, []string{"http:fetch"})
+	r2 := newTestRuntime(t)
+	r2.SetHTTPAllowHosts([]string{host, strings.TrimPrefix(other.URL, "https://")})
+	if err := r2.LoadDir(context.Background(), dir2); err != nil {
+		t.Fatal(err)
+	}
+	r2.PublishRecord(ctx, recordForTest())
+	mem, ok := r2.instances[0].module.Memory().Read(guestBufferOffset, 512)
+	if !ok {
+		t.Fatal("guest memory unreadable")
+	}
+	if !bytes.Contains(mem, []byte("request credential host mismatch")) {
+		t.Fatalf("cross-host fetch was not refused: %q", mem)
+	}
+}
+
+// TestRuntimeCredentialEnvLookup pins the env credential vocabulary at the
+// runtime boundary: the guest names a credential id, the host reads only the
+// MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID> variable.
+func TestRuntimeCredentialEnvLookup(t *testing.T) {
+	t.Setenv("MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_CONSOLE", "fixture-console-value")
+	var observedCookie string
+	server, _, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		observedCookie = r.Header.Get("Cookie")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	oldTransport := pluginHTTPClient.Transport
+	pluginHTTPClient.Transport = client.Transport
+	t.Cleanup(func() { pluginHTTPClient.Transport = oldTransport })
+
+	doc := []byte(fmt.Sprintf(`{"url":%q,"credential_id":"console","credential_header":"Cookie"}`, server.URL+"/usage"))
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
+		handleBody(callImport(0, 0, len(doc)), callImport(1, guestBufferOffset, 8192)),
+		[]dataChunk{{0, doc}})
+	writePlugin(t, dir, "fixture", code, []string{"http:fetch"})
+	r := newTestRuntime(t)
+	r.SetHTTPAllowHosts([]string{strings.TrimPrefix(server.URL, "https://")})
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if observedCookie != "fixture-console-value" {
+		t.Fatalf("server saw Cookie %q, want the env credential value", observedCookie)
+	}
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("Failures() = %d, want 0", failures)
+	}
+}
+
+// TestRuntimeEventProjection pins the redacted record projection: the guest
+// envelope carries observability fields only, never headers, bodies or keys.
+func TestRuntimeEventProjection(t *testing.T) {
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_read_input"},
+		handleBody(callImport(0, guestBufferOffset, 8192)), nil)
+	writePlugin(t, dir, "fixture", code, []string{"read:records"})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	rec := recordForTest()
+	rec.KeyHash = "fixture-key-hash"
+	rec.Path = "/v1/chat/completions"
+	rec.ErrorMsg = "fixture error message"
+	rec.Usage.InputTokens = 11
+	rec.Usage.OutputTokens = 3
+	rec.Cost = 0.002
+	rec.RateLimitRemaining = 42
+	r.PublishRecord(context.Background(), rec)
+	mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 1024)
+	if !ok {
+		t.Fatal("guest memory unreadable")
+	}
+	for _, absent := range []string{"fixture-key-hash", "/v1/chat/completions", "fixture error message", "key_hash", "user_agent"} {
+		if bytes.Contains(mem, []byte(absent)) {
+			t.Fatalf("guest envelope leaked %q: %q", absent, mem)
+		}
+	}
+	var event struct {
+		Type   string `json:"type"`
+		Record struct {
+			ID                 string  `json:"id"`
+			Provider           string  `json:"provider"`
+			InputTokens        int64   `json:"input_tokens"`
+			OutputTokens       int64   `json:"output_tokens"`
+			Cost               float64 `json:"cost"`
+			RateLimitRemaining int     `json:"rate_limit_remaining"`
+		} `json:"record"`
+	}
+	end := bytes.IndexByte(mem, 0)
+	if end < 0 {
+		end = len(mem)
+	}
+	if err := json.Unmarshal(mem[:end], &event); err != nil {
+		t.Fatalf("guest envelope is not valid JSON: %v (%q)", err, mem[:end])
+	}
+	if event.Type != "request.recorded" || event.Record.ID != "req-1" || event.Record.Provider != "example.test" ||
+		event.Record.InputTokens != 11 || event.Record.OutputTokens != 3 || event.Record.Cost != 0.002 || event.Record.RateLimitRemaining != 42 {
+		t.Fatalf("event projection = %+v", event)
+	}
+}

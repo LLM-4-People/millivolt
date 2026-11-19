@@ -38,11 +38,15 @@ var (
 )
 
 // PluginCapabilities is the closed set of host imports a module may request.
+// Every capability names a real gated effect: read:records gates mv_read_input,
+// declare_tool and declare_ui_panel gate the mv_write_output declarations,
+// log and emit_metric gate their imports, and http:fetch gates the fetch
+// pair. No config-view capability exists: the host never exposes config to
+// guests (R1-9).
 var PluginCapabilities = []string{
 	"log",
 	"emit_metric",
 	"read:records",
-	"read:config",
 	"declare_tool",
 	"declare_ui_panel",
 	"http:fetch",

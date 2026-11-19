@@ -1,0 +1,209 @@
+package plugins
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// recoveryFixture builds the full boot-recovery scene: a signed previous
+// archive, a signed active archive corrupted on disk, a lock file recording
+// the install with its Previous state, and a configured trust store.
+func recoveryFixture(t *testing.T) (dir, lockPath string, trust *Trust, prevRaw, activeRaw []byte) {
+	t.Helper()
+	dir = t.TempDir()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const signer = "fixture-signer"
+	trustPath := writeTrust(t, dir, signer, pub)
+	trust, err = LoadTrust(trustPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code := fixtureModule()
+	prevRaw = writeRuntimeArchive(t, dir, "fixture", "0.1.0", code, []string{"log"}, signer, key)
+	if err := os.Rename(filepath.Join(dir, "fixture.mvplugin"), filepath.Join(dir, "fixture.mvplugin.prev")); err != nil {
+		t.Fatal(err)
+	}
+	activeRaw = writeRuntimeArchive(t, dir, "fixture", "0.2.0", code, []string{"log"}, signer, key)
+	// Corrupt the active archive's zip end record so ReadPackage fails.
+	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin"), activeRaw[:len(activeRaw)-10], 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	lockPath = filepath.Join(dir, "plugins.lock.json")
+	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
+	if err := locks.SetPin("fixture.mvplugin", pluginHash(activeRaw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.SetInstall("fixture", InstallState{
+		Version:         "0.2.0",
+		Archive:         "fixture.mvplugin",
+		Source:          "local",
+		ResolvedVersion: "0.2.0",
+		ArchiveSHA256:   pluginHash(activeRaw),
+		InstalledAt:     time.Now().UTC().Format(time.RFC3339),
+		Previous: &PreviousInstallState{
+			Version:       "0.1.0",
+			Archive:       "fixture.mvplugin.prev",
+			ArchiveSHA256: pluginHash(prevRaw),
+			Source:        "local",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	return dir, lockPath, trust, prevRaw, activeRaw
+}
+
+// TestBootRecoveryHealsFromVerifiedPrev is the enabled arm of
+// plugin_boot_recovery: boot heals the invalid active archive from the fully
+// verified previous archive, logs it prominently, surfaces it in status,
+// commits the new pin and install state, and removes the previous file.
+func TestBootRecoveryHealsFromVerifiedPrev(t *testing.T) {
+	logs := capturePluginLog(t)
+	dir, lockPath, trust, prevRaw, _ := recoveryFixture(t)
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
+		t.Fatalf("boot recovery failed: %v", err)
+	}
+	status := r.Status()
+	if len(status.Modules) != 1 || status.Modules[0].Version != "0.1.0" {
+		t.Fatalf("recovered module = %+v, want the previous version", status.Modules)
+	}
+	if len(status.Recoveries) != 1 || status.Recoveries[0].ID != "fixture" ||
+		status.Recoveries[0].Archive != "fixture.mvplugin" || status.Recoveries[0].Version != "0.1.0" {
+		t.Fatalf("status recoveries = %+v", status.Recoveries)
+	}
+	if !strings.Contains(logs.String(), "recovered fixture.mvplugin") {
+		t.Fatalf("recovery was not logged prominently: %q", logs.String())
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(prevRaw) {
+		t.Fatalf("active archive was not replaced with the verified previous bytes: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "fixture.mvplugin.prev")); !os.IsNotExist(err) {
+		t.Fatalf("previous archive survived the committed recovery: %v", err)
+	}
+	committed, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := committed.Check("fixture.mvplugin", pluginHash(prevRaw)); err != nil {
+		t.Fatalf("recovery did not commit the new pin: %v", err)
+	}
+	state, ok := committed.Install("fixture")
+	if !ok || state.Version != "0.1.0" || state.Previous != nil {
+		t.Fatalf("recovery install state = %+v, want the healed version without Previous", state)
+	}
+	// A second boot loads the healed archive normally, with no new recovery.
+	r2 := newTestRuntime(t)
+	r2.SetLockPath(lockPath)
+	if err := r2.LoadDirWithPolicy(context.Background(), dir, trust, committed); err != nil {
+		t.Fatalf("second boot after recovery: %v", err)
+	}
+	if len(r2.Status().Recoveries) != 0 {
+		t.Fatal("the healed archive triggered a second recovery")
+	}
+}
+
+// TestBootRecoveryDisabledFailsClosed is the disabled arm: the operator
+// inspecting a tampered archive gets a failed boot, and nothing on disk
+// changes.
+func TestBootRecoveryDisabledFailsClosed(t *testing.T) {
+	dir, lockPath, trust, prevRaw, activeRaw := recoveryFixture(t)
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	r.SetBootRecovery(false)
+	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
+	if err == nil || !strings.Contains(err.Error(), "plugin_boot_recovery") {
+		t.Fatalf("disabled recovery boot = %v, want the fail-closed refusal", err)
+	}
+	if r.Enabled() {
+		t.Fatal("a failed boot loaded plugins")
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(activeRaw[:len(activeRaw)-10]) {
+		t.Fatal("disabled recovery mutated the active archive")
+	}
+	prev, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil || string(prev) != string(prevRaw) {
+		t.Fatal("disabled recovery mutated the previous archive")
+	}
+	committed, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := committed.Check("fixture.mvplugin", pluginHash(activeRaw)); err != nil {
+		t.Fatal("disabled recovery mutated the lock file")
+	}
+}
+
+// TestBootRecoveryRequiresVerifiedPrev proves the healing source must pass
+// the full verification chain: an unsigned previous archive under a
+// configured trust store fails boot instead of healing.
+func TestBootRecoveryRequiresVerifiedPrev(t *testing.T) {
+	dir, lockPath, trust, _, activeRaw := recoveryFixture(t)
+	// Replace the signed previous archive with an unsigned one carrying the
+	// same id and version, and restore the corrupted active archive so boot
+	// still needs recovery.
+	unsigned := writeRuntimeArchive(t, dir, "fixture", "0.1.0", fixtureModule(), []string{"log"}, "", nil)
+	if err := os.Rename(filepath.Join(dir, "fixture.mvplugin"), filepath.Join(dir, "fixture.mvplugin.prev")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin"), activeRaw[:len(activeRaw)-10], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, _ := locks.Install("fixture")
+	state.Previous.ArchiveSHA256 = pluginHash(unsigned)
+	if err := locks.SetInstall("fixture", state); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
+	if err == nil || !strings.Contains(err.Error(), "recovery failed") {
+		t.Fatalf("unsigned previous archive boot = %v, want the verification refusal", err)
+	}
+}
+
+// TestBootRecoveryRequiresLockFile proves recovery never invents state: with
+// no configured lock file the invalid archive fails boot.
+func TestBootRecoveryRequiresLockFile(t *testing.T) {
+	dir, lockPath, trust, _, _ := recoveryFixture(t)
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
+	if err == nil || !strings.Contains(err.Error(), "recovery requires a configured lock file") {
+		t.Fatalf("recovery without a lock path = %v, want the refusal", err)
+	}
+}
