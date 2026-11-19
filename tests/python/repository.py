@@ -1148,6 +1148,17 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("no bundled analytics or telemetry", positioning)
         self.assertNotIn("no external analytics", positioning)
 
+    def test_authoring_guide_documents_the_verify_provider_declaration(self):
+        """The producer's optional verify_provider declaration field is
+        discoverable in the authoring guide's manifest section, with its
+        neutral default and the producer source owner, so it cannot become
+        undocumented again (R2-C31)."""
+        guide = re.sub(r"\s+", " ", self.read("docs/plugin-authoring.md"))
+        manifest = guide.split("Declare the install manifest", 1)[1].split(" ## ", 1)[0]
+        self.assertIn("verify_provider", manifest)
+        self.assertIn("example.test", manifest)
+        self.assertIn("../cmd/pluginpkg/package.go", manifest)
+
     def test_dashboard_copy_keeps_global_totals_global(self):
         # The KPI band stays global while explorer cards, timelines and the
         # request log follow the selected scope. Both first-read surfaces must

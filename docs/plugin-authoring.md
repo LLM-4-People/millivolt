@@ -134,6 +134,12 @@ Rules:
 - Declare only the capabilities the guest actually needs; extra capabilities are
   a security and review cost.
 
+The optional `verify_provider` field
+([cmd/pluginpkg/package.go:20-29](../cmd/pluginpkg/package.go#L20-L29)) names the
+provider label the producer's verification event carries, so a guest that filters
+on a provider exercises that filter path during packaging; when it is absent the
+producer publishes the neutral `example.test`.
+
 The producer stamps `min_millivolt` from the repository `VERSION` at packaging
 time; authors never hand-write a floor. The ABI is `v1` and the module entry is
 `module.wasm`, both set by the producer.
