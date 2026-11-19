@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "millivolt plugin ABI v1",
+  "description": "Canonical machine-readable owner of the millivolt plugin ABI v1 wire contract. sdk/cmd/gen generates messages.go and contract.md from this document; the core host mirror in internal/plugins is pinned to it by a contract test. Edit this file, then regenerate.",
+  "abi": "v1",
+  "denied_return": 4294967295,
+  "capabilities": [
+    {
+      "name": "log",
+      "purpose": "Emit one bounded raw UTF-8 log line through mv_log."
+    },
+    {
+      "name": "emit_metric",
+      "purpose": "Record one bounded numeric observation through mv_emit_metric."
+    },
+    {
+      "name": "read:records",
+      "purpose": "Read the redacted request event through mv_read_input."
+    },
+    {
+      "name": "declare_tool",
+      "purpose": "Declare tool descriptors in the mv_write_output document."
+    },
+    {
+      "name": "declare_ui_panel",
+      "purpose": "Declare core-rendered panels in the mv_write_output document."
+    },
+    {
+      "name": "http:fetch",
+      "purpose": "Request one bounded allowlisted HTTPS GET through the fetch pair."
+    }
+  ],
+  "events": [
+    {
+      "type": "request.recorded",
+      "payload": "record",
+      "purpose": "A request was finalized and recorded."
+    }
+  ],
+  "exports": [
+    {
+      "name": "mv_init",
+      "purpose": "Called once at load, after guest runtime initialization."
+    },
+    {
+      "name": "mv_handle",
+      "purpose": "Called once per event."
+    },
+    {
+      "name": "mv_shutdown",
+      "purpose": "Called once at unload."
+    }
+  ],
+  "imports": [
+    {
+      "name": "mv_read_input",
+      "capabilities": ["read:records"],
+      "match": "all",
+      "params": ["ptr", "capacity"],
+      "result": "total_size",
+      "purpose": "Copy the pending event JSON into guest memory. Returns the total available byte count; the host writes only when the supplied capacity fits the whole document."
+    },
+    {
+      "name": "mv_write_output",
+      "capabilities": ["declare_tool", "declare_ui_panel"],
+      "match": "any",
+      "params": ["ptr", "length"],
+      "result": "status",
+      "purpose": "Hand the output document to the host. Tools require declare_tool and panels require declare_ui_panel; an over-cap or malformed document is refused whole."
+    },
+    {
+      "name": "mv_log",
+      "capabilities": ["log"],
+      "match": "all",
+      "params": ["ptr", "length"],
+      "result": "status",
+      "purpose": "Emit one raw UTF-8 log line without CR or LF, at most MaxLogBytes bytes, at most MaxLogsPerCall lines per guest call."
+    },
+    {
+      "name": "mv_emit_metric",
+      "capabilities": ["emit_metric"],
+      "match": "all",
+      "params": ["ptr", "length"],
+      "result": "status",
+      "purpose": "Record one MetricObservation JSON document. The name is bounded, the value must be finite, and one instance retains at most MaxMetricNames distinct names."
+    },
+    {
+      "name": "mv_http_fetch_request",
+      "capabilities": ["http:fetch"],
+      "match": "all",
+      "params": ["ptr", "length"],
+      "result": "status",
+      "purpose": "Request one bounded outbound GET. The host enforces the HTTPS scheme, the operator allowlist, timeouts and response caps; out-of-range parameters are refused, never clamped."
+    },
+    {
+      "name": "mv_http_fetch_response",
+      "capabilities": ["http:fetch"],
+      "match": "all",
+      "params": ["ptr", "capacity"],
+      "result": "total_size",
+      "purpose": "Copy the fetch result JSON into guest memory under the same total-size contract as mv_read_input. Available only after a fetch request in the same guest call."
+    }
+  ],
+  "limits": {
+    "max_message_bytes": 262144,
+    "max_logs_per_call": 64,
+    "max_log_bytes": 4096,
+    "max_metric_doc_bytes": 1024,
+    "max_metric_name_bytes": 128,
+    "max_metric_names": 64,
+    "max_descriptor_tools": 16,
+    "max_descriptor_panels": 16,
+    "max_descriptor_name_bytes": 128,
+    "max_panel_data_entries": 24,
+    "max_panel_data_key_bytes": 64,
+    "max_panel_data_value_bytes": 256,
+    "max_fetch_url_bytes": 2048,
+    "max_fetch_header_bytes": 4096,
+    "max_fetch_header_entries": 16,
+    "max_fetch_request_bytes": 10240,
+    "max_fetch_response_bytes": 65536,
+    "max_fetch_timeout_ms": 5000
+  },
+  "definitions": {
+    "Event": {
+      "type": "object",
+      "description": "The input envelope passed to mv_handle. Exactly one payload field is set, matching Type.",
+      "required": ["type", "seq"],
+      "x-field-order": ["type", "seq", "record"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["request.recorded"],
+          "x-go-type": "EventType",
+          "description": "The event type; the host emits only the types listed in the events table."
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "x-go-type": "uint64",
+          "description": "Monotonic host sequence number."
+        },
+        "record": {
+          "$ref": "#/definitions/Record",
+          "x-pointer": true,
+          "x-omitempty": true,
+          "description": "The redacted request summary for request.recorded."
+        }
+      }
+    },
+    "Record": {
+      "type": "object",
+      "description": "The redacted request summary: observability fields only, never headers, bodies, keys or conversation content.",
+      "required": ["id", "start", "status", "provider", "model", "client", "duration_ms", "input_tokens", "output_tokens"],
+      "x-field-order": ["id", "start", "status", "provider", "model", "client", "duration_ms", "input_tokens", "output_tokens", "error_type", "cost", "rate_limit_remaining"],
+      "properties": {
+        "id": {"type": "string", "description": "The tracked request id."},
+        "start": {"type": "string", "description": "Request start, RFC3339Nano."},
+        "status": {"type": "integer", "x-go-type": "int", "description": "Final HTTP status."},
+        "provider": {"type": "string", "description": "Provider label."},
+        "model": {"type": "string", "description": "Requested model name."},
+        "client": {"type": "string", "description": "Client label."},
+        "duration_ms": {"type": "integer", "x-go-type": "int64", "description": "Wall-clock duration in milliseconds."},
+        "input_tokens": {"type": "integer", "x-go-type": "int64", "description": "Observed input tokens."},
+        "output_tokens": {"type": "integer", "x-go-type": "int64", "description": "Observed output tokens."},
+        "error_type": {"type": "string", "x-omitempty": true, "description": "Error classification, empty on success."},
+        "cost": {"type": "number", "minimum": 0, "x-omitempty": true, "description": "Observed cost in USD, zero when unknown."},
+        "rate_limit_remaining": {"type": "integer", "minimum": 0, "x-go-type": "int", "x-omitempty": true, "description": "Last observed rate-limit remaining hint, zero when absent."}
+      }
+    },
+    "Output": {
+      "type": "object",
+      "description": "The one declaration channel: the document a guest writes through mv_write_output. Logs and metrics never travel here; they flow through mv_log and mv_emit_metric.",
+      "x-field-order": ["tools", "panels"],
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/ToolDescriptor"},
+          "maxItems": 16,
+          "description": "Tool descriptors, at most MaxDescriptorTools."
+        },
+        "panels": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/UIPanel"},
+          "maxItems": 16,
+          "description": "Core-rendered panels, at most MaxDescriptorPanels."
+        }
+      }
+    },
+    "ToolDescriptor": {
+      "type": "object",
+      "description": "Declares a tool the guest wants exposed. A declaration only; the host decides whether the capability permits it.",
+      "required": ["name"],
+      "x-field-order": ["name", "description", "capability"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Tool name, 1..MaxDescriptorNameBytes bytes."},
+        "description": {"type": "string", "maxLength": 128, "description": "Bounded description."},
+        "capability": {"type": "string", "maxLength": 128, "description": "The capability the tool exercises."}
+      }
+    },
+    "UIPanel": {
+      "type": "object",
+      "description": "Declares a core-rendered panel. Guests never supply HTML, JavaScript or CSS; data values are escaped text.",
+      "required": ["id"],
+      "x-field-order": ["id", "title", "data"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Panel id, 1..MaxDescriptorNameBytes bytes."},
+        "title": {"type": "string", "maxLength": 128, "description": "Bounded panel title."},
+        "data": {
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "x-omitempty": true,
+          "x-max-entries": 24,
+          "x-key-max-bytes": 64,
+          "x-value-max-bytes": 256,
+          "description": "Bounded string map: at most MaxPanelDataEntries entries, keys 1..MaxPanelDataKeyBytes bytes, values at most MaxPanelDataValueBytes bytes."
+        }
+      }
+    },
+    "MetricObservation": {
+      "type": "object",
+      "description": "One bounded numeric observation recorded through mv_emit_metric. Only the latest value per name is retained.",
+      "required": ["name", "value"],
+      "x-field-order": ["name", "value"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Observation name, 1..MaxMetricNameBytes bytes."},
+        "value": {"type": "number", "description": "Finite numeric value; NaN and infinities are refused."}
+      }
+    },
+    "HTTPFetchRequest": {
+      "type": "object",
+      "description": "One bounded outbound fetch request. The host, not the guest, enforces the destination allowlist, the HTTPS scheme, timeouts and response caps.",
+      "required": ["url"],
+      "x-field-order": ["url", "method", "headers", "credential_id", "credential_header", "timeout_ms", "max_response_bytes"],
+      "properties": {
+        "url": {"type": "string", "maxLength": 2048, "description": "HTTPS URL, at most MaxFetchURLBytes bytes. May carry credential-family ${env:NAME} placeholders."},
+        "method": {"type": "string", "enum": ["GET"], "x-omitempty": true, "description": "GET only; omitted means GET."},
+        "headers": {"type": "object", "additionalProperties": {"type": "string"}, "x-omitempty": true, "description": "At most MaxFetchHeaderEntries entries under MaxFetchHeaderBytes total."},
+        "credential_id": {"type": "string", "maxLength": 64, "x-omitempty": true, "description": "Credential to attach: the reserved id request, or an operator-declared credential id."},
+        "credential_header": {"type": "string", "maxLength": 128, "x-omitempty": true, "description": "Header the credential populates."},
+        "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "x-go-type": "int", "x-pointer": true, "x-omitempty": true, "description": "1..MaxFetchTimeoutMs; omitted uses the host maximum. An explicit zero or negative value is refused."},
+        "max_response_bytes": {"type": "integer", "minimum": 1, "maximum": 65536, "x-go-type": "int", "x-pointer": true, "x-omitempty": true, "description": "1..MaxFetchResponseBytes; omitted uses the host cap. An explicit zero or negative value is refused."}
+      }
+    },
+    "HTTPFetchResponse": {
+      "type": "object",
+      "description": "The bounded result of one outbound fetch. Status is zero when the request failed before an HTTP response was received. Error is a static class string, never the expanded URL or a credential value.",
+      "x-field-order": ["status", "body", "error"],
+      "properties": {
+        "status": {"type": "integer", "x-go-type": "int", "description": "Upstream HTTP status."},
+        "body": {"type": "string", "x-omitempty": true, "description": "Response body under the requested cap."},
+        "error": {"type": "string", "x-omitempty": true, "description": "Static failure class, empty on success."}
+      }
+    }
+  }
+}

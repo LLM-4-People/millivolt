@@ -151,6 +151,28 @@ def operator_headers():
     return {'Authorization': 'Bearer ' + operator_token()}
 
 
+# Nested Go modules under the plugin ecosystem trees own their test layout:
+# the root overlay relocates only root-module tests, while a nested module
+# compiles its own *_test.go natively through scripts/check.sh demos. The
+# exception is mechanical, not a directory allowlist: the file must sit in a
+# module declared by a go.mod at or below the ecosystem tree root, so a loose
+# test file without a module still fails the root rule.
+NESTED_MODULE_ROOTS = ("sdk", "demo-plugins")
+
+
+def _nested_module_test(path):
+    for root in NESTED_MODULE_ROOTS:
+        if not path.is_relative_to(root):
+            continue
+        for parent in path.parents:
+            if parent != Path(root) and not parent.is_relative_to(root):
+                break
+            if (ROOT / parent / "go.mod").is_file():
+                return True
+        return False
+    return False
+
+
 def test_layout_errors(names):
     """Keep test sources centralized and physical filenames suffix-free."""
     suffixes = ("_test.go", "_test.py", "_check.py", "_check.js", ".test.js", ".spec.js")
@@ -160,7 +182,7 @@ def test_layout_errors(names):
         if path.is_relative_to("tests"):
             if path.stem.endswith("_test"):
                 errors.append("physical test filename must omit _test suffix: " + name)
-        elif name.endswith(suffixes):
+        elif name.endswith(suffixes) and not _nested_module_test(path):
             errors.append("test source must live under tests/: " + name)
     return errors
 

@@ -1,0 +1,183 @@
+package v1
+
+import (
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/LLM-4-People/millivolt/sdk/internal/gen"
+)
+
+// TestGeneratedFilesMatchSchema is the in-module half of the generation
+// drift gate: the checked-in messages.go and contract.md must be exactly
+// what the one renderer produces from schema.json today.
+func TestGeneratedFilesMatchSchema(t *testing.T) {
+	schema, err := gen.Load("schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, contract, err := schema.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, artifact := range []struct {
+		name string
+		want []byte
+	}{
+		{"messages.go", messages},
+		{"contract.md", contract},
+	} {
+		got, err := os.ReadFile(artifact.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(artifact.want) {
+			t.Errorf("%s drifted from schema.json; run go run ./cmd/gen", artifact.name)
+		}
+	}
+}
+
+// TestMessagesMatchSchema pins every generated struct to the schema by
+// reflection: field order, JSON names, omitempty, pointer shape and Go type.
+// A generator bug that renders consistently wrong bytes fails here even
+// though the freshness check passes.
+func TestMessagesMatchSchema(t *testing.T) {
+	schema, err := gen.Load("schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := map[string]reflect.Type{
+		"Event":             reflect.TypeOf(Event{}),
+		"Record":            reflect.TypeOf(Record{}),
+		"Output":            reflect.TypeOf(Output{}),
+		"ToolDescriptor":    reflect.TypeOf(ToolDescriptor{}),
+		"UIPanel":           reflect.TypeOf(UIPanel{}),
+		"MetricObservation": reflect.TypeOf(MetricObservation{}),
+		"HTTPFetchRequest":  reflect.TypeOf(HTTPFetchRequest{}),
+		"HTTPFetchResponse": reflect.TypeOf(HTTPFetchResponse{}),
+	}
+	if len(types) != len(schema.Definitions) {
+		t.Fatalf("schema defines %d messages, the package pins %d", len(schema.Definitions), len(types))
+	}
+	for name, typ := range types {
+		definition, ok := schema.Definitions[name]
+		if !ok {
+			t.Errorf("%s: no schema definition", name)
+			continue
+		}
+		if typ.NumField() != len(definition.FieldOrder) {
+			t.Errorf("%s: %d fields, schema orders %d", name, typ.NumField(), len(definition.FieldOrder))
+			continue
+		}
+		for i, wire := range definition.FieldOrder {
+			field := typ.Field(i)
+			property := definition.Properties[wire]
+			tag := strings.Split(field.Tag.Get("json"), ",")
+			if tag[0] != wire {
+				t.Errorf("%s field %d: json name %q, schema orders %q", name, i, tag[0], wire)
+			}
+			omitempty := len(tag) > 1 && tag[1] == "omitempty"
+			if omitempty != property.XOmitEmpty {
+				t.Errorf("%s.%s: omitempty=%t, schema says %t", name, wire, omitempty, property.XOmitEmpty)
+			}
+			if (field.Type.Kind() == reflect.Ptr) != property.XPointer {
+				t.Errorf("%s.%s: pointer=%t, schema says %t", name, wire, field.Type.Kind() == reflect.Ptr, property.XPointer)
+			}
+			if want := schema.GoType(property); strings.ReplaceAll(field.Type.String(), "v1.", "") != want {
+				t.Errorf("%s.%s: Go type %s, schema resolves %s", name, wire, field.Type, want)
+			}
+		}
+	}
+}
+
+// TestConstantsMatchSchema pins the generated vocabulary and bounds to the
+// schema owner, so a hand edit to messages.go cannot drift silently.
+func TestConstantsMatchSchema(t *testing.T) {
+	schema, err := gen.Load("schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ABI != schema.ABI {
+		t.Errorf("ABI = %q, schema says %q", ABI, schema.ABI)
+	}
+	if Denied != schema.DeniedReturn {
+		t.Errorf("Denied = %d, schema says %d", Denied, schema.DeniedReturn)
+	}
+	if strings.Join(Capabilities, ",") != strings.Join(capabilityNames(schema), ",") {
+		t.Errorf("Capabilities = %v, schema says %v", Capabilities, capabilityNames(schema))
+	}
+	if string(EventRequestRecorded) != schema.Events[0].Type {
+		t.Errorf("EventRequestRecorded = %q, schema says %q", EventRequestRecorded, schema.Events[0].Type)
+	}
+	limits := map[string]int64{
+		"max_message_bytes":          MaxMessageBytes,
+		"max_logs_per_call":          MaxLogsPerCall,
+		"max_log_bytes":              MaxLogBytes,
+		"max_metric_doc_bytes":       MaxMetricDocBytes,
+		"max_metric_name_bytes":      MaxMetricNameBytes,
+		"max_metric_names":           MaxMetricNames,
+		"max_descriptor_tools":       MaxDescriptorTools,
+		"max_descriptor_panels":      MaxDescriptorPanels,
+		"max_descriptor_name_bytes":  MaxDescriptorNameBytes,
+		"max_panel_data_entries":     MaxPanelDataEntries,
+		"max_panel_data_key_bytes":   MaxPanelDataKeyBytes,
+		"max_panel_data_value_bytes": MaxPanelDataValueBytes,
+		"max_fetch_url_bytes":        MaxFetchURLBytes,
+		"max_fetch_header_bytes":     MaxFetchHeaderBytes,
+		"max_fetch_header_entries":   MaxFetchHeaderEntries,
+		"max_fetch_request_bytes":    MaxFetchRequestBytes,
+		"max_fetch_response_bytes":   MaxFetchResponseBytes,
+		"max_fetch_timeout_ms":       MaxFetchTimeoutMs,
+	}
+	if len(limits) != len(schema.Limits) {
+		t.Fatalf("schema declares %d limits, the package pins %d", len(schema.Limits), len(limits))
+	}
+	for name, value := range limits {
+		if schema.Limits[name] != value {
+			t.Errorf("%s = %d, schema says %d", name, value, schema.Limits[name])
+		}
+	}
+}
+
+func capabilityNames(schema *gen.Schema) []string {
+	names := make([]string, 0, len(schema.Capabilities))
+	for _, capability := range schema.Capabilities {
+		names = append(names, capability.Name)
+	}
+	return names
+}
+
+// TestContractNamesTheSurface proves the generated contract document names
+// every export, import, capability and event the schema declares. The list
+// is derived from the owner, never hand-picked.
+func TestContractNamesTheSurface(t *testing.T) {
+	schema, err := gen.Load("schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("contract.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract := string(raw)
+	var names []string
+	for _, export := range schema.Exports {
+		names = append(names, export.Name)
+	}
+	for _, imp := range schema.Imports {
+		names = append(names, imp.Name)
+	}
+	names = append(names, capabilityNames(schema)...)
+	for _, event := range schema.Events {
+		names = append(names, event.Type)
+	}
+	for _, limit := range schema.LimitNames() {
+		names = append(names, gen.GoName(limit))
+	}
+	for _, name := range names {
+		if !strings.Contains(contract, name) {
+			t.Errorf("contract.md omits %q", name)
+		}
+	}
+}

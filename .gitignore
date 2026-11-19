@@ -2,6 +2,10 @@
 /proxy
 /stress
 /mvctl
+# Plugin modules and packages are producer output (cmd/pluginpkg); the
+# repository ships guest source, never compiled binaries.
+*.wasm
+*.mvplugin
 # Compiled local check binary; scripts/check.sh builds it in a temp dir.
 /containercheck
 /bin/

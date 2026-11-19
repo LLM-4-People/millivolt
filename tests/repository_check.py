@@ -25,6 +25,9 @@ IGNORED_PATHS = (
     "exports/history.jsonl", "profile.pprof", "proxy.test", "bin/proxy",
     "dist/proxy", "test-results/result.json", "playwright-report/index.html",
     "docs_datadoghq_com_.txt", "grafana_com_.txt",
+    # Plugin binaries are producer output (cmd/pluginpkg), never source.
+    "demo-plugins/dashboard-focus/module.wasm",
+    "demo-plugins/dashboard-focus/dashboard-focus.mvplugin",
 )
 PUBLIC_PATHS = (
     "proxy.example.yaml", "cmd/proxy/main.go", "cmd/stress/main.go",
@@ -46,6 +49,8 @@ PUBLIC_PATHS = (
     ".github/workflows/check.yml",
     ".github/workflows/docs.yml",
     ".github/dependabot.yml", ".github/pull_request_template.md", ".env.example",
+    # The plugin ecosystem owners are public source, never ignored.
+    "sdk/go.mod", "sdk/abi/v1/schema.json", "sdk/abi/v1/messages.go",
 )
 # Deliberately limited to the inline/reference-link syntax used by these docs.
 LINK = re.compile(r'!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s)]+)')

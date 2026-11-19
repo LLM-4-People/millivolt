@@ -268,6 +268,16 @@ class RepositoryChecks(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(check.test_layout_errors([name]),
                                  ["physical test filename must omit _test suffix: " + name])
+        # Nested ecosystem modules own their native tests; the exception is
+        # the declared go.mod, not the directory name, so a loose test file
+        # without a module still fails the root rule.
+        self.assertEqual(check.test_layout_errors([
+            "sdk/abi/v1/schema_test.go", "sdk/mock/host_test.go",
+        ]), [])
+        for name in ("demo-plugins/loose_test.go", "sdk-extra/stray_test.go"):
+            with self.subTest(name=name):
+                self.assertEqual(check.test_layout_errors([name]),
+                                 ["test source must live under tests/: " + name])
 
     def test_markdown_targets_anchors_and_scope(self):
         with tempfile.TemporaryDirectory() as temp:

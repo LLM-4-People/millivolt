@@ -1,0 +1,157 @@
+package mock
+
+import (
+	"math"
+	"strings"
+	"testing"
+
+	v1 "github.com/LLM-4-People/millivolt/sdk/abi/v1"
+)
+
+func TestCapabilityDenialsAreRecorded(t *testing.T) {
+	h := New()
+	if h.Log("line") || h.EmitMetric("name", 1) {
+		t.Fatal("an ungranted capability must be denied")
+	}
+	if _, ok := h.HTTPFetch(v1.HTTPFetchRequest{URL: "https://example.test/"}); ok {
+		t.Fatal("fetch must be denied without http:fetch")
+	}
+	if h.WriteOutput(v1.Output{}) {
+		t.Fatal("output must be denied without declaration capabilities")
+	}
+	if denials := h.Denials(); len(denials) != 4 {
+		t.Fatalf("denials = %v, want four recorded refusals", denials)
+	}
+	if calls := h.Calls(); len(calls) != 4 {
+		t.Fatalf("calls = %v, want every attempt recorded", calls)
+	}
+}
+
+func TestLogBounds(t *testing.T) {
+	h := New("log")
+	long := strings.Repeat("x", v1.MaxLogBytes+1)
+	cases := []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"plain", "one line", true},
+		{"empty", "", false},
+		{"over_cap", long, false},
+		{"newline", "two\nlines", false},
+		{"carriage_return", "two\rlines", false},
+		{"invalid_utf8", string([]byte{0xff, 0xfe}), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h.BeginCall()
+			if got := h.Log(tc.line); got != tc.want {
+				t.Fatalf("Log(%q) = %t, want %t", tc.line, got, tc.want)
+			}
+		})
+	}
+	h.BeginCall()
+	for i := 0; i < v1.MaxLogsPerCall; i++ {
+		if !h.Log("line") {
+			t.Fatalf("log %d denied inside the per-call budget", i)
+		}
+	}
+	if h.Log("one too many") {
+		t.Fatal("the per-call log budget must be enforced")
+	}
+	h.BeginCall()
+	if !h.Log("fresh call") {
+		t.Fatal("BeginCall must reset the per-call budget")
+	}
+}
+
+func TestMetricBounds(t *testing.T) {
+	h := New("emit_metric")
+	if h.EmitMetric("", 1) || h.EmitMetric(strings.Repeat("n", v1.MaxMetricNameBytes+1), 1) ||
+		h.EmitMetric("nan", math.NaN()) || h.EmitMetric("inf", math.Inf(1)) {
+		t.Fatal("invalid observations must be denied")
+	}
+	for i := 0; i < v1.MaxMetricNames; i++ {
+		if !h.EmitMetric(string(rune('a'+i%26))+strings.Repeat("x", i/26), float64(i)) {
+			t.Fatalf("metric %d denied inside the name budget", i)
+		}
+	}
+	if h.EmitMetric("one.name.too.many", 1) {
+		t.Fatal("the distinct-name budget must be enforced")
+	}
+	if !h.EmitMetric("a", 99) {
+		t.Fatal("updating a known name must stay allowed")
+	}
+	metrics := h.Metrics()
+	for _, observation := range metrics {
+		if observation.Name == "a" && observation.Value != 99 {
+			t.Fatalf("latest value per name = %+v, want 99", observation)
+		}
+	}
+	if len(metrics) != v1.MaxMetricNames {
+		t.Fatalf("retained %d names, want %d", len(metrics), v1.MaxMetricNames)
+	}
+}
+
+func TestFetchBoundsAndRecording(t *testing.T) {
+	h := New("http:fetch")
+	zero, overCap, overTimeout := 0, v1.MaxFetchResponseBytes+1, v1.MaxFetchTimeoutMs+1
+	cases := []struct {
+		name string
+		req  v1.HTTPFetchRequest
+		want bool
+	}{
+		{"plain", v1.HTTPFetchRequest{URL: "https://example.test/"}, true},
+		{"empty_url", v1.HTTPFetchRequest{}, false},
+		{"long_url", v1.HTTPFetchRequest{URL: "https://example.test/" + strings.Repeat("x", v1.MaxFetchURLBytes)}, false},
+		{"post", v1.HTTPFetchRequest{URL: "https://example.test/", Method: "POST"}, false},
+		{"zero_timeout", v1.HTTPFetchRequest{URL: "https://example.test/", TimeoutMs: &zero}, false},
+		{"over_timeout", v1.HTTPFetchRequest{URL: "https://example.test/", TimeoutMs: &overTimeout}, false},
+		{"over_cap", v1.HTTPFetchRequest{URL: "https://example.test/", MaxResponseBytes: &overCap}, false},
+		{"bad_header", v1.HTTPFetchRequest{URL: "https://example.test/", Headers: map[string]string{"Bad:Name": "v"}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, ok := h.HTTPFetch(tc.req); ok != tc.want {
+				t.Fatalf("HTTPFetch(%+v) ok=%t, want %t", tc.req, ok, tc.want)
+			}
+		})
+	}
+	h.SetHTTPFetchResponse(&v1.HTTPFetchResponse{Status: 200, Body: `{"ok":true}`})
+	resp, ok := h.HTTPFetch(v1.HTTPFetchRequest{URL: "https://example.test/usage"})
+	if !ok || resp.Status != 200 || resp.Body != `{"ok":true}` {
+		t.Fatalf("canned response = %+v ok=%t", resp, ok)
+	}
+	last, ok := h.LastHTTPRequest()
+	if !ok || last.URL != "https://example.test/usage" {
+		t.Fatalf("last request = %+v ok=%t", last, ok)
+	}
+}
+
+func TestOutputCapabilitySplit(t *testing.T) {
+	panelsOnly := New("declare_ui_panel")
+	if panelsOnly.WriteOutput(v1.Output{Tools: []v1.ToolDescriptor{{Name: "tool"}}}) {
+		t.Fatal("tools must be denied without declare_tool")
+	}
+	if !panelsOnly.WriteOutput(v1.Output{Panels: []v1.UIPanel{{ID: "panel"}}}) {
+		t.Fatal("panels must be accepted with declare_ui_panel")
+	}
+	toolsOnly := New("declare_tool")
+	if toolsOnly.WriteOutput(v1.Output{Panels: []v1.UIPanel{{ID: "panel"}}}) {
+		t.Fatal("panels must be denied without declare_ui_panel")
+	}
+	if !toolsOnly.WriteOutput(v1.Output{Tools: []v1.ToolDescriptor{{Name: "tool"}}}) {
+		t.Fatal("tools must be accepted with declare_tool")
+	}
+	overCap := New("declare_ui_panel")
+	data := map[string]string{}
+	for i := 0; i <= v1.MaxPanelDataEntries; i++ {
+		data[string(rune('a'+i))] = "v"
+	}
+	if overCap.WriteOutput(v1.Output{Panels: []v1.UIPanel{{ID: "panel", Data: data}}}) {
+		t.Fatal("an over-cap panel must be refused whole")
+	}
+	if len(overCap.Outputs()) != 0 {
+		t.Fatal("a refused output must not be recorded")
+	}
+}
