@@ -634,6 +634,129 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 	}
 }
 
+// TestRuntimeLogRejectsControlChars is the F2 regression: mv_log refused
+// only CR/LF and invalid UTF-8, admitting the other C0 controls and DEL, so
+// a signed guest could inject terminal escape sequences into the process log
+// the operator tails. Every C0 control and DEL is now refused whole (reject,
+// never clamp), and a clean line still logs.
+func TestRuntimeLogRejectsControlChars(t *testing.T) {
+	logs := capturePluginLog(t)
+	var chunks []dataChunk
+	var calls [][]byte
+	controls := 0
+	for b := 0; b <= 0x7f; b++ {
+		if b >= 0x20 && b != 0x7f {
+			continue
+		}
+		line := []byte{'x', byte(b), 'y'}
+		offset := controls * 16
+		chunks = append(chunks, dataChunk{Offset: offset, Bytes: line})
+		calls = append(calls, callImport(0, offset, len(line)))
+		controls++
+	}
+	clean := []byte("clean line")
+	cleanOffset := controls * 16
+	chunks = append(chunks, dataChunk{Offset: cleanOffset, Bytes: clean})
+	calls = append(calls, callImport(0, cleanOffset, len(clean)))
+
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_log"}, handleBody(calls...), chunks)
+	writePlugin(t, dir, "logger", code, []string{capLog})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if denials := r.Denials(); denials != uint64(controls) {
+		t.Fatalf("Denials() = %d, want every one of the %d control bytes refused", denials, controls)
+	}
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("Failures() = %d, want 0 (denials are not call failures)", failures)
+	}
+	out := logs.String()
+	for b := 0; b <= 0x7f; b++ {
+		if b == '\n' || (b >= 0x20 && b != 0x7f) {
+			continue
+		}
+		if strings.ContainsRune(out, rune(b)) {
+			t.Fatalf("control byte %#x reached the log: %q", b, out)
+		}
+		if strings.Contains(out, "x"+string(rune(b))+"y") {
+			t.Fatalf("the refused line carrying %#x was logged: %q", b, out)
+		}
+	}
+	if !strings.Contains(out, "plugin logger: clean line") {
+		t.Fatalf("the clean line did not log: %q", out)
+	}
+}
+
+// TestRuntimeTrapNameCannotForgeLogLines is the F2 regression: wazero embeds
+// the guest's wasm name-section function names verbatim in trap errors, so a
+// newline in a crafted name forged physical log lines, including an
+// operator-action audit shape that bypasses the audit owner's own quoting.
+// The failure log now escapes every control character, keeping guest-derived
+// text on the host's single formatted line.
+func TestRuntimeTrapNameCannotForgeLogLines(t *testing.T) {
+	logs := capturePluginLog(t)
+	dir := t.TempDir()
+	base := fixtureModuleWith(nil, trapHandleBody(), nil)
+	// The trailing " #" absorbs wazero's "() i32" signature suffix so the
+	// forged line reads exactly like an audit event. Function index 1 is
+	// mv_handle in an import-free fixture.
+	evilName := "evil\naudit: plugin_install outcome=\"ok\" id=\"backdoor\" version=\"9.9.9\" #"
+	code := appendFixtureNameSection(base, 1, evilName)
+	writePlugin(t, dir, "trapper", code, []string{capLog})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatalf("module with crafted name section rejected at load: %v", err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 1 {
+		t.Fatalf("Failures() = %d, want the trap counted once", failures)
+	}
+	out := logs.String()
+	if strings.Contains(out, "\naudit: plugin_install") {
+		t.Fatalf("guest-controlled name forged a physical audit-shaped log line: %q", out)
+	}
+	if !strings.Contains(out, `evil\naudit:`) {
+		t.Fatalf("failure line lost the escaped guest name: %q", out)
+	}
+	// The whole failure is one physical line: the host's own trailing
+	// newline is the only one the guest cannot multiply.
+	if n := strings.Count(out, "\n"); n != 1 {
+		t.Fatalf("failure log spans %d physical lines, want 1: %q", n, out)
+	}
+}
+
+// appendFixtureNameSection appends a custom "name" section naming one
+// function, the channel wazero quotes in trap stack traces.
+func appendFixtureNameSection(module []byte, funcIdx int, name string) []byte {
+	nb := func(s string) []byte { return append(fixtureUleb(uint64(len(s))), []byte(s)...) }
+	entry := append(fixtureUleb(uint64(funcIdx)), nb(name)...)
+	content := append(fixtureUleb(1), entry...) // namemap vec with one association
+	subsection := append([]byte{0x01}, fixtureUleb(uint64(len(content)))...)
+	subsection = append(subsection, content...)
+	payload := append(nb("name"), subsection...)
+	out := append([]byte{0x00}, fixtureUleb(uint64(len(payload)))...)
+	out = append(out, payload...)
+	return append(module, out...)
+}
+
+func fixtureUleb(n uint64) []byte {
+	var out []byte
+	for {
+		part := byte(n & 0x7f)
+		n >>= 7
+		if n > 0 {
+			part |= 0x80
+		}
+		out = append(out, part)
+		if n == 0 {
+			return out
+		}
+	}
+}
+
 // TestRuntimeReadInputDeliversTheRecord proves the gated read path: with
 // read:records the guest receives the exact event envelope, and the size
 // contract returns the total length.

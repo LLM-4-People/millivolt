@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -85,6 +86,46 @@ func (s *hostState) allow(capability string) uint32 {
 }
 
 const hostDenied = ^uint32(0)
+
+// guestControlBytes is the C0 + DEL set the guest text channels neutralize:
+// a guest log line or error text must never forge physical log lines or
+// drive the terminal an operator tails (F2). The raw-line contract refuses
+// them whole; error text escapes them to visible spellings.
+const guestControlBytes = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
+	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
+
+// guestErrorText neutralizes one guest-derived error before it reaches the
+// process log or a returned boot error. wazero embeds the guest's wasm
+// name-section function names verbatim in trap errors, so a crafted name
+// carrying newlines could forge physical log lines, including operator-action
+// audit shapes that bypass the audit owner's own quoting. Every control
+// character becomes a visible escape; trusted host formatting keeps its own
+// newlines. This is the one sanitizer for the guest error channel (F2).
+func guestErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if strings.IndexByte(guestControlBytes, b) < 0 {
+			out.WriteByte(b)
+			continue
+		}
+		switch b {
+		case '\n':
+			out.WriteString(`\n`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\t':
+			out.WriteString(`\t`)
+		default:
+			fmt.Fprintf(&out, `\x%02x`, b)
+		}
+	}
+	return out.String()
+}
 
 type instance struct {
 	id       string
@@ -514,12 +555,12 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 	if initialize != nil {
 		if _, err := initialize.Call(callCtx); err != nil {
 			_ = mod.Close(ctx)
-			return fmt.Errorf("%s: %w", initName, err)
+			return fmt.Errorf("%s: %s", initName, guestErrorText(err))
 		}
 	}
 	if _, err := inst.initFn.Call(withHostState(callCtx, state)); err != nil {
 		_ = mod.Close(ctx)
-		return fmt.Errorf("mv_init: %w", err)
+		return fmt.Errorf("mv_init: %s", guestErrorText(err))
 	}
 	r.recordDenials(inst, state, "")
 	r.mu.Lock()
@@ -586,7 +627,7 @@ func (r *Runtime) PublishRecord(parent context.Context, rec *metrics.Record) {
 		cancel()
 		if callErr != nil {
 			inst.failures.Add(1)
-			logging.Printf(rec.ID, "plugins: %s handle failed: %v", inst.id, callErr)
+			logging.Printf(rec.ID, "plugins: %s handle failed: %s", inst.id, guestErrorText(callErr))
 		}
 		if state.outputDoc != nil {
 			doc := &outputDocument{raw: append([]byte(nil), state.output...), doc: state.outputDoc}
@@ -671,7 +712,7 @@ func (r *Runtime) Close(ctx context.Context) error {
 		inst.callMu.Unlock()
 		cancel()
 		if err != nil {
-			logging.Printf("", "plugins: %s shutdown failed: %v", inst.id, err)
+			logging.Printf("", "plugins: %s shutdown failed: %s", inst.id, guestErrorText(err))
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -764,7 +805,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 			return state.deny()
 		}
 		raw, ok := mod.Memory().Read(ptr, length)
-		if !ok || !utf8.Valid(raw) || strings.ContainsAny(string(raw), "\r\n") {
+		if !ok || !utf8.Valid(raw) || bytes.ContainsAny(raw, guestControlBytes) {
 			return state.deny()
 		}
 		state.logs++

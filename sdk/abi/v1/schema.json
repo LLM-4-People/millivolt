@@ -74,7 +74,7 @@
       "match": "all",
       "params": ["ptr", "length"],
       "result": "status",
-      "purpose": "Emit one raw UTF-8 log line without CR or LF, at most MaxLogBytes bytes, at most MaxLogsPerCall lines per guest call."
+      "purpose": "Emit one raw UTF-8 log line without control characters (every C0 control and DEL is refused), at most MaxLogBytes bytes, at most MaxLogsPerCall lines per guest call."
     },
     {
       "name": "mv_emit_metric",

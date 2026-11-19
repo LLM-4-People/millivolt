@@ -61,13 +61,21 @@ func (h *Host) deny(call string) {
 	h.denials = append(h.denials, call)
 }
 
-// Log enforces the raw-line contract: one non-empty UTF-8 line without CR or
-// LF, at most MaxLogBytes bytes, at most MaxLogsPerCall lines per call.
+// guestControlBytes mirrors the core host's raw-line refusal set: every C0
+// control and DEL, not just CR/LF (F2). The ABI contract describes the set;
+// both boundaries enforce it so a guest cannot pass one and differ at the
+// other.
+const guestControlBytes = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
+	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
+
+// Log enforces the raw-line contract: one non-empty UTF-8 line without any
+// C0 control or DEL, at most MaxLogBytes bytes, at most MaxLogsPerCall lines
+// per call.
 func (h *Host) Log(line string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.allows("log") || line == "" || len(line) > v1.MaxLogBytes ||
-		!utf8.ValidString(line) || strings.ContainsAny(line, "\r\n") ||
+		!utf8.ValidString(line) || strings.ContainsAny(line, guestControlBytes) ||
 		h.callLogs >= v1.MaxLogsPerCall {
 		h.deny("log")
 		return false

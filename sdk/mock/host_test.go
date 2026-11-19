@@ -40,6 +40,11 @@ func TestLogBounds(t *testing.T) {
 		{"over_cap", long, false},
 		{"newline", "two\nlines", false},
 		{"carriage_return", "two\rlines", false},
+		{"escape", "before\x1b[2Jafter", false},
+		{"bell", "before\x07after", false},
+		{"nul", "before\x00after", false},
+		{"tab", "before\tafter", false},
+		{"del", "before\x7fafter", false},
 		{"invalid_utf8", string([]byte{0xff, 0xfe}), false},
 	}
 	for _, tc := range cases {
