@@ -28,7 +28,7 @@ func fixturePackage(t *testing.T, module []byte, capabilities []string, floor st
 		manifest.Signature = hex.EncodeToString(ed25519.Sign(key, manifest.SigningPayload()))
 		manifestBytes = marshalManifest(t, manifest)
 	}
-	raw, err := writeArchive(manifestBytes, module)
+	raw, err := plugins.WritePackage(manifestBytes, module)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestVerifyPackageRefusesTamperedModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err = writeArchive(manifestBytes, tampered)
+	raw, err = plugins.WritePackage(manifestBytes, tampered)
 	if err != nil {
 		t.Fatal(err)
 	}

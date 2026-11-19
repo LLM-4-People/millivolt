@@ -111,11 +111,11 @@ func TestWriteArchiveIsDeterministicAndReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := writeArchive(manifestBytes, module)
+	first, err := plugins.WritePackage(manifestBytes, module)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := writeArchive(manifestBytes, module)
+	second, err := plugins.WritePackage(manifestBytes, module)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestProducedPackageRefusesDigestDrift(t *testing.T) {
 	}
 	tampered := append([]byte(nil), module...)
 	tampered[0] ^= 0xff
-	raw, err := writeArchive(manifestBytes, tampered)
+	raw, err := plugins.WritePackage(manifestBytes, tampered)
 	if err != nil {
 		t.Fatal(err)
 	}
