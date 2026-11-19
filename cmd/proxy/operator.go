@@ -70,9 +70,12 @@ const (
 	sessionFormBodyMax = 4096
 )
 
-// Failed-authentication throttle (per source IP, RemoteAddr only: XFF-style
-// headers are never trusted because no trusted-proxy model exists). The
-// defaults follow the fail2ban/OWASP practice of a small failure budget with
+// Failed-authentication throttle (per source IP as clientIP classifies it:
+// the rightmost well-formed X-Forwarded-For address, falling back to the
+// RemoteAddr peer). No trusted-proxy model exists, so on a directly exposed
+// instance a client can rotate the header and pick its own bucket: the
+// throttle is a rate limit, never the credential decision. The defaults
+// follow the fail2ban/OWASP practice of a small failure budget with
 // escalating lockout instead of permanent lockout, so a forgotten operator
 // cannot brick the dashboard.
 const (
