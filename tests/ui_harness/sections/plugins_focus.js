@@ -304,6 +304,71 @@ module.exports = async function pluginsFocus(H) {
     } finally { observer.disconnect(); sw.close(); }
   }
 
+  // ---- uninstall success removes the focused trigger's row (R2-C10): the
+  // keyed restore finds no target, so focus must land on the pane itself ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins/uninstall': { id: 'example-plugin', restart_required: true } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-focus-key="uninstall-example-plugin"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => { const dlg = sd.getElementById('oc-confirm-dialog'); return dlg && !dlg.hidden; });
+      sd.getElementById('oc-confirm-dialog').querySelector('[data-oc-confirm="ok"]').click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      // The served document after the uninstall no longer carries the module.
+      state.doc = pluginDocFixture({ status: { modules: [] } });
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false &&
+        sd.getElementById('plugin-status').textContent.includes('Uninstalled'));
+      await settleUntil(() => !sd.querySelector('[data-focus-key="uninstall-example-plugin"]'));
+      await sleep(30);
+      check('focus lands on the Plugins pane after uninstall removed the focused row',
+        sd.activeElement === sd.getElementById('view-plugins'));
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- update success removes the focused candidate button (R2-C10 twin):
+  // the candidate area clears, the keyed restore finds no target, pane home ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { reports: {
+      '/admin/plugins/updates/check': { candidates: [
+        { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' },
+      ] },
+      '/admin/plugins/update': { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', restart_required: true },
+    } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const checkTrigger = sd.querySelector('[data-focus-key="check-example-plugin"]');
+      checkTrigger.focus();
+      checkTrigger.click();
+      const rendered = await settleUntil(() => sd.querySelector('[data-focus-key="update-example-plugin"]'));
+      check('the update check rendered the candidate Update button', rendered);
+      // Hold only the update response, so the busy window spans real tasks.
+      state.hold = hold;
+      const trigger = sd.querySelector('[data-focus-key="update-example-plugin"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => { const dlg = sd.getElementById('oc-confirm-dialog'); return dlg && !dlg.hidden; });
+      sd.getElementById('oc-confirm-dialog').querySelector('[data-oc-confirm="ok"]').click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      state.doc = pluginDocFixture({ status: { modules: [neutralModule('example-plugin', { version: '1.1.0' })] } });
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false &&
+        sd.getElementById('plugin-status').textContent.includes('Updated'));
+      await settleUntil(() => !sd.querySelector('[data-focus-key="update-example-plugin"]'));
+      await sleep(30);
+      check('focus lands on the Plugins pane after update removed the focused candidate button',
+        sd.activeElement === sd.getElementById('view-plugins'));
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
   // ---- unchanged tick guard: no disabled toggle, no blur, focus intact ----
   {
     const { sw, sd } = await pluginControlsReady(H, {});

@@ -82,7 +82,7 @@ function renderPluginSurface() {
   renderPluginStatus();
   syncPluginControls();
   if (pane) pane.scrollTop = top;
-  restoreFocus(token);
+  pluginRestoreFocus(token);
 }
 
 function renderPluginSummary() {
@@ -335,6 +335,20 @@ const pluginCheckValid = st => !!st && Array.isArray(st.candidates);
 // moved elsewhere is never stolen.
 let pluginBusyFocus = null;
 
+// pluginRestoreFocus restores the captured control after a rebuild or busy
+// cycle. When the rebuild removed the control (a successful uninstall or
+// update drops the focused trigger's row), the pane itself is the logical
+// local home: focus lands there instead of BODY, and focus the operator
+// moved elsewhere is never stolen (R2-C10). The shared restoreFocus stays
+// surface-agnostic; the pane home belongs to this owner.
+function pluginRestoreFocus(token) {
+  if (restoreFocus(token)) return;
+  if (token && document.activeElement === document.body) {
+    const pane = $('view-plugins');
+    if (pane) pane.focus({preventScroll: true});
+  }
+}
+
 // syncPluginControls reflects the shared busy gate and the config-driven
 // availability on every management control without rebuilding the pane, so a
 // mutation in flight disables the controls and a draft form keeps its values.
@@ -363,8 +377,9 @@ function syncPluginControls() {
     pluginBusyFocus = null;
     // restoreFocus moves focus only from BODY to a connected control, and a
     // still-disabled (config-unavailable) control refuses focus, so the restore
-    // honors the connected-and-enabled rule without a parallel lookup.
-    restoreFocus(token);
+    // honors the connected-and-enabled rule without a parallel lookup. A
+    // removed trigger lands on the pane home instead of BODY.
+    pluginRestoreFocus(token);
   }
 }
 
