@@ -3,8 +3,6 @@ package plugins
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -239,90 +237,54 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 	if dir == "" {
 		return nil
 	}
-	entries, err := os.ReadDir(dir)
+	scanned, err := scanPluginDir(dir)
 	if err != nil {
-		return fmt.Errorf("plugin dir %q: %w", dir, err)
+		return err
 	}
-	count := 0
 	seen := make(map[string]string, MaxPluginFiles)
-	for _, entry := range entries {
-		name := entry.Name()
-		isModule := strings.HasSuffix(name, ".wasm")
-		isArchive := strings.HasSuffix(name, ".mvplugin")
-		if !isModule && !isArchive {
-			continue
-		}
-		count++
-		if count > MaxPluginFiles {
-			return fmt.Errorf("plugin dir: more than %d modules", MaxPluginFiles)
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return fmt.Errorf("plugin module %q: %w", name, err)
-		}
-		limit := maxModuleBytes
-		if isArchive {
-			limit = MaxPackageArchiveBytes
-		}
-		if !IsRegularFileInfo(info) || info.Size() > int64(limit) {
-			return fmt.Errorf("plugin module %q: not a regular file under the %d byte cap", name, limit)
-		}
-		raw, err := ReadBoundedFile(filepath.Join(dir, name), limit)
-		if err != nil {
-			return err
-		}
-		var manifest *PluginManifest
-		var code []byte
-		var digest, archive string
-		if isArchive {
-			pkg, err := ReadPackage(raw)
+	for _, entry := range scanned {
+		manifest, code, digest, archive := entry.manifest, entry.module, entry.digest, ""
+		if strings.HasSuffix(entry.name, ".mvplugin") {
+			archive = entry.name
+			// Any shape or policy error on the active archive offers the
+			// recorded previous archive as the one recovery source.
+			err := entry.err
 			if err == nil {
-				err = CheckArchiveName(name, pkg.Manifest)
+				err = trust.Verify(manifest)
 			}
 			if err == nil {
-				err = trust.Verify(pkg.Manifest)
-			}
-			if err == nil {
-				err = locks.Check(name, pkg.ArchiveSHA256)
+				err = locks.Check(entry.name, digest)
 			}
 			if err != nil {
-				recovered, recoveryErr := r.recoverArchive(ctx, dir, name, trust, locks)
+				recovered, recoveryErr := r.recoverArchive(ctx, dir, entry.name, trust, locks)
 				if recoveryErr != nil {
-					return fmt.Errorf("plugin archive %q: %w; recovery failed: %v", name, err, recoveryErr)
+					return fmt.Errorf("plugin archive %q: %w; recovery failed: %v", entry.name, err, recoveryErr)
 				}
-				pkg = recovered
+				// recoverArchive verified the previous package fully (shape,
+				// install identity, signature, floor) and committed its pin,
+				// so the healed entry skips a second verify pass (A1).
+				manifest, code, digest = recovered.Manifest, recovered.Module, recovered.ArchiveSHA256
 			}
-			manifest, code, digest, archive = pkg.Manifest, pkg.Module, pkg.ArchiveSHA256, name
 		} else {
-			manifest, err = LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, ".wasm")+".json"))
-			if err != nil {
-				return err
+			if entry.err != nil {
+				return fmt.Errorf("plugin module %q: %w", entry.name, entry.err)
 			}
-			code = raw
-			sum := sha256.Sum256(code)
-			digest = hex.EncodeToString(sum[:])
-			if manifest.Module != name {
-				return fmt.Errorf("plugin module %q: manifest names %q", name, manifest.Module)
+			if err := trust.Verify(manifest); err != nil {
+				return fmt.Errorf("plugin module %q: %w", entry.name, err)
 			}
-			if digest != manifest.ModuleSHA256 {
-				return fmt.Errorf("plugin module %q: digest mismatch", name)
+			if err := locks.Check(entry.name, digest); err != nil {
+				return fmt.Errorf("plugin module %q: %w", entry.name, err)
 			}
-		}
-		if err := trust.Verify(manifest); err != nil {
-			return fmt.Errorf("plugin module %q: %w", name, err)
-		}
-		if err := locks.Check(name, digest); err != nil {
-			return fmt.Errorf("plugin module %q: %w", name, err)
 		}
 		// One explicit duplicate-id refusal at validation: a .wasm pair and
 		// a .mvplugin archive naming the same id must fail with the real
 		// cause, not wazero's module-name collision message (R1-35).
 		if other, exists := seen[manifest.ID]; exists {
-			return fmt.Errorf("plugin module %q: duplicate plugin id %q already loaded from %q", name, manifest.ID, other)
+			return fmt.Errorf("plugin module %q: duplicate plugin id %q already loaded from %q", entry.name, manifest.ID, other)
 		}
-		seen[manifest.ID] = name
+		seen[manifest.ID] = entry.name
 		if err := r.load(ctx, manifest, code, archive); err != nil {
-			return fmt.Errorf("plugin module %q: %w", name, err)
+			return fmt.Errorf("plugin module %q: %w", entry.name, err)
 		}
 	}
 	return nil
@@ -422,10 +384,6 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	if r == nil || dir == "" {
 		return nil, fmt.Errorf("plugin dir is required")
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
 	// Install and update commit state to the lock file without hot-swapping
 	// the boot-loaded runtime. Read the committed document here so an explicit
 	// pin cannot overwrite newer install metadata with the boot snapshot. A
@@ -435,67 +393,22 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	count := 0
+	scanned, err := scanPluginDir(dir)
+	if err != nil {
+		return nil, err
+	}
 	var pinned []string
-	for _, entry := range entries {
-		name := entry.Name()
-		isModule := strings.HasSuffix(name, ".wasm")
-		isArchive := strings.HasSuffix(name, ".mvplugin")
-		if !isModule && !isArchive {
-			continue
+	for _, entry := range scanned {
+		if entry.err != nil {
+			return nil, fmt.Errorf("plugin module %q: %w", entry.name, entry.err)
 		}
-		count++
-		if count > MaxPluginFiles {
-			return nil, fmt.Errorf("plugin dir: more than %d modules", MaxPluginFiles)
+		if err := r.trust.Verify(entry.manifest); err != nil {
+			return nil, fmt.Errorf("plugin module %q: %w", entry.name, err)
 		}
-		info, err := entry.Info()
-		if err != nil {
+		if err := pins.SetPin(entry.name, entry.digest); err != nil {
 			return nil, err
 		}
-		limit := maxModuleBytes
-		if isArchive {
-			limit = MaxPackageArchiveBytes
-		}
-		if !IsRegularFileInfo(info) || info.Size() > int64(limit) {
-			return nil, fmt.Errorf("plugin module %q: not a regular file under the %d byte cap", name, limit)
-		}
-		raw, err := ReadBoundedFile(filepath.Join(dir, name), limit)
-		if err != nil {
-			return nil, err
-		}
-		if isArchive {
-			pkg, err := ReadPackage(raw)
-			if err != nil {
-				return nil, err
-			}
-			if err := CheckArchiveName(name, pkg.Manifest); err != nil {
-				return nil, fmt.Errorf("plugin archive %q: %w", name, err)
-			}
-			if err := r.trust.Verify(pkg.Manifest); err != nil {
-				return nil, fmt.Errorf("plugin archive %q: %w", name, err)
-			}
-			if err := pins.SetPin(name, pkg.ArchiveSHA256); err != nil {
-				return nil, err
-			}
-			pinned = append(pinned, name)
-			continue
-		}
-		manifest, err := LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, ".wasm")+".json"))
-		if err != nil {
-			return nil, err
-		}
-		sum := sha256.Sum256(raw)
-		digest := hex.EncodeToString(sum[:])
-		if digest != manifest.ModuleSHA256 {
-			return nil, fmt.Errorf("plugin module %q: digest mismatch", name)
-		}
-		if err := r.trust.Verify(manifest); err != nil {
-			return nil, fmt.Errorf("plugin module %q: %w", name, err)
-		}
-		if err := pins.SetPin(name, digest); err != nil {
-			return nil, err
-		}
-		pinned = append(pinned, name)
+		pinned = append(pinned, entry.name)
 	}
 	if err := pins.Save(lockPath); err != nil {
 		return nil, err

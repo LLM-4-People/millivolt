@@ -1,13 +1,8 @@
 package plugins
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
 )
@@ -220,75 +215,25 @@ type VerifyEntry struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// Verify re-checks manifests and digests on disk. It never instantiates code.
+// Verify re-checks the committed plugin files through the shared directory
+// scan without loading code. Each entry becomes one report row; an entry
+// refusal is the row's detail, never a silent pass.
 func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 	report := VerifyReport{OK: true, Modules: []VerifyEntry{}}
 	if dir == "" {
 		return report, nil
 	}
-	entries, err := os.ReadDir(dir)
+	scanned, err := scanPluginDir(dir)
 	if err != nil {
 		return report, err
 	}
-	count := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		isModule := strings.HasSuffix(name, ".wasm")
-		isArchive := strings.HasSuffix(name, ".mvplugin")
-		if !isModule && !isArchive {
-			continue
-		}
-		count++
-		if count > MaxPluginFiles {
-			return report, fmt.Errorf("plugin dir: more than %d modules", MaxPluginFiles)
-		}
-		item := VerifyEntry{File: name}
-		info, err := entry.Info()
-		limit := maxModuleBytes
-		if isArchive {
-			limit = MaxPackageArchiveBytes
-		}
-		switch {
-		case err != nil:
-			item.Detail = err.Error()
-		case !IsRegularFileInfo(info) || info.Size() > int64(limit):
-			item.Detail = "not a regular file under the byte cap"
-		default:
-			raw, readErr := ReadBoundedFile(filepath.Join(dir, name), limit)
-			if readErr != nil {
-				item.Detail = readErr.Error()
-			} else if isArchive {
-				pkg, pkgErr := ReadPackage(raw)
-				if pkgErr == nil {
-					pkgErr = CheckArchiveName(name, pkg.Manifest)
-				}
-				switch {
-				case pkgErr != nil:
-					item.Detail = pkgErr.Error()
-				default:
-					item.ID = pkg.Manifest.ID
-					item.OK = true
-				}
-			} else {
-				manifest, manifestErr := LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, ".wasm")+".json"))
-				if manifestErr != nil {
-					item.Detail = manifestErr.Error()
-				} else {
-					item.ID = manifest.ID
-					sum := sha256.Sum256(raw)
-					switch {
-					case manifest.Module != name:
-						item.Detail = "manifest names a different module"
-					case hex.EncodeToString(sum[:]) != manifest.ModuleSHA256:
-						item.Detail = "digest mismatch"
-					default:
-						item.OK = true
-					}
-				}
-			}
-		}
-		if !item.OK && item.Detail == "" {
-			item.Detail = "verification failed"
+	for _, entry := range scanned {
+		item := VerifyEntry{File: entry.name}
+		if entry.err != nil {
+			item.Detail = entry.err.Error()
+		} else {
+			item.ID = entry.manifest.ID
+			item.OK = true
 		}
 		report.OK = report.OK && item.OK
 		report.Modules = append(report.Modules, item)

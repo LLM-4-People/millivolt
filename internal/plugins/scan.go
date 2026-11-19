@@ -1,0 +1,110 @@
+package plugins
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// scannedPlugin is one plugin-directory entry after the shared shape/read
+// chain. err carries the entry's refusal instead of aborting the scan: boot
+// load recovers invalid archives and Verify reports every row, so each caller
+// decides what an entry error means (A1). manifest, module and digest are set
+// only when err is nil; pkg is non-nil for .mvplugin archives and nil for
+// legacy .wasm pairs.
+type scannedPlugin struct {
+	name     string
+	manifest *PluginManifest
+	module   []byte
+	digest   string
+	pkg      *Package
+	err      error
+}
+
+// scanPluginDir is the one enumeration/read owner for the plugin directory:
+// the suffix filter, the module-count cap, the regular-file and byte-cap
+// pre-checks, the bounded read, the package-or-manifest dispatch, the
+// archive-name rule and the digest match. LoadDirWithPolicy, Pin and Verify
+// all read it and keep their distinct policies (load: recovery, pins,
+// duplicate ids, instantiation; pin: signatures and SetPin; verify: report
+// rows). Directory-level failures abort; entry failures travel on the entry.
+func scanPluginDir(dir string) ([]scannedPlugin, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("plugin dir %q: %w", dir, err)
+	}
+	out := make([]scannedPlugin, 0, len(entries))
+	count := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		isModule := strings.HasSuffix(name, ".wasm")
+		isArchive := strings.HasSuffix(name, ".mvplugin")
+		if !isModule && !isArchive {
+			continue
+		}
+		count++
+		if count > MaxPluginFiles {
+			return nil, fmt.Errorf("plugin dir: more than %d modules", MaxPluginFiles)
+		}
+		out = append(out, scanPluginEntry(dir, entry, isArchive))
+	}
+	return out, nil
+}
+
+// scanPluginEntry validates one entry through the shared chain. The digest is
+// the module SHA-256 for a .wasm pair and the whole-archive SHA-256 for a
+// .mvplugin package, the same fact the pins record.
+func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugin {
+	name := entry.Name()
+	scanned := scannedPlugin{name: name}
+	limit := maxModuleBytes
+	if isArchive {
+		limit = MaxPackageArchiveBytes
+	}
+	info, err := entry.Info()
+	switch {
+	case err != nil:
+		scanned.err = err
+		return scanned
+	case !IsRegularFileInfo(info) || info.Size() > int64(limit):
+		scanned.err = fmt.Errorf("not a regular file under the %d byte cap", limit)
+		return scanned
+	}
+	raw, err := ReadBoundedFile(filepath.Join(dir, name), limit)
+	if err != nil {
+		scanned.err = err
+		return scanned
+	}
+	if isArchive {
+		pkg, err := ReadPackage(raw)
+		if err == nil {
+			err = CheckArchiveName(name, pkg.Manifest)
+		}
+		if err != nil {
+			scanned.err = err
+			return scanned
+		}
+		scanned.manifest, scanned.module = pkg.Manifest, pkg.Module
+		scanned.digest, scanned.pkg = pkg.ArchiveSHA256, pkg
+		return scanned
+	}
+	manifest, err := LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, ".wasm")+".json"))
+	if err != nil {
+		scanned.err = err
+		return scanned
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	switch {
+	case manifest.Module != name:
+		scanned.err = fmt.Errorf("manifest names %q", manifest.Module)
+	case digest != manifest.ModuleSHA256:
+		scanned.err = fmt.Errorf("digest mismatch")
+	default:
+		scanned.manifest, scanned.module, scanned.digest = manifest, raw, digest
+	}
+	return scanned
+}
