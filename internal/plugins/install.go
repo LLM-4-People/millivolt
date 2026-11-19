@@ -58,10 +58,10 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 	if pluginDir == "" || lockPath == "" {
 		return InstallReport{}, fmt.Errorf("plugin dir and lock file are required")
 	}
-	if err := requirePlainDir(pluginDir); err != nil {
+	if err := RequirePlainDir(pluginDir); err != nil {
 		return InstallReport{}, err
 	}
-	if err := requirePlainDir(filepath.Dir(lockPath)); err != nil {
+	if err := RequirePlainDir(filepath.Dir(lockPath)); err != nil {
 		return InstallReport{}, err
 	}
 	pkg, err := ReadPackage(raw)
@@ -160,10 +160,10 @@ func Uninstall(pluginDir, lockPath, id string) error {
 	if pluginDir == "" || lockPath == "" {
 		return fmt.Errorf("plugin dir and lock file are required")
 	}
-	if err := requirePlainDir(pluginDir); err != nil {
+	if err := RequirePlainDir(pluginDir); err != nil {
 		return err
 	}
-	if err := requirePlainDir(filepath.Dir(lockPath)); err != nil {
+	if err := RequirePlainDir(filepath.Dir(lockPath)); err != nil {
 		return err
 	}
 
@@ -259,7 +259,10 @@ func loadLocksForInstall(path string) (*Locks, error) {
 	return nil, err
 }
 
-func requirePlainDir(path string) error {
+// RequirePlainDir refuses a path that is not a plain directory: a symlink,
+// a file or a missing entry never passes. The install core and the operator
+// inbox scan share this one check.
+func RequirePlainDir(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err

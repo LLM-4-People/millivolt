@@ -45,6 +45,11 @@ var namespaces = []ReservedNamespace{
 	{Root: "/session", Gated: true, Reserved: true, Live: true},
 	{Root: "/metrics", Gated: true, Reserved: true, Live: true},
 	{Root: "/mcp", Gated: true, Reserved: true, Live: true},
+	// The plugin management plane lives under /admin/plugins; the bare
+	// /plugins namespace is reserved so an encoded-separator look-alike
+	// (/plugins%2Ffoo) gets the gate's reserved-namespace refusal instead of
+	// the inference catch-all (R1-36). No route is registered on it.
+	{Root: "/plugins", Gated: true, Reserved: true, Live: true},
 	// Gated, but registered individually and safe to cache when content-hashed.
 	{Root: "/dash", Gated: true},
 	// Transparent inference: ungated, streamed, never cached.

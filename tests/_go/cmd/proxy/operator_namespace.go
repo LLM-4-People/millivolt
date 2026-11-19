@@ -19,7 +19,7 @@ import (
 // historically read it as one, so the reserved namespace cannot depend on the
 // next hop's reading.
 func TestGatedPathReadsBackslashAsSeparator(t *testing.T) {
-	for _, path := range []string{`/mcp\xyz`, `\admin\pause`, `/session\xyz`, `/metrics\`} {
+	for _, path := range []string{`/mcp\xyz`, `\admin\pause`, `/session\xyz`, `/metrics\`, `/plugins\xyz`} {
 		if !gatedPath(path) {
 			t.Errorf("gatedPath(%q) = false, want true (backslash read as separator)", path)
 		}
@@ -65,6 +65,7 @@ func TestOperatorGateRefusesEncodedNamespaceSeparators(t *testing.T) {
 		"/admin%2fpause", "/session%2fxyz", "/session%5cxyz",
 		"/metrics%2fprometheus", "/metrics/pprof%2fheap",
 		"/dash%2fapp.js",
+		"/plugins%2fxyz", "/plugins%2Fxyz", "/plugins%5cxyz",
 	} {
 		request := httptest.NewRequest(http.MethodPost, "http://proxy.example"+target, nil)
 		request.Header.Set("Authorization", "Bearer "+mcpEndpointToken)
@@ -148,6 +149,10 @@ func TestOperatorNamespaceLookAlikesNeverReachInference(t *testing.T) {
 		"/mcp%2fxyz", "/mcp%2Fxyz", "/mcp%5cxyz", "/admin%2fpause",
 		"/session%2fxyz", "/session%5cxyz",
 		"/metrics%2fprometheus", "/metrics/pprof%2fheap", "/dash%2fapp.js",
+		// The reserved /plugins namespace: encoded-separator look-alikes get
+		// the gate's refusal, and the unregistered subtree answers the
+		// reserved 404 even with a valid Bearer (R1-36).
+		"/plugins%2Ffoo", "/plugins%2ffoo", "/plugins%5Cfoo", "/plugins/foo",
 	} {
 		if status := post(target, mcpEndpointToken); status != http.StatusNotFound {
 			t.Errorf("%s: status = %d, want 404 (the gate's reserved-namespace refusal)", target, status)
@@ -155,6 +160,9 @@ func TestOperatorNamespaceLookAlikesNeverReachInference(t *testing.T) {
 	}
 	if status := post("/mcp%2fxyz", ""); status != http.StatusNotFound {
 		t.Errorf("credential-less look-alike: status = %d, want the reserved-namespace 404", status)
+	}
+	if status := post("/plugins%2Ffoo", ""); status != http.StatusNotFound {
+		t.Errorf("credential-less /plugins look-alike: status = %d, want the reserved-namespace 404", status)
 	}
 	if status := post("/v1/chat%2fcompletions", mcpEndpointToken); status != http.StatusNoContent {
 		t.Errorf("non-namespace encoded path: status = %d, want the catch-all's 204 (preserved)", status)

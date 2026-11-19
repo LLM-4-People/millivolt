@@ -386,8 +386,10 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	}
 	// Install and update commit state to the lock file without hot-swapping
 	// the boot-loaded runtime. Read the committed document here so an explicit
-	// pin cannot overwrite newer install metadata with the boot snapshot.
-	pins, err := LoadLocks(lockPath)
+	// pin cannot overwrite newer install metadata with the boot snapshot. A
+	// missing document is empty committed state: the global pin action works
+	// before the first install creates the file.
+	pins, err := loadLocksForInstall(lockPath)
 	if err != nil {
 		return nil, err
 	}
