@@ -176,6 +176,10 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         "TestInProcess*",
         "TestLive*",
         "TestRegisteredTool*",
+        # The scoped-registration contracts drive real in-memory SDK sessions
+        # (server and client goroutines) for every grant shape, the same
+        # executor the registered-surface tests use.
+        "TestScoped*",
         "TestMCPBoundary*",
         "TestConcurrentAudit*",
         "TestErrorPaths*",

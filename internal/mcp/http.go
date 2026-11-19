@@ -26,8 +26,8 @@ import (
 // JSON schema, which measured about 6.8 MiB and 10 ms per call. The cache
 // holds exactly one credential and one server: a changed credential discards
 // the previous entry, so no server is ever shared across credentials. The
-// credential is used only as the in-memory cache key; it is never logged or
-// persisted.
+// key is the credential plus its capability set, and both are in-memory only;
+// neither is logged or persisted.
 //
 // The SDK's localhost DNS-rebinding check is disabled on purpose. It compares
 // the connection's local address with the request Host, and the documented
@@ -53,10 +53,14 @@ func NewHTTPHandler(build func(*http.Request) *Service) http.Handler {
 }
 
 // credentialServerCache memoizes the SDK server built for one admitted
-// credential. One entry is all the process can have in production (the gate
-// admits a single configured token), and replacing the entry on a changed
-// credential is the invalidation: a different credential can never receive the
-// previous server.
+// credential and capability set. Replacing the entry on a changed key is the
+// invalidation: a different credential or grant can never receive the previous
+// server. One entry is a deliberate simplicity choice, not a capacity claim:
+// the gate admits the full operator token plus the boot-loaded scoped
+// credential set, so alternating callers thrash the entry and each switch
+// pays the full registration cost again (the measured cost above). Correctness
+// holds under any alternation because the key includes the scope set; a wider
+// cache would only amortize that cost and is not added speculatively.
 type credentialServerCache struct {
 	mu         sync.Mutex
 	credential string
