@@ -114,10 +114,10 @@ func validateGuestOutput(raw []byte, manifest *PluginManifest) (*guestOutput, er
 	if len(doc.Panels) > maxDescriptorPanels {
 		return nil, fmt.Errorf("too many panels")
 	}
-	if len(doc.Tools) > 0 && !manifest.allows("declare_tool") {
+	if len(doc.Tools) > 0 && !manifest.allows(capDeclareTool) {
 		return nil, fmt.Errorf("tools declared without the declare_tool capability")
 	}
-	if len(doc.Panels) > 0 && !manifest.allows("declare_ui_panel") {
+	if len(doc.Panels) > 0 && !manifest.allows(capDeclareUIPanel) {
 		return nil, fmt.Errorf("panels declared without the declare_ui_panel capability")
 	}
 	for _, tool := range doc.Tools {

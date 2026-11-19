@@ -38,6 +38,19 @@ var (
 	pluginModulePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+\.wasm$`)
 )
 
+// Capability spellings. PluginCapabilities is the closed set of host imports
+// a module may request, and these named constants are the one spelling each
+// gate reads, so a gate literal cannot drift from the vocabulary (B7). The
+// ABI contract test pins the list to sdk/abi/v1/schema.json.
+const (
+	capLog            = "log"
+	capEmitMetric     = "emit_metric"
+	capReadRecords    = "read:records"
+	capDeclareTool    = "declare_tool"
+	capDeclareUIPanel = "declare_ui_panel"
+	capHTTPFetch      = "http:fetch"
+)
+
 // PluginCapabilities is the closed set of host imports a module may request.
 // Every capability names a real gated effect: read:records gates mv_read_input,
 // declare_tool and declare_ui_panel gate the mv_write_output declarations,
@@ -45,12 +58,12 @@ var (
 // pair. No config-view capability exists: the host never exposes config to
 // guests (R1-9).
 var PluginCapabilities = []string{
-	"log",
-	"emit_metric",
-	"read:records",
-	"declare_tool",
-	"declare_ui_panel",
-	"http:fetch",
+	capLog,
+	capEmitMetric,
+	capReadRecords,
+	capDeclareTool,
+	capDeclareUIPanel,
+	capHTTPFetch,
 }
 
 // PluginManifest is the complete install-time declaration for one module.

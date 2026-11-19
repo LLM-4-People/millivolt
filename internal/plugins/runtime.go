@@ -714,7 +714,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if mod.Memory() == nil {
 			return state.deny()
 		}
-		if code := state.allow("read:records"); code != 0 {
+		if code := state.allow(capReadRecords); code != 0 {
 			return code
 		}
 		total := uint32(len(state.input))
@@ -733,7 +733,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if mod.Memory() == nil || length == 0 || length > maxOutputBytes {
 			return state.deny()
 		}
-		if !state.manifest.allows("declare_tool") && !state.manifest.allows("declare_ui_panel") {
+		if !state.manifest.allows(capDeclareTool) && !state.manifest.allows(capDeclareUIPanel) {
 			return state.deny()
 		}
 		raw, ok := mod.Memory().Read(ptr, length)
@@ -757,7 +757,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if mod.Memory() == nil || length == 0 || length > maxLogBytes {
 			return state.deny()
 		}
-		if code := state.allow("log"); code != 0 {
+		if code := state.allow(capLog); code != 0 {
 			return code
 		}
 		if state.logs >= maxLogsPerCall {
@@ -779,7 +779,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if mod.Memory() == nil || length == 0 || length > maxMetricDocBytes {
 			return state.deny()
 		}
-		if code := state.allow("emit_metric"); code != 0 {
+		if code := state.allow(capEmitMetric); code != 0 {
 			return code
 		}
 		raw, ok := mod.Memory().Read(ptr, length)
@@ -811,7 +811,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if mod.Memory() == nil || length == 0 || length > maxFetchRequestBytes {
 			return state.deny()
 		}
-		if code := state.allow("http:fetch"); code != 0 {
+		if code := state.allow(capHTTPFetch); code != 0 {
 			return code
 		}
 		raw, ok := mod.Memory().Read(ptr, length)
