@@ -291,9 +291,9 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 }
 
 // recoverArchive heals one invalid active archive from its recorded previous
-// archive. The previous package must pass the full verification chain -
-// package shape, install-state identity, signature and version floor -
-// before anything is written. The active file is replaced through the one
+// archive. The previous package must pass the shared stored-package owner
+// (shape, install-state identity, pin, signature and version floor) before
+// anything is written. The active file is replaced through the one
 // atomic rename-over owner, then the lock document commits; a failed lock
 // commit restores the active file, and the previous archive is removed only
 // after the commit, so a crash at any point leaves a recoverable state.
@@ -320,33 +320,22 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 	if err != nil {
 		return nil, err
 	}
-	pkg, err := ReadPackage(prevRaw)
+	pkg, err := verifyStoredPackage(prevRaw, id, state.Previous.stored(), trust, locks)
 	if err != nil {
-		return nil, err
-	}
-	if pkg.Manifest.ID != id || pkg.Manifest.Version != state.Previous.Version ||
-		pkg.ArchiveSHA256 != state.Previous.ArchiveSHA256 {
-		return nil, fmt.Errorf("previous archive does not match install state")
-	}
-	if err := trust.Verify(pkg.Manifest); err != nil {
-		return nil, err
-	}
-	if err := CheckMinMillivolt(pkg.Manifest.MinMillivolt); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("previous archive: %w", err)
 	}
 	currentRaw, currentErr := ReadBoundedFile(filepath.Join(dir, name), MaxPackageArchiveBytes)
 	next := locks.Clone()
 	if err := next.SetPin(name, pkg.ArchiveSHA256); err != nil {
 		return nil, err
 	}
-	if err := next.SetInstall(id, InstallState{
+	if err := next.SetInstall(id, stampInstallState(InstallState{
 		Version:         pkg.Manifest.Version,
 		Archive:         name,
 		Source:          state.Previous.Source,
 		ResolvedVersion: pkg.Manifest.Version,
 		ArchiveSHA256:   pkg.ArchiveSHA256,
-		InstalledAt:     time.Now().UTC().Format(time.RFC3339),
-	}); err != nil {
+	})); err != nil {
 		return nil, err
 	}
 	activePath := filepath.Join(dir, name)

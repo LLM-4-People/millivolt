@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/atomicfile"
 	"github.com/LLM-4-People/millivolt/internal/logging"
@@ -109,14 +108,13 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 	if err := next.SetPin(archiveName, pkg.ArchiveSHA256); err != nil {
 		return InstallReport{}, err
 	}
-	state := InstallState{
+	state := stampInstallState(InstallState{
 		Version:         pkg.Manifest.Version,
 		Archive:         archiveName,
 		Source:          source,
 		ResolvedVersion: pkg.Manifest.Version,
 		ArchiveSHA256:   pkg.ArchiveSHA256,
-		InstalledAt:     time.Now().UTC().Format(time.RFC3339),
-	}
+	})
 	if err := next.SetInstall(id, state); err != nil {
 		return InstallReport{}, err
 	}

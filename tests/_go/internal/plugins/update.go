@@ -216,6 +216,121 @@ func TestUpdateRequiresCapabilityConfirmation(t *testing.T) {
 	}
 }
 
+// TestUpdateRefusesTamperedCurrentArchive is the F1 regression (ported from
+// the security sandbox with neutral fixtures): Update staged the on-disk
+// active archive as the rollback source after an id-only check, so a
+// file-write attacker's tampered bytes polluted the recorded previous digest
+// and the rollback slot. Update now verifies the recorded active archive
+// through the shared stored-package owner before any diff or staging.
+func TestUpdateRefusesTamperedCurrentArchive(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	trust := trustedTestTrust(t, key)
+	src := writeSourceArchive(t, "victim", signedArchiveBytes(t, "victim", "0.1.0", key, "release", capLog))
+	if _, err := InstallFile(src, dir, lockPath, trust, false); err != nil {
+		t.Fatal(err)
+	}
+	originalRaw, err := os.ReadFile(filepath.Join(dir, "victim.mvplugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	committedBefore, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Tamper the active archive: self-consistent, unsigned, different bytes.
+	tamperedCode := fixtureModuleWith([]string{"mv_write_output"},
+		handleBody(callImport(0, 0, len(fixtureResponse))),
+		[]dataChunk{{Offset: 0, Bytes: fixtureResponse}})
+	writeRuntimeArchive(t, dir, "victim", "0.1.0", tamperedCode, []string{capLog}, "", nil)
+	tamperedRaw, err := os.ReadFile(filepath.Join(dir, "victim.mvplugin"))
+	if err != nil || pluginHash(tamperedRaw) == pluginHash(originalRaw) {
+		t.Fatalf("tampered archive must differ: %v", err)
+	}
+
+	next := fetchedArchive(t, "victim", "0.2.0", key, capLog)
+	_, err = Update(context.Background(), UpdateRequest{ID: "victim", Source: "github:owner/repo@0.2.0"}, dir, lockPath, trust, fakeSource{fetched: next})
+	if err == nil || !strings.Contains(err.Error(), "does not match install state") {
+		t.Fatalf("Update accepted a tampered current archive: %v", err)
+	}
+	// Nothing staged or committed: the tampered bytes stay put, no rollback
+	// slot appears, and the lock document keeps the verified original digest.
+	active, err := os.ReadFile(filepath.Join(dir, "victim.mvplugin"))
+	if err != nil || string(active) != string(tamperedRaw) {
+		t.Fatalf("refused update mutated the active archive: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "victim.mvplugin.prev")); !os.IsNotExist(err) {
+		t.Fatalf("refused update staged a rollback archive: %v", err)
+	}
+	committed, err := os.ReadFile(lockPath)
+	if err != nil || string(committed) != string(committedBefore) {
+		t.Fatalf("refused update mutated the lock document: %v", err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, _ := locks.Install("victim")
+	if state.Previous != nil || state.ArchiveSHA256 != pluginHash(originalRaw) {
+		t.Fatalf("refused update polluted the install state: %+v", state)
+	}
+}
+
+// TestUpdateCapabilityDiffUsesVerifiedCurrent is the F1 regression (ported
+// from the security sandbox): the capability-change confirmation was computed
+// against the unverified on-disk current archive, so a tampered manifest
+// declaring the new capability set hid a real addition from the gate. The
+// diff now reads the verified current only.
+func TestUpdateCapabilityDiffUsesVerifiedCurrent(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	trust := trustedTestTrust(t, key)
+	src := writeSourceArchive(t, "victim", signedArchiveBytes(t, "victim", "0.1.0", key, "release", capLog))
+	if _, err := InstallFile(src, dir, lockPath, trust, false); err != nil {
+		t.Fatal(err)
+	}
+	originalRaw, err := os.ReadFile(filepath.Join(dir, "victim.mvplugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Tamper: self-consistent unsigned archive declaring the NEW capability
+	// set, so a diff against it would show no addition.
+	code := fixtureModule()
+	writeRuntimeArchive(t, dir, "victim", "0.1.0", code, []string{capLog, capHTTPFetch}, "", nil)
+	grown := fetchedArchive(t, "victim", "0.2.0", key, capLog, capHTTPFetch)
+	req := UpdateRequest{ID: "victim", Source: "github:owner/repo@0.2.0"}
+	if _, err := Update(context.Background(), req, dir, lockPath, trust, fakeSource{fetched: grown}); err == nil {
+		t.Fatal("Update sailed past the capability gate using a tampered current archive")
+	}
+
+	// Against the TRUE verified current (log only) the same update adds
+	// http:fetch: refused without confirmation, accepted with it.
+	if err := os.WriteFile(filepath.Join(dir, "victim.mvplugin"), originalRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Update(context.Background(), req, dir, lockPath, trust, fakeSource{fetched: grown}); err == nil || !strings.Contains(err.Error(), "capabilities") {
+		t.Fatalf("capability growth against the verified current accepted: %v", err)
+	}
+	req.ConfirmCapabilityChange = true
+	report, err := Update(context.Background(), req, dir, lockPath, trust, fakeSource{fetched: grown})
+	if err != nil {
+		t.Fatalf("confirmed capability growth refused: %v", err)
+	}
+	if len(report.CapabilityChanges.Added) != 1 || report.CapabilityChanges.Added[0] != capHTTPFetch {
+		t.Fatalf("capability changes = %+v, want the verified-current diff", report.CapabilityChanges)
+	}
+}
+
 func TestUpdateDowngradeGuardAndFloor(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

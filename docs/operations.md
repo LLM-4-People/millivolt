@@ -237,8 +237,10 @@ curl -X POST http://127.0.0.1:8080/admin/plugins/install \
 A GitHub source needs `plugin_downloads_enabled` and a configured trust file; the
 inbox needs `plugin_inbox_dir`. Update checks report newer verified candidates
 without mutating files; an update stages one newer release and retains the
-previous archive for rollback. Added capabilities require explicit confirmation
-(`confirm_capability_change`); a downgrade requires `allow_downgrade`.
+verified current archive for rollback. A current archive that no longer matches
+its recorded install state refuses the update. Added capabilities require
+explicit confirmation (`confirm_capability_change`); a downgrade requires
+`allow_downgrade`.
 
 ```sh
 curl -H "Authorization: Bearer $MILLIVOLT_OPERATOR_TOKEN" \

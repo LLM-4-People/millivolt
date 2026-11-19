@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	millivolt "github.com/LLM-4-People/millivolt"
 	"github.com/LLM-4-People/millivolt/internal/atomicfile"
@@ -192,12 +191,13 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	if err != nil {
 		return report, fmt.Errorf("current plugin archive: %w", err)
 	}
-	current, err := ReadPackage(currentRaw)
+	// The current archive is verified against its recorded identity and the
+	// boot policy BEFORE the capability diff and the rollback staging: an
+	// id-only read let a tampered active archive hide capability additions
+	// and pollute the previous digest (F1).
+	current, err := verifyStoredPackage(currentRaw, req.ID, state.stored(), trust, locks)
 	if err != nil {
 		return report, fmt.Errorf("current plugin archive: %w", err)
-	}
-	if current.Manifest.ID != req.ID {
-		return report, fmt.Errorf("active archive id %q does not match %q", current.Manifest.ID, req.ID)
 	}
 	changes := diffCapabilities(current.Manifest.Capabilities, manifest.Capabilities)
 	if len(changes.Added) > 0 && !req.ConfirmCapabilityChange {
@@ -215,20 +215,19 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	if err := next.SetPin(state.Archive, fetched.Package.ArchiveSHA256); err != nil {
 		return report, err
 	}
-	if err := next.SetInstall(req.ID, InstallState{
+	if err := next.SetInstall(req.ID, stampInstallState(InstallState{
 		Version:         manifest.Version,
 		Archive:         state.Archive,
 		Source:          fetched.Source,
 		ResolvedVersion: fetched.ResolvedVersion,
 		ArchiveSHA256:   fetched.Package.ArchiveSHA256,
-		InstalledAt:     time.Now().UTC().Format(time.RFC3339),
 		Previous: &PreviousInstallState{
 			Version:       state.Version,
 			Archive:       previousName,
 			ArchiveSHA256: current.ArchiveSHA256,
 			Source:        state.Source,
 		},
-	}); err != nil {
+	})); err != nil {
 		return report, err
 	}
 
@@ -293,19 +292,9 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	if err != nil {
 		return report, fmt.Errorf("previous archive: %w", err)
 	}
-	prevPkg, err := ReadPackage(prevRaw)
+	prevPkg, err := verifyStoredPackage(prevRaw, id, state.Previous.stored(), trust, locks)
 	if err != nil {
-		return report, err
-	}
-	if prevPkg.Manifest.ID != id || prevPkg.Manifest.Version != state.Previous.Version ||
-		prevPkg.ArchiveSHA256 != state.Previous.ArchiveSHA256 {
-		return report, fmt.Errorf("previous archive does not match install state")
-	}
-	if err := trust.Verify(prevPkg.Manifest); err != nil {
-		return report, err
-	}
-	if err := CheckMinMillivolt(prevPkg.Manifest.MinMillivolt); err != nil {
-		return report, err
+		return report, fmt.Errorf("previous archive: %w", err)
 	}
 
 	activePath := filepath.Join(pluginDir, state.Archive)
@@ -313,18 +302,9 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	if err != nil {
 		return report, fmt.Errorf("active archive: %w", err)
 	}
-	currentPkg, err := ReadPackage(currentRaw)
+	currentPkg, err := verifyStoredPackage(currentRaw, id, state.stored(), trust, locks)
 	if err != nil {
 		return report, fmt.Errorf("active archive: %w", err)
-	}
-	if currentPkg.Manifest.ID != id || currentPkg.ArchiveSHA256 != state.ArchiveSHA256 {
-		return report, fmt.Errorf("active archive does not match install state")
-	}
-	if err := trust.Verify(currentPkg.Manifest); err != nil {
-		return report, err
-	}
-	if err := CheckMinMillivolt(currentPkg.Manifest.MinMillivolt); err != nil {
-		return report, err
 	}
 	signature, err := installSignature(prevPkg.Manifest, trust, true)
 	if err != nil {
@@ -335,20 +315,19 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	if err := next.SetPin(state.Archive, prevPkg.ArchiveSHA256); err != nil {
 		return report, err
 	}
-	if err := next.SetInstall(id, InstallState{
+	if err := next.SetInstall(id, stampInstallState(InstallState{
 		Version:         state.Previous.Version,
 		Archive:         state.Archive,
 		Source:          state.Previous.Source,
 		ResolvedVersion: state.Previous.Version,
 		ArchiveSHA256:   prevPkg.ArchiveSHA256,
-		InstalledAt:     time.Now().UTC().Format(time.RFC3339),
 		Previous: &PreviousInstallState{
 			Version:       state.Version,
 			Archive:       previousArchiveName(id),
 			ArchiveSHA256: currentPkg.ArchiveSHA256,
 			Source:        state.Source,
 		},
-	}); err != nil {
+	})); err != nil {
 		return report, err
 	}
 

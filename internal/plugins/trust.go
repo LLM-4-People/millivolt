@@ -164,6 +164,60 @@ type InstallState struct {
 	Previous        *PreviousInstallState `json:"previous,omitempty"`
 }
 
+// storedArchive is the identity projection of a recorded archive: the fields
+// InstallState and PreviousInstallState share for verification. Projecting both
+// onto one shape lets a single owner verify either side without duplicating the
+// read-match-verify chain (A2).
+type storedArchive struct {
+	version string
+	archive string
+	digest  string
+}
+
+func (s InstallState) stored() storedArchive {
+	return storedArchive{version: s.Version, archive: s.Archive, digest: s.ArchiveSHA256}
+}
+
+func (s *PreviousInstallState) stored() storedArchive {
+	return storedArchive{version: s.Version, archive: s.Archive, digest: s.ArchiveSHA256}
+}
+
+// stampInstallState stamps the one RFC3339 install timestamp. Every mutation
+// that records an InstallState reads this owner, so the format and the UTC
+// clock live in one place beside the type (A2).
+func stampInstallState(s InstallState) InstallState {
+	s.InstalledAt = time.Now().UTC().Format(time.RFC3339)
+	return s
+}
+
+// verifyStoredPackage is the one "verify a recorded archive" owner shared by
+// Update's current side, Rollback's previous and active sides, and boot
+// recovery. It reads the package, matches the recorded id/version/digest,
+// enforces any committed pin, then verifies the signature and the version
+// floor. Reading the on-disk bytes through this owner (rather than an id-only
+// check) is what closes the capability-confirmation bypass and the rollback
+// pollution: a tampered active archive can never be staged as a rollback
+// source or diffed for capability changes (F1, A2).
+func verifyStoredPackage(raw []byte, id string, rec storedArchive, trust *Trust, locks *Locks) (*Package, error) {
+	pkg, err := ReadPackage(raw)
+	if err != nil {
+		return nil, err
+	}
+	if pkg.Manifest.ID != id || pkg.Manifest.Version != rec.version || pkg.ArchiveSHA256 != rec.digest {
+		return nil, fmt.Errorf("archive does not match install state")
+	}
+	if err := locks.Check(rec.archive, pkg.ArchiveSHA256); err != nil {
+		return nil, err
+	}
+	if err := trust.Verify(pkg.Manifest); err != nil {
+		return nil, err
+	}
+	if err := CheckMinMillivolt(pkg.Manifest.MinMillivolt); err != nil {
+		return nil, err
+	}
+	return pkg, nil
+}
+
 // Locks is a filename→digest pin set plus bounded install metadata. A missing
 // pin means unpinned; a present pin must match the archive or module exactly.
 type Locks struct {
