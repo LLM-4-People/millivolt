@@ -1113,6 +1113,26 @@ class PublishedContracts(unittest.TestCase):
         self.assertNotIn("dashboard and inference share the operator boundary", landing)
         self.assertNotIn("dashboard and the inference listener", landing)
 
+    def test_security_oauth_residual_names_the_real_mechanism(self):
+        """The OAuth-rotation residual states the real fetch mechanism: the
+        captured value goes to the request's own provider host with no
+        freshness check, the provider rejects a stale key, and the guest sees
+        the provider's status and body or a pre-response transport class,
+        never a refreshed credential (R2-C29). The garbled fail-open wording
+        must not return."""
+        security = re.sub(r"\s+", " ", self.read("SECURITY.md"))
+        for phrase in (
+            "the host forwards the captured value to the request's own provider host",
+            "no freshness check",
+            "a stale key is rejected by the provider",
+            "The guest sees the provider's status and body",
+            "a static transport error class only when the request failed before an HTTP response was received",
+            "never a refreshed credential",
+        ):
+            self.assertIn(phrase, security)
+        self.assertNotIn("fails the fetch fail-open", security)
+        self.assertNotIn("the guest sees an error class", security)
+
     def test_dashboard_copy_keeps_global_totals_global(self):
         # The KPI band stays global while explorer cards, timelines and the
         # request log follow the selected scope. Both first-read surfaces must

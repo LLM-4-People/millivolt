@@ -130,8 +130,11 @@ guest never supplies HTML, CSS or JavaScript.
   the destination host's own logs. That is the operator's explicit choice when
   declaring the value and the URL shape.
 - The request credential is captured when the event is enqueued. An OAuth token
-  rotated mid-request is not reflected in the carrier, so a stale key fails the
-  fetch fail-open; the guest sees an error class, not a refreshed credential.
+  rotated mid-request is not reflected in the carrier: the host forwards the
+  captured value to the request's own provider host with no freshness check, and
+  a stale key is rejected by the provider. The guest sees the provider's status
+  and body, or a static transport error class only when the request failed before
+  an HTTP response was received, never a refreshed credential.
 - Boot fail-closed couples availability to plugin bytes: an invalid active
   archive with no verified previous archive fails boot. `plugin_boot_recovery`
   (default on) is the operator's recovery toggle; setting it false fails boot
