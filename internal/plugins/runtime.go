@@ -735,6 +735,22 @@ func currentState(ctx context.Context) *hostState {
 	return state
 }
 
+// writeTotal is the one total-size write contract shared by mv_read_input
+// and mv_http_fetch_response: the return value is the total available byte
+// count, and the host writes only when the guest's buffer fits the whole
+// document. A larger return than the supplied capacity tells the guest the
+// required size instead of silently truncating JSON into its memory (R1-32).
+// hostDenied is the only sentinel above any realistic document size.
+func writeTotal(mod api.Module, state *hostState, ptr, capacity uint32, data []byte) uint32 {
+	total := uint32(len(data))
+	if total > 0 && capacity >= total {
+		if !mod.Memory().Write(ptr, data) {
+			return state.deny()
+		}
+	}
+	return total
+}
+
 // registerHostFunctions exports the ABI v1 host imports. Every data channel
 // is gated by the manifest capability that names it; a refusal is counted,
 // never a silent no-op success (R1-9). The dead PR imports mv_read_record,
@@ -742,12 +758,6 @@ func currentState(ctx context.Context) *hostState {
 // declarations flow only through mv_write_output, and no config view exists.
 func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtime) (api.Module, error) {
 	builder := rt.NewHostModuleBuilder("env")
-	// readInput and fetchResponse share one size contract: the return value
-	// is the total available byte count. The host writes only when the
-	// guest's buffer fits the whole document; a larger return than the
-	// supplied capacity tells the guest the required size instead of
-	// silently truncating JSON into its memory (R1-32). hostDenied is the
-	// only sentinel above any realistic document size.
 	readInput := func(ctx context.Context, mod api.Module, ptr, capacity uint32) uint32 {
 		state := currentState(ctx)
 		if state == nil {
@@ -759,13 +769,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if code := state.allow(capReadRecords); code != 0 {
 			return code
 		}
-		total := uint32(len(state.input))
-		if total > 0 && capacity >= total {
-			if !mod.Memory().Write(ptr, state.input) {
-				return state.deny()
-			}
-		}
-		return total
+		return writeTotal(mod, state, ptr, capacity, state.input)
 	}
 	writeOutput := func(ctx context.Context, mod api.Module, ptr, length uint32) uint32 {
 		state := currentState(ctx)
@@ -876,13 +880,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if mod.Memory() == nil || len(state.httpResponse) == 0 {
 			return state.deny()
 		}
-		total := uint32(len(state.httpResponse))
-		if capacity >= total {
-			if !mod.Memory().Write(ptr, state.httpResponse) {
-				return state.deny()
-			}
-		}
-		return total
+		return writeTotal(mod, state, ptr, capacity, state.httpResponse)
 	}
 	builder.NewFunctionBuilder().WithFunc(readInput).Export("mv_read_input")
 	builder.NewFunctionBuilder().WithFunc(writeOutput).Export("mv_write_output")
