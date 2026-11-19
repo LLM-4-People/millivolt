@@ -216,6 +216,16 @@ func TestDashboardRouteLiteralsMatchGoRegistry(t *testing.T) {
 	allowed := map[string]bool{
 		"/metrics/export":      true,
 		"/metrics/live/stream": true,
+		// The plugin management plane is registered by cmd/proxy (handlePlugins
+		// and the install/uninstall/update/rollback/updates-check handlers). Like
+		// the delivery endpoints these are dashboard-only operator routes: no MCP
+		// tool calls them, so they have no mcp.Route constant.
+		"/admin/plugins":               true,
+		"/admin/plugins/install":       true,
+		"/admin/plugins/uninstall":     true,
+		"/admin/plugins/updates/check": true,
+		"/admin/plugins/update":        true,
+		"/admin/plugins/rollback":      true,
 	}
 	for _, route := range []mcp.Route{
 		mcp.RouteQuery, mcp.RouteExplorer, mcp.RouteChart, mcp.RouteLog,

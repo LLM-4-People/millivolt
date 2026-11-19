@@ -275,6 +275,13 @@ const operatorState = {
   pause: { revision: 0, busy: false, valid: st => st?.ok === true && Array.isArray(st.holds), apply: applyPauseState },
   debug: { revision: 0, busy: false, valid: st => st?.ok === true && Array.isArray(st.sessions), apply: applyDebugState },
   throttle: { revision: 0, busy: false, valid: st => st?.ok === true && Array.isArray(st.throttles), apply: applyThrottleState },
+  // The plugins gate validates the management status document (GET /admin/plugins
+  // and the bootstrap Plugins section). apply delegates to plugins.js, which
+  // loads after this module; the arrow resolves it at call time. Mutation
+  // reports are not status documents, so they fail this shape check and their
+  // receipt is rendered by the mutation callback instead. Kept on one line like
+  // its siblings so the registry mirror reads only the kind key.
+  plugins: { revision: 0, busy: false, valid: st => !!st && !!st.status && typeof st.status.enabled === 'boolean' && Array.isArray(st.status.modules), apply: (st, revision) => applyPluginState(st, revision) },
 };
 document.addEventListener('click', e => {
   const button = e.target.closest('[data-operator]');
@@ -320,7 +327,7 @@ function resyncOperatorSurfaces(kind) {
 // operatorNoun is the console's own word for a kind. The wire route is
 // throttle/pause/debug; the operator reads limit/hold/capture and never sees
 // the route name anywhere else, so a failure must not answer in it.
-const OPERATOR_NOUNS = { throttle: 'limit', pause: 'hold', debug: 'capture' };
+const OPERATOR_NOUNS = { throttle: 'limit', pause: 'hold', debug: 'capture', plugins: 'plugin' };
 function operatorNoun(kind) { return OPERATOR_NOUNS[kind] || kind; }
 
 async function mutateOperator(kind, body, after) {

@@ -1249,6 +1249,9 @@ function applyBootstrapState(p, revisions = captureOperatorRevisions()) {
   if (p.debug) applyDebugState(p.debug, revisions.debug);
   applyRestartState(p.restart);
   applyStormState(p.storm);
+  // The plugin management document rides the same bootstrap; apply it through
+  // the shared plugins gate (revision/busy) and its signature-gated renderer.
+  if (p.plugins && typeof applyPluginState === 'function') applyPluginState(p.plugins, revisions.plugins);
   if (p.storage && typeof p.storage.enabled === 'boolean' && isCount(p.storage.dropped)) {
     storageState = p.storage;
     refreshFooterState();
