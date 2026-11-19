@@ -275,6 +275,80 @@ func TestBootRecoveryRefusesFutureFloorPrev(t *testing.T) {
 	}
 }
 
+// TestBootRecoveryCleanupFailureIsAWarning is the GAP9 failure-injection
+// row for the post-commit cleanup policy (R1-35): once the recovery has
+// committed, a failed removal of the previous archive is a logged warning,
+// never a mutation error. The injection is deterministic and non-root: the
+// plugin dir is read-only, the active archive is a symlink into a writable
+// sibling (the atomic write resolves it), and the lock document lives in
+// that sibling, so the commit succeeds while the cleanup's os.Remove of the
+// regular previous file inside the read-only dir fails with EACCES.
+func TestBootRecoveryCleanupFailureIsAWarning(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission-based cleanup failure injection requires a non-root user")
+	}
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	dir, lockPath, trust, prevRaw, activeRaw := recoveryFixture(t)
+	writable := t.TempDir()
+	// Move the corrupted active bytes behind a symlink and relocate the lock
+	// document, so every commit write lands in the writable sibling.
+	if err := os.WriteFile(filepath.Join(writable, "fixture.mvplugin"), activeRaw[:len(activeRaw)-10], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "fixture.mvplugin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(writable, "fixture.mvplugin"), filepath.Join(dir, "fixture.mvplugin")); err != nil {
+		t.Fatal(err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writableLock := filepath.Join(writable, "plugins.lock.json")
+	if err := locks.Save(writableLock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	r := newTestRuntime(t)
+	r.SetLockPath(writableLock)
+	r.SetBootRecovery(true)
+	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
+		t.Fatalf("committed recovery turned the cleanup failure into an error: %v", err)
+	}
+	if !strings.Contains(logs.String(), "recovered fixture.mvplugin") {
+		t.Fatalf("recovery was not logged: %q", logs.String())
+	}
+	if !strings.Contains(logs.String(), "removing the previous archive failed") {
+		t.Fatalf("cleanup failure was not logged as a warning: %q", logs.String())
+	}
+	// The mutation committed: the healed bytes, the new pin and the recovery
+	// event all landed, and the previous file survived the failed removal.
+	healed, err := os.ReadFile(filepath.Join(writable, "fixture.mvplugin"))
+	if err != nil || string(healed) != string(prevRaw) {
+		t.Fatalf("active archive was not healed: %v", err)
+	}
+	survived, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil || string(survived) != string(prevRaw) {
+		t.Fatalf("previous archive did not survive the failed cleanup: %v", err)
+	}
+	committed, err := LoadLocks(writableLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := committed.Check("fixture.mvplugin", pluginHash(prevRaw)); err != nil {
+		t.Fatalf("recovery did not commit the new pin: %v", err)
+	}
+	if recoveries := r.Status().Recoveries; len(recoveries) != 1 || recoveries[0].ID != "fixture" {
+		t.Fatalf("status recoveries = %+v, want the committed recovery", recoveries)
+	}
+}
+
 // TestBootRecoveryRequiresLockFile proves recovery never invents state: with
 // no configured lock file the invalid archive fails boot.
 func TestBootRecoveryRequiresLockFile(t *testing.T) {
