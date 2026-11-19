@@ -188,8 +188,8 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # the mutation fence serializes install/update/pin check-and-commit. The
     # concurrent publish, mutation-race and presence regressions and the
     # Close-versus-publish choreography exercise those primitives; manifest,
-    # trust, fetch-boundary and status tables are single-goroutine and run
-    # plain.
+    # trust and status tables are single-goroutine and run plain, as do the
+    # fetch-boundary tables except the log-capture regression named below.
     f"{MODULE}/internal/plugins": (
         "*Concurrent*",
         "*Serializ*",
