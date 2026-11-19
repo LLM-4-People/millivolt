@@ -182,9 +182,11 @@ func (r *Runtime) SetHTTPAllowHosts(hosts []string) {
 }
 
 // SetBootRecovery wires plugin_boot_recovery before modules are loaded.
-// True (the default) lets boot heal an invalid active archive from a fully
-// verified previous archive, logged prominently and surfaced in status.
-// False fails boot closed so the operator can inspect the tampered file.
+// True lets boot heal an invalid active archive from a fully verified
+// previous archive, logged prominently and surfaced in status. False fails
+// boot closed so the operator can inspect the tampered file. NewRuntime
+// defaults to closed: the operator default lives only in config.Default and
+// reaches the runtime through this setter (A7).
 func (r *Runtime) SetBootRecovery(enabled bool) {
 	if r != nil {
 		r.bootRecovery = enabled
@@ -206,7 +208,7 @@ func NewRuntime(ctx context.Context) (*Runtime, error) {
 		_ = r.Close(ctx)
 		return nil, err
 	}
-	out := &Runtime{rt: r, httpAllowHosts: map[string]struct{}{}, bootRecovery: true}
+	out := &Runtime{rt: r, httpAllowHosts: map[string]struct{}{}}
 	host, err := registerHostFunctions(ctx, r, out)
 	if err != nil {
 		_ = r.Close(ctx)

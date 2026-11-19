@@ -66,6 +66,33 @@ func recoveryFixture(t *testing.T) (dir, lockPath string, trust *Trust, prevRaw,
 	return dir, lockPath, trust, prevRaw, activeRaw
 }
 
+// TestNewRuntimeBootRecoveryDefaultsClosed is the A7 regression: NewRuntime
+// hard-coded bootRecovery=true, a consumer fallback default beside the
+// config owner. An unwired runtime must fail boot closed on an invalid
+// archive; only the config default (plugin_boot_recovery, wired through
+// SetBootRecovery) may open the healing path.
+func TestNewRuntimeBootRecoveryDefaultsClosed(t *testing.T) {
+	dir, lockPath, trust, prevRaw, activeRaw := recoveryFixture(t)
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
+	if err == nil || !strings.Contains(err.Error(), "plugin_boot_recovery") {
+		t.Fatalf("unwired runtime boot = %v, want the fail-closed default", err)
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(activeRaw[:len(activeRaw)-10]) {
+		t.Fatal("the closed default mutated the active archive")
+	}
+	prev, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil || string(prev) != string(prevRaw) {
+		t.Fatal("the closed default mutated the previous archive")
+	}
+}
+
 // TestBootRecoveryHealsFromVerifiedPrev is the enabled arm of
 // plugin_boot_recovery: boot heals the invalid active archive from the fully
 // verified previous archive, logs it prominently, surfaces it in status,
@@ -79,6 +106,7 @@ func TestBootRecoveryHealsFromVerifiedPrev(t *testing.T) {
 	}
 	r := newTestRuntime(t)
 	r.SetLockPath(lockPath)
+	r.SetBootRecovery(true)
 	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
 		t.Fatalf("boot recovery failed: %v", err)
 	}
@@ -114,6 +142,7 @@ func TestBootRecoveryHealsFromVerifiedPrev(t *testing.T) {
 	// A second boot loads the healed archive normally, with no new recovery.
 	r2 := newTestRuntime(t)
 	r2.SetLockPath(lockPath)
+	r2.SetBootRecovery(true)
 	if err := r2.LoadDirWithPolicy(context.Background(), dir, trust, committed); err != nil {
 		t.Fatalf("second boot after recovery: %v", err)
 	}
@@ -187,6 +216,7 @@ func TestBootRecoveryRequiresVerifiedPrev(t *testing.T) {
 	}
 	r := newTestRuntime(t)
 	r.SetLockPath(lockPath)
+	r.SetBootRecovery(true)
 	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
 	if err == nil || !strings.Contains(err.Error(), "recovery failed") {
 		t.Fatalf("unsigned previous archive boot = %v, want the verification refusal", err)
@@ -202,6 +232,7 @@ func TestBootRecoveryRequiresLockFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newTestRuntime(t)
+	r.SetBootRecovery(true)
 	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
 	if err == nil || !strings.Contains(err.Error(), "recovery requires a configured lock file") {
 		t.Fatalf("recovery without a lock path = %v, want the refusal", err)
