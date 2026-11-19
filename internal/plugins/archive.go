@@ -80,9 +80,6 @@ func ReadPackage(raw []byte) (*Package, error) {
 	files := make(map[string]*zip.File, maxPackageEntries)
 	entries := make([]string, 0, maxPackageEntries)
 	for _, file := range reader.File {
-		if len(entries) == maxPackageEntries {
-			return nil, fmt.Errorf("plugin package: more than %d entries", maxPackageEntries)
-		}
 		if err := validatePackageEntry(file.Name); err != nil {
 			return nil, err
 		}
