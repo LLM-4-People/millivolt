@@ -160,7 +160,6 @@ type Runtime struct {
 	seq            atomic.Uint64
 	last           atomic.Value // *outputDocument
 	trust          *Trust
-	locks          *Locks
 	lockPath       string
 	httpAllowHosts map[string]struct{}
 	bootRecovery   bool
@@ -233,7 +232,6 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 		return fmt.Errorf("nil plugin runtime")
 	}
 	r.trust = trust
-	r.locks = locks
 	if dir == "" {
 		return nil
 	}
@@ -356,7 +354,6 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 		logging.Printf("", "plugins: recovered %s but removing the previous archive failed: %v", name, err)
 	}
 	*locks = *next
-	r.locks = locks
 	logging.Printf("", "plugins: recovered %s from verified previous archive %s (version %s); the active archive was invalid",
 		name, state.Previous.Archive, pkg.Manifest.Version)
 	r.mu.Lock()
@@ -402,7 +399,6 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	if err := pins.Save(lockPath); err != nil {
 		return nil, err
 	}
-	r.locks = pins
 	return pinned, nil
 }
 
