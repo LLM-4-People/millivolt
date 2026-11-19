@@ -59,7 +59,7 @@ func TestStatusDenialsArePerInstance(t *testing.T) {
 	bad := []byte(`{"panels":`)
 	dir := t.TempDir()
 	deniedCode := fixtureModuleWith([]string{"mv_write_output"},
-		handleBody(callImport(0, 0, len(bad))), []dataChunk{{0, bad}})
+		handleBody(callImport(0, 0, len(bad))), []dataChunk{{Offset: 0, Bytes: bad}})
 	writePlugin(t, dir, "denied", deniedCode, []string{"declare_ui_panel"})
 	writePlugin(t, dir, "quiet", fixtureModule(), []string{"declare_ui_panel"})
 	r := newTestRuntime(t)

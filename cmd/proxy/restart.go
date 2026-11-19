@@ -43,7 +43,9 @@ import (
 //  5. handoff - the fresh binary is spawned with the dup()ed socket as fd 3;
 //     it bypasses claimPort (which would exe-identity-match and SIGTERM this
 //     still-draining parent), boots fully, signals readiness on fd 4, and
-//     serves the queued + new connections. The old process then exits.
+//     serves the queued + new connections. The old process then runs the
+//     shared process drain (plugin guests receive mv_shutdown, the store
+//     handle closes) and exits.
 //
 // A failure after the commit point kills the child and resumes serving on the
 // dup()ed socket (the store was only flushed, never closed, so metrics stay
@@ -527,6 +529,22 @@ func (rs *restarter) run() {
 
 	logging.Printf("", "restart: handed off to pid %d; old process (pid %d) exiting", cmd.Process.Pid, rs.pid)
 	os.Remove(bin) // os.Exit skips defers; keep /tmp clean (safe: the child runs from its own inode)
+	handoffExit()
+}
+
+// handoffExit is the successful handoff's exit. It runs the same process
+// drain every other exit path runs - processDrain, the drainStore closure
+// main installs - so there is one shutdown path, not a second choreography:
+// the plugin fan-out refuses new enqueues, cancels its drain, accounts the
+// queued events and closes the runtime under its budget (guests receive
+// mv_shutdown), and the store handle closes cleanly after the handoff flush
+// already made everything durable and the child signalled readiness. A bare
+// os.Exit here skipped all of it, so guests never received mv_shutdown on a
+// UI-triggered restart. os.Exit skips defers, so the drain must be explicit.
+func handoffExit() {
+	if processDrain != nil {
+		processDrain()
+	}
 	os.Exit(0)
 }
 

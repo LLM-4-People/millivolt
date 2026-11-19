@@ -424,7 +424,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			name:         "mv_log without log",
 			imports:      []string{"mv_log"},
 			capabilities: []string{"emit_metric"},
-			chunks:       []dataChunk{{0, []byte("denied log line")}},
+			chunks:       []dataChunk{{Offset: 0, Bytes: []byte("denied log line")}},
 			calls:        [][]byte{callImport(0, 0, len("denied log line"))},
 			wantDenials:  1,
 			checkEffect: func(t *testing.T, _ *Runtime, logs *syncLogBuffer) {
@@ -437,7 +437,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			name:         "mv_emit_metric without emit_metric",
 			imports:      []string{"mv_emit_metric"},
 			capabilities: []string{"log"},
-			chunks:       []dataChunk{{0, metricDoc}},
+			chunks:       []dataChunk{{Offset: 0, Bytes: metricDoc}},
 			calls:        [][]byte{callImport(0, 0, len(metricDoc))},
 			wantDenials:  1,
 			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
@@ -450,7 +450,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			name:         "fetch pair without http:fetch",
 			imports:      []string{"mv_http_fetch_request", "mv_http_fetch_response"},
 			capabilities: []string{"log"},
-			chunks:       []dataChunk{{0, fetchDoc}},
+			chunks:       []dataChunk{{Offset: 0, Bytes: fetchDoc}},
 			calls: [][]byte{
 				callImport(0, 0, len(fetchDoc)),
 				callImport(1, guestBufferOffset, 8192),
@@ -472,7 +472,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			name:         "mv_write_output without declare capabilities",
 			imports:      []string{"mv_write_output"},
 			capabilities: []string{"log"},
-			chunks:       []dataChunk{{0, fixtureResponse}},
+			chunks:       []dataChunk{{Offset: 0, Bytes: fixtureResponse}},
 			calls:        [][]byte{callImport(0, 0, len(fixtureResponse))},
 			wantDenials:  1,
 			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
@@ -488,7 +488,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			name:         "tools without declare_tool",
 			imports:      []string{"mv_write_output"},
 			capabilities: []string{"declare_ui_panel"},
-			chunks:       []dataChunk{{0, []byte(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`)}},
+			chunks:       []dataChunk{{Offset: 0, Bytes: []byte(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`)}},
 			calls:        [][]byte{callImport(0, 0, len(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`))},
 			wantDenials:  1,
 			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
@@ -501,7 +501,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			name:         "panels without declare_ui_panel",
 			imports:      []string{"mv_write_output"},
 			capabilities: []string{"declare_tool"},
-			chunks:       []dataChunk{{0, fixtureResponse}},
+			chunks:       []dataChunk{{Offset: 0, Bytes: fixtureResponse}},
 			calls:        [][]byte{callImport(0, 0, len(fixtureResponse))},
 			wantDenials:  1,
 			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
@@ -570,7 +570,7 @@ func TestRuntimeLogAndMetricEffects(t *testing.T) {
 	dir := t.TempDir()
 	code := fixtureModuleWith([]string{"mv_log", "mv_emit_metric"},
 		handleBody(callImport(0, 0, len(line)), callImport(1, 256, len(metricDoc))),
-		[]dataChunk{{0, line}, {256, metricDoc}})
+		[]dataChunk{{Offset: 0, Bytes: line}, {Offset: 256, Bytes: metricDoc}})
 	writePlugin(t, dir, "fixture", code, []string{"log", "emit_metric"})
 	r := newTestRuntime(t)
 	if err := r.LoadDir(context.Background(), dir); err != nil {
@@ -590,7 +590,7 @@ func TestRuntimeLogAndMetricEffects(t *testing.T) {
 	// A second observation under the same name replaces the value.
 	metricDoc2 := []byte(`{"name":"fixture.metric","value":2}`)
 	code2 := fixtureModuleWith([]string{"mv_emit_metric"},
-		handleBody(callImport(0, 0, len(metricDoc2))), []dataChunk{{0, metricDoc2}})
+		handleBody(callImport(0, 0, len(metricDoc2))), []dataChunk{{Offset: 0, Bytes: metricDoc2}})
 	dir2 := t.TempDir()
 	writePlugin(t, dir2, "fixture", code2, []string{"emit_metric"})
 	r2 := newTestRuntime(t)
@@ -612,7 +612,7 @@ func TestRuntimeLogFloodIsBounded(t *testing.T) {
 		calls = append(calls, callImport(0, 0, len(line)))
 	}
 	dir := t.TempDir()
-	code := fixtureModuleWith([]string{"mv_log"}, handleBody(calls...), []dataChunk{{0, line}})
+	code := fixtureModuleWith([]string{"mv_log"}, handleBody(calls...), []dataChunk{{Offset: 0, Bytes: line}})
 	writePlugin(t, dir, "fixture", code, []string{"log"})
 	r := newTestRuntime(t)
 	if err := r.LoadDir(context.Background(), dir); err != nil {
@@ -643,7 +643,7 @@ func TestRuntimeMetricBounds(t *testing.T) {
 			dir := t.TempDir()
 			doc := []byte(tc.doc)
 			code := fixtureModuleWith([]string{"mv_emit_metric"},
-				handleBody(callImport(0, 0, len(doc))), []dataChunk{{0, doc}})
+				handleBody(callImport(0, 0, len(doc))), []dataChunk{{Offset: 0, Bytes: doc}})
 			writePlugin(t, dir, "fixture", code, []string{"emit_metric"})
 			r := newTestRuntime(t)
 			if err := r.LoadDir(context.Background(), dir); err != nil {
@@ -666,7 +666,7 @@ func TestRuntimeMetricNameCapIsBounded(t *testing.T) {
 	for i := 0; i <= maxPluginMetrics; i++ {
 		doc := []byte(fmt.Sprintf(`{"name":"m%02d","value":1}`, i))
 		offset := i * 48
-		chunks = append(chunks, dataChunk{offset, doc})
+		chunks = append(chunks, dataChunk{Offset: offset, Bytes: doc})
 		calls = append(calls, callImport(0, offset, len(doc)))
 	}
 	dir := t.TempDir()
@@ -690,7 +690,7 @@ func TestRuntimeMalformedOutputIsCountedAndLogged(t *testing.T) {
 	bad := []byte(`{"panels":`)
 	dir := t.TempDir()
 	code := fixtureModuleWith([]string{"mv_write_output"},
-		handleBody(callImport(0, 0, len(bad))), []dataChunk{{0, bad}})
+		handleBody(callImport(0, 0, len(bad))), []dataChunk{{Offset: 0, Bytes: bad}})
 	writePlugin(t, dir, "fixture", code, []string{"declare_ui_panel"})
 	r := newTestRuntime(t)
 	if err := r.LoadDir(context.Background(), dir); err != nil {
@@ -745,7 +745,7 @@ func TestRuntimeFetchSizeContract(t *testing.T) {
 			callImport(0, 0, len(doc)),
 			callImport(1, guestBufferOffset, 1),
 			callImport(1, guestBufferOffset, 16384),
-		), []dataChunk{{0, doc}})
+		), []dataChunk{{Offset: 0, Bytes: doc}})
 	writePlugin(t, dir, "fixture", code, []string{"http:fetch"})
 	r := newTestRuntime(t)
 	r.SetHTTPAllowHosts([]string{strings.TrimPrefix(server.URL, "https://")})
@@ -792,7 +792,7 @@ func TestRuntimeMultiPluginFanOutAndCredentialIsolation(t *testing.T) {
 		doc := []byte(fmt.Sprintf(`{"url":%q,"credential_id":%q,"credential_header":"Cookie"}`, server.URL+"/"+id, id))
 		code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
 			handleBody(callImport(0, 0, len(doc)), callImport(1, guestBufferOffset, 8192)),
-			[]dataChunk{{0, doc}})
+			[]dataChunk{{Offset: 0, Bytes: doc}})
 		writePlugin(t, dir, id, code, []string{"http:fetch"})
 	}
 	r := newTestRuntime(t)
@@ -872,7 +872,7 @@ func TestRuntimeRequestCredentialHostBinding(t *testing.T) {
 	dir := t.TempDir()
 	code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
 		handleBody(callImport(0, 0, len(doc)), callImport(1, guestBufferOffset, 8192)),
-		[]dataChunk{{0, doc}})
+		[]dataChunk{{Offset: 0, Bytes: doc}})
 	writePlugin(t, dir, "fixture", code, []string{"http:fetch"})
 	r := newTestRuntime(t)
 	r.SetHTTPAllowHosts([]string{host})
@@ -894,7 +894,7 @@ func TestRuntimeRequestCredentialHostBinding(t *testing.T) {
 	doc2 := []byte(fmt.Sprintf(`{"url":%q,"credential_id":"request"}`, other.URL+"/steal"))
 	code2 := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
 		handleBody(callImport(0, 0, len(doc2)), callImport(1, guestBufferOffset, 8192)),
-		[]dataChunk{{0, doc2}})
+		[]dataChunk{{Offset: 0, Bytes: doc2}})
 	dir2 := t.TempDir()
 	writePlugin(t, dir2, "fixture", code2, []string{"http:fetch"})
 	r2 := newTestRuntime(t)
@@ -930,7 +930,7 @@ func TestRuntimeCredentialEnvLookup(t *testing.T) {
 	dir := t.TempDir()
 	code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
 		handleBody(callImport(0, 0, len(doc)), callImport(1, guestBufferOffset, 8192)),
-		[]dataChunk{{0, doc}})
+		[]dataChunk{{Offset: 0, Bytes: doc}})
 	writePlugin(t, dir, "fixture", code, []string{"http:fetch"})
 	r := newTestRuntime(t)
 	r.SetHTTPAllowHosts([]string{strings.TrimPrefix(server.URL, "https://")})
