@@ -241,10 +241,10 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	// no live file is removed before its replacement lands (R1-13). A crash
 	// before the lock commit leaves the old pin in force: boot either loads
 	// the intact old archive or fails closed on the digest mismatch.
-	if err := atomicfile.WriteFile(previousPath, currentRaw, 0o600); err != nil {
+	if err := atomicfile.WriteFileNoFollow(previousPath, currentRaw, 0o600); err != nil {
 		return report, err
 	}
-	if err := atomicfile.WriteFile(activePath, fetched.Raw, 0o600); err != nil {
+	if err := atomicfile.WriteFileNoFollow(activePath, fetched.Raw, 0o600); err != nil {
 		return report, commitFailure(err, restoreArchive(previousPath, oldPrev, hadPrev))
 	}
 	if err := next.Save(lockPath); err != nil {
@@ -339,10 +339,10 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	// bytes), then the lock document. A failed lock commit restores both
 	// files and surfaces every restore failure. The previous archive is kept
 	// after the commit: it is the roll-forward source, not debris.
-	if err := atomicfile.WriteFile(activePath, prevRaw, 0o600); err != nil {
+	if err := atomicfile.WriteFileNoFollow(activePath, prevRaw, 0o600); err != nil {
 		return report, err
 	}
-	if err := atomicfile.WriteFile(prevPath, currentRaw, 0o600); err != nil {
+	if err := atomicfile.WriteFileNoFollow(prevPath, currentRaw, 0o600); err != nil {
 		return report, commitFailure(err, restoreArchive(activePath, currentRaw, true))
 	}
 	if err := next.Save(lockPath); err != nil {

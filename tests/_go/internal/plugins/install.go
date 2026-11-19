@@ -233,12 +233,14 @@ func TestInstallFileRejectsSymlinkSourceAndStalePrevious(t *testing.T) {
 // (os.CreateTemp plus os.Rename) and cleanup (os.Remove) both need write
 // permission on the same pluginDir, so no permission setup can let staging
 // succeed while cleanup fails, and no deterministic step between them flips
-// that permission. installFilePresent Lstat-refuses symlinks, so the
-// read-only-dir plus symlink trick TestBootRecoveryCleanupFailureIsAWarning
-// uses does not transfer; ENOTEMPTY/EBUSY shapes need a mid-call race or
-// root. The policy itself is regression-covered through the shared
-// cleanupAfterCommit owner by TestBootRecoveryCleanupFailureIsAWarning, and
-// TestPostCommitCleanupHasOneOwner pins both cleanup sites to that owner.
+// that permission. installFilePresent Lstat-refuses symlinks, and the
+// no-follow archive rename-over (R3-C1) closed the read-only-dir plus
+// symlink trick the recovery injection used to rely on; ENOTEMPTY/EBUSY
+// shapes at this call site need a mid-call race or root. The policy itself
+// is regression-covered through the shared cleanupAfterCommit owner by
+// TestBootRecoveryCleanupFailureIsAWarning (an ENOTEMPTY leftover injected
+// at the owner), and TestPostCommitCleanupHasOneOwner pins both cleanup
+// sites to that owner.
 func TestUninstallRemovesArchiveAndMetadata(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourceArchive(t, "fixture", signedArchiveBytes(t, "fixture", "0.1.0", nil, ""))

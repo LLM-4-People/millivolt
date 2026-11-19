@@ -24,6 +24,10 @@ const maxSymlinkDepth = 40
 // The diagnostic names both the requested path and the resolved target when a
 // symlink led elsewhere, so a write that lands in an unexpected place is
 // visible from the error alone.
+//
+// This follow contract is for operator-configured paths (config, pid, backup,
+// lock and settings-doc writes), where a deployment symlink is legitimate.
+// Untrusted directory entries use WriteFileNoFollow instead.
 func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	if path == "" {
 		return errors.New("write file: empty path")
@@ -32,22 +36,53 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	if err != nil {
 		return writeError(path, "", err)
 	}
+	return replace(path, target, data, perm)
+}
+
+// WriteFileNoFollow atomically replaces the literal directory entry path
+// names with data, never following a symlink in the final component: the
+// publish rename lands on the entry itself, so a planted link is replaced by
+// a regular file and its target outside the directory stays untouched. This
+// is the contract for untrusted directory entries (plugin archives): a
+// followed link would let a directory writer destroy an arbitrary file the
+// process can write, silently, under a normal healing log (R3-C1). A regular
+// target's permission bits are preserved; a symlink entry or a missing target
+// gets perm, never the link target's mode.
+func WriteFileNoFollow(path string, data []byte, perm fs.FileMode) error {
+	if path == "" {
+		return errors.New("write file: empty path")
+	}
+	return replace(path, path, data, perm)
+}
+
+// replace is the one temp-beside-target write-and-rename pipeline both entry
+// points share. The publish rename never follows the destination's final
+// symlink; the two semantics differ only in which entry the rename targets:
+// WriteFile resolves the link chain first, WriteFileNoFollow names the literal
+// entry. A symlink at the target reads as a create, so the no-follow write
+// never adopts the link target's restrictions; the follow write never sees one
+// because resolveTarget already resolved it.
+func replace(path, target string, data []byte, perm fs.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+"-*")
 	if err != nil {
 		return writeError(path, target, err)
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	if info, err := os.Stat(target); err == nil {
+	info, err := os.Lstat(target)
+	switch {
+	case err == nil && info.Mode()&os.ModeSymlink == 0:
 		// Preserve the destination's restrictions: a config may hold secrets,
 		// and a pid file is world-readable by convention.
 		if err := tmp.Chmod(info.Mode().Perm()); err != nil {
 			return writeError(path, target, err)
 		}
-	} else if !os.IsNotExist(err) {
+	case err != nil && !os.IsNotExist(err):
 		return writeError(path, target, err)
-	} else if err := tmp.Chmod(perm); err != nil {
-		return writeError(path, target, err)
+	default:
+		if err := tmp.Chmod(perm); err != nil {
+			return writeError(path, target, err)
+		}
 	}
 	if _, err := tmp.Write(data); err != nil {
 		return writeError(path, target, err)

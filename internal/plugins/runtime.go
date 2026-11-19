@@ -292,12 +292,14 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 // recoverArchive heals one invalid active archive from its recorded previous
 // archive. The previous package must pass the shared stored-package owner
 // (shape, install-state identity, pin, signature and version floor) before
-// anything is written. The active file is replaced through the one
-// atomic rename-over owner, then the lock document commits; a failed lock
-// commit restores the active file (or removes the created one when the
-// active was unreadable) through the shared restore owner and surfaces every
-// restore failure, and the previous archive is removed only after the
-// commit, so a crash at any point leaves a recoverable state.
+// anything is written. The active file is replaced through the one atomic
+// no-follow rename-over owner - a symlink planted at the active entry is
+// replaced, never written through, so recovery cannot destroy a file outside
+// plugin_dir (R3-C1) - then the lock document commits; a failed lock commit
+// restores the active file (or removes the created one when the active was
+// unreadable) through the shared restore owner and surfaces every restore
+// failure, and the previous archive is removed only after the commit, so a
+// crash at any point leaves a recoverable state.
 func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *Trust, locks *Locks) (*Package, error) {
 	// Recovery mutates the active archive and the lock document, so it takes
 	// the same process-wide mutation fence as every operator mutation.
@@ -342,7 +344,7 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 		return nil, err
 	}
 	activePath := filepath.Join(dir, name)
-	if err := atomicfile.WriteFile(activePath, prevRaw, 0o600); err != nil {
+	if err := atomicfile.WriteFileNoFollow(activePath, prevRaw, 0o600); err != nil {
 		return nil, err
 	}
 	if err := next.Save(r.lockPath); err != nil {

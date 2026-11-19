@@ -136,8 +136,10 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 	// Crash-consistent commit order: archive first, then the lock document
 	// (the W3 recovery pattern). A crash between the two leaves a valid signed
 	// archive the next boot loads; a failed lock commit removes the archive we
-	// just created, and a failed removal is surfaced, never swallowed.
-	if err := atomicfile.WriteFile(active, raw, 0o600); err != nil {
+	// just created, and a failed removal is surfaced, never swallowed. The
+	// no-follow rename-over also closes the Lstat-to-write window: a link
+	// planted after the existence check is replaced, never written through.
+	if err := atomicfile.WriteFileNoFollow(active, raw, 0o600); err != nil {
 		return InstallReport{}, err
 	}
 	if err := next.Save(lockPath); err != nil {
@@ -329,9 +331,10 @@ func cleanupAfterCommit(path, warning string) {
 }
 
 // restoreArchive puts the pre-mutation bytes back after a failed commit, or
-// removes a file the mutation created when none existed before. The rename-over
-// owner keeps the restore atomic; the error is returned so the caller surfaces
-// it instead of swallowing a half-restored directory (R1-13).
+// removes a file the mutation created when none existed before. The no-follow
+// rename-over owner keeps the restore atomic and never writes through a link
+// planted at the archive entry (R3-C1); the error is returned so the caller
+// surfaces it instead of swallowing a half-restored directory (R1-13).
 func restoreArchive(path string, raw []byte, had bool) error {
 	if !had {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -339,7 +342,7 @@ func restoreArchive(path string, raw []byte, had bool) error {
 		}
 		return nil
 	}
-	return atomicfile.WriteFile(path, raw, 0o600)
+	return atomicfile.WriteFileNoFollow(path, raw, 0o600)
 }
 
 // commitFailure combines the primary commit error with any restore failures.

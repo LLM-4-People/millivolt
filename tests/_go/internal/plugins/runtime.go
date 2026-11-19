@@ -815,6 +815,109 @@ func TestRuntimeBootFilenameCannotForgeAuditLines(t *testing.T) {
 	}
 }
 
+// TestBootRecoveryDoesNotWriteThroughPlantedSymlink is the R3-C1 regression
+// (ported from the security sandbox with neutral fixtures): a local writer
+// with plugin-dir access replaces the active archive with a symlink to a
+// file outside plugin_dir. The scan refuses the link as non-regular, which
+// offers boot recovery; recovery verifies only the PREVIOUS archive and then
+// writes the recovered bytes to the active path. That write must never
+// follow the planted link: the rename-over replaces the link entry itself,
+// the outside victim stays byte-identical, and the active path heals to a
+// regular file carrying the verified previous bytes.
+func TestBootRecoveryDoesNotWriteThroughPlantedSymlink(t *testing.T) {
+	dir, lockPath, trust, prevRaw, _ := recoveryFixture(t)
+	// The victim lives outside plugin_dir: the plugin-dir writer cannot touch
+	// it directly, only through a followed link.
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(victim, []byte("victim-original-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "fixture.mvplugin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(dir, "fixture.mvplugin")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	r.SetBootRecovery(true)
+	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
+		t.Fatalf("boot recovery refused the planted-link scene: %v", err)
+	}
+	got, err := os.ReadFile(victim)
+	if err != nil || string(got) != "victim-original-content" {
+		t.Fatalf("boot recovery wrote through the planted symlink onto the outside victim: %q (%v)", got, err)
+	}
+	info, err := os.Lstat(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		t.Fatalf("active entry mode = %v, want the link healed to a regular file", info.Mode())
+	}
+	healed, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(healed) != string(prevRaw) {
+		t.Fatalf("active archive was not healed with the verified previous bytes: %v", err)
+	}
+}
+
+// TestBootRecoveryRefusesWhenItCannotReplaceTheEntry is the fail-closed arm
+// of the R3-C1 contract: when the plugin dir is not writable, the no-follow
+// rename-over cannot replace the planted link, so recovery refuses without
+// writing anywhere - the outside victim, the link and the previous archive
+// all stay exactly as they were.
+func TestBootRecoveryRefusesWhenItCannotReplaceTheEntry(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission-based write refusal requires a non-root user")
+	}
+	dir, lockPath, trust, prevRaw, _ := recoveryFixture(t)
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(victim, []byte("victim-original-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "fixture.mvplugin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(dir, "fixture.mvplugin")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Relocate the lock document so only the archive write is refused.
+	writableLock := filepath.Join(t.TempDir(), "plugins.lock.json")
+	if err := locks.Save(writableLock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	r := newTestRuntime(t)
+	r.SetLockPath(writableLock)
+	r.SetBootRecovery(true)
+	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err == nil {
+		t.Fatal("recovery succeeded without replacing the planted link")
+	}
+	got, err := os.ReadFile(victim)
+	if err != nil || string(got) != "victim-original-content" {
+		t.Fatalf("refused recovery touched the outside victim: %q (%v)", got, err)
+	}
+	info, err := os.Lstat(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("refused recovery replaced the link entry: %v", err)
+	}
+	prev, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
+	if err != nil || string(prev) != string(prevRaw) {
+		t.Fatalf("refused recovery touched the previous archive: %v", err)
+	}
+}
+
 // TestRuntimeReadInputDeliversTheRecord proves the gated read path: with
 // read:records the guest receives the exact event envelope, and the size
 // contract returns the total length.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -276,76 +277,43 @@ func TestBootRecoveryRefusesFutureFloorPrev(t *testing.T) {
 }
 
 // TestBootRecoveryCleanupFailureIsAWarning is the GAP9 failure-injection
-// row for the post-commit cleanup policy (R1-35): once the recovery has
-// committed, a failed removal of the previous archive is a logged warning,
-// never a mutation error. The injection is deterministic and non-root: the
-// plugin dir is read-only, the active archive is a symlink into a writable
-// sibling (the atomic write resolves it), and the lock document lives in
-// that sibling, so the commit succeeds while the cleanup's os.Remove of the
-// regular previous file inside the read-only dir fails with EACCES.
+// row for the post-commit cleanup policy (R1-35): once a mutation has
+// committed, a failed removal of a leftover is a logged warning, never a
+// mutation error. The injection is deterministic and non-root at the shared
+// cleanupAfterCommit owner: a non-empty directory leftover makes os.Remove
+// fail with ENOTEMPTY, and a missing leftover is already clean. The
+// end-to-end recovery injection this test used (read-only plugin dir plus a
+// symlinked active archive into a writable sibling) relied on the archive
+// write FOLLOWING the planted link; R3-C1 closed that channel. Under the
+// no-follow rename-over the archive write and the cleanup need the same
+// plugin-dir write permission, so no deterministic non-root setup can let
+// the recovery commit succeed while the cleanup fails (the GAP9
+// shared-permission argument, R2-C11). The owner-level injection covers both
+// call sites (Uninstall and recoverArchive) through the one policy owner;
+// TestPostCommitCleanupHasOneOwner pins the routing.
 func TestBootRecoveryCleanupFailureIsAWarning(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("permission-based cleanup failure injection requires a non-root user")
-	}
 	logs, restore := logtest.Capture()
 	t.Cleanup(restore)
-	dir, lockPath, trust, prevRaw, activeRaw := recoveryFixture(t)
-	writable := t.TempDir()
-	// Move the corrupted active bytes behind a symlink and relocate the lock
-	// document, so every commit write lands in the writable sibling.
-	if err := os.WriteFile(filepath.Join(writable, "fixture.mvplugin"), activeRaw[:len(activeRaw)-10], 0o600); err != nil {
+	dir := t.TempDir()
+	leftover := filepath.Join(dir, "fixture.mvplugin.prev")
+	if err := os.Mkdir(leftover, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(dir, "fixture.mvplugin")); err != nil {
+	if err := os.WriteFile(filepath.Join(leftover, "child"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(writable, "fixture.mvplugin"), filepath.Join(dir, "fixture.mvplugin")); err != nil {
-		t.Fatal(err)
+	cleanupAfterCommit(leftover, "plugins: recovered fixture.mvplugin but removing the previous archive failed")
+	out := logs.String()
+	if !strings.Contains(out, "removing the previous archive failed") {
+		t.Fatalf("cleanup failure was not logged as a warning: %q", out)
 	}
-	locks, err := LoadLocks(lockPath)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(leftover); err != nil {
+		t.Fatalf("the warning path removed the leftover: %v", err)
 	}
-	writableLock := filepath.Join(writable, "plugins.lock.json")
-	if err := locks.Save(writableLock); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-
-	r := newTestRuntime(t)
-	r.SetLockPath(writableLock)
-	r.SetBootRecovery(true)
-	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
-		t.Fatalf("committed recovery turned the cleanup failure into an error: %v", err)
-	}
-	if !strings.Contains(logs.String(), "recovered fixture.mvplugin") {
-		t.Fatalf("recovery was not logged: %q", logs.String())
-	}
-	if !strings.Contains(logs.String(), "removing the previous archive failed") {
-		t.Fatalf("cleanup failure was not logged as a warning: %q", logs.String())
-	}
-	// The mutation committed: the healed bytes, the new pin and the recovery
-	// event all landed, and the previous file survived the failed removal.
-	healed, err := os.ReadFile(filepath.Join(writable, "fixture.mvplugin"))
-	if err != nil || string(healed) != string(prevRaw) {
-		t.Fatalf("active archive was not healed: %v", err)
-	}
-	survived, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin.prev"))
-	if err != nil || string(survived) != string(prevRaw) {
-		t.Fatalf("previous archive did not survive the failed cleanup: %v", err)
-	}
-	committed, err := LoadLocks(writableLock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := committed.Check("fixture.mvplugin", pluginHash(prevRaw)); err != nil {
-		t.Fatalf("recovery did not commit the new pin: %v", err)
-	}
-	if recoveries := r.Status().Recoveries; len(recoveries) != 1 || recoveries[0].ID != "fixture" {
-		t.Fatalf("status recoveries = %+v, want the committed recovery", recoveries)
+	// A missing leftover is already clean: no warning, no error channel.
+	cleanupAfterCommit(filepath.Join(dir, "absent"), "plugins: uninstalled fixture but removing staged file absent failed")
+	if strings.Contains(logs.String(), "removing staged file absent failed") {
+		t.Fatalf("a missing leftover logged a warning: %q", logs.String())
 	}
 }
 
@@ -402,48 +370,39 @@ func TestBootRecoveryCommitFailureRemovesCreatedFile(t *testing.T) {
 	}
 }
 
-// TestBootRecoveryCommitFailureNamesRestoreFailure is the R2-C9 regression,
-// double-fault arm: the lock commit fails AND the restore fails. The returned
-// error must name the restore failure (a half-restored directory is never a
-// clean refusal), through the same restoreArchive/commitFailure owners every
-// other mutation uses. The injection is deterministic and non-root: the
-// plugin dir is read-only, the active archive is a symlink into a writable
-// sibling with an unreadable target (the atomic write resolves the link and
-// lands; the current read fails), and the lock document stays in the
-// read-only dir, so both the commit and the created-file removal fail.
+// TestBootRecoveryCommitFailureNamesRestoreFailure is the R2-C9 double-fault
+// naming pin: every restore failure after a failed commit is logged AND named
+// in the returned error through the one commitFailure owner, and a clean
+// restore surfaces the bare commit error. The end-to-end injection this test
+// used (read-only plugin dir plus a symlinked active archive into a writable
+// sibling with an unreadable target) relied on the archive write FOLLOWING
+// the planted link; R3-C1 closed that channel. Under the no-follow rename-over
+// the archive write and the restore need the same plugin-dir write permission,
+// so no deterministic non-root setup can let the write land while the restore
+// fails (GAP9 class, R2-C11). The naming contract is pinned at the shared
+// surfacing owner every failed-commit restore routes through; the single-fault
+// end-to-end arms stay in TestBootRecoveryCommitFailureRemovesCreatedFile and
+// the update/rollback/uninstall restore rows, and the R2-C9 routing is pinned
+// by the commit-failure call sites themselves.
 func TestBootRecoveryCommitFailureNamesRestoreFailure(t *testing.T) {
-	dir, lockPath, trust, prevRaw, activeRaw := recoveryFixture(t)
-	writable := t.TempDir()
-	target := filepath.Join(writable, "fixture.mvplugin")
-	if err := os.WriteFile(target, activeRaw[:len(activeRaw)-10], 0o000); err != nil {
-		t.Fatal(err)
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	commitErr := errors.New("lock commit failed")
+	first := errors.New("restore of fixture.mvplugin failed")
+	second := errors.New("restore of fixture.mvplugin.prev failed")
+	err := commitFailure(commitErr, first, second)
+	if err == nil || !strings.Contains(err.Error(), "restore failed") ||
+		!strings.Contains(err.Error(), first.Error()) || !strings.Contains(err.Error(), second.Error()) {
+		t.Fatalf("double fault = %v, want every restore failure named in the error", err)
 	}
-	if err := os.Remove(filepath.Join(dir, "fixture.mvplugin")); err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, commitErr) {
+		t.Fatalf("double fault lost the primary commit error: %v", err)
 	}
-	if err := os.Symlink(target, filepath.Join(dir, "fixture.mvplugin")); err != nil {
-		t.Fatal(err)
+	out := logs.String()
+	if !strings.Contains(out, first.Error()) || !strings.Contains(out, second.Error()) {
+		t.Fatalf("double fault did not log every restore failure: %q", out)
 	}
-	locks, err := LoadLocks(lockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	refuseCommitByPermissions(t, dir)
-	r := newTestRuntime(t)
-	r.SetLockPath(lockPath)
-	r.SetBootRecovery(true)
-	err = r.LoadDirWithPolicy(context.Background(), dir, trust, locks)
-	if err == nil || !strings.Contains(err.Error(), "restore failed") {
-		t.Fatalf("double fault = %v, want the restore failure named in the error", err)
-	}
-	// The created bytes survived the failed removal: the half-restored state
-	// is surfaced by the error, not hidden by a clean refusal. The atomic
-	// write preserved the unreadable target's mode, so open it up to read.
-	if err := os.Chmod(target, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	healed, readErr := os.ReadFile(target)
-	if readErr != nil || string(healed) != string(prevRaw) {
-		t.Fatalf("created archive bytes wrong after the double fault: %v", readErr)
+	if got := commitFailure(commitErr, nil); !errors.Is(got, commitErr) || strings.Contains(got.Error(), "restore failed") {
+		t.Fatalf("clean restore = %v, want the bare commit error without the wrap", got)
 	}
 }
