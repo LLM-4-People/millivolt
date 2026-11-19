@@ -162,6 +162,25 @@ func pluginJSONRequest(method, target, body string) *http.Request {
 	return httptest.NewRequest(method, target, strings.NewReader(body))
 }
 
+// TestPluginUploadCapsReferenceTheArchiveOwner pins the R1-29 link: the
+// upload gates read the archive owner's byte cap plus the named multipart
+// overhead, never a parallel literal. A re-hardcoded equal value passes
+// today and drifts the moment the archive cap changes; this row reddens
+// then, so the read gate and the upload gate cannot disagree.
+func TestPluginUploadCapsReferenceTheArchiveOwner(t *testing.T) {
+	if pluginFormFileCap != plugins.MaxPackageArchiveBytes {
+		t.Fatalf("pluginFormFileCap = %d, want the archive owner cap %d",
+			pluginFormFileCap, plugins.MaxPackageArchiveBytes)
+	}
+	if pluginMultipartOverhead <= 0 {
+		t.Fatalf("pluginMultipartOverhead = %d, want a positive named allowance", pluginMultipartOverhead)
+	}
+	if pluginUploadBodyCap != plugins.MaxPackageArchiveBytes+pluginMultipartOverhead {
+		t.Fatalf("pluginUploadBodyCap = %d, want the archive cap %d plus the multipart overhead %d",
+			pluginUploadBodyCap, plugins.MaxPackageArchiveBytes, pluginMultipartOverhead)
+	}
+}
+
 func TestAdminPluginsGetWithoutRuntime(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handlePlugins(nil, pluginHandlerConfig(), nil).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
