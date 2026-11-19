@@ -1024,6 +1024,20 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("do not hold those edits in the working tree until the end", contributing)
         self.assertIn("do not squash several findings into one final commit", contributing)
 
+    def test_push_gate_snippet_names_the_unit_job_commands(self):
+        """The push-gate procedure names the same commands the gate owners
+        run, derived from the CI unit-job owner so the snippet cannot drift
+        back to a core-only gate (R2-C32)."""
+        from .dev_scripts import promote_gate_commands
+        contributing = self.read("CONTRIBUTING.md")
+        section = contributing.split("### Push gate", 1)[1]
+        section = re.split(r"\n#{2,3} ", section, 1)[0]
+        for command in promote_gate_commands():
+            self.assertRegex(section, r"(?m)^" + re.escape(command) + r"$")
+        checks = contributing.split("## Checks", 1)[1]
+        checks = re.split(r"\n#{2,3} ", checks, 1)[0]
+        self.assertIn("scripts/check.sh demos", checks)
+
     def test_docs_history_capture_keeps_the_request_table_unclipped(self):
         from scripts.gallery import GALLERY
         from scripts.gallery.model import VIEWPORTS

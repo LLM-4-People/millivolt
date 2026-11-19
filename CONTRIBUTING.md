@@ -226,6 +226,11 @@ documentation-link, publication-ignore and typography regressions (Git is
 required), the generated-site contract, the documentation readability check and
 the workflow/automation policy.
 
+`scripts/check.sh demos` is the plugin ecosystem gate: the SDK and skill
+generation byte-checks, every nested module's format/build/vet/tests, the core
+ABI mirror parity and the producer reproducibility proof. CI runs it in the
+same `unit` job after the core suite, and the local push gate runs both.
+
 That policy suite runs the workflow files of the ref under test. A
 `pull_request` run evaluates its own head revision rather than the base
 branch's, so a workflow change is judged as this pull request ships it. Review
@@ -360,10 +365,12 @@ Never push `main` directly: open a promotion pull request and merge it with a
 merge commit. Do not push `testing` until the exact commit you will push has
 passed the same CI gate jobs. A request to push is not a waiver.
 Package-scoped `go test` and `npm test` during development are not sufficient.
-CI's source-and-unit step is the default core suite:
+CI's source-and-unit step runs the default core suite and the demos gate in
+the same `unit` job:
 
 ```sh
 scripts/check.sh
+scripts/check.sh demos
 ```
 
 A run may not start while a code-scanning finding is unresolved.
