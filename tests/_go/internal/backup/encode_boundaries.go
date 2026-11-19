@@ -229,9 +229,11 @@ func TestEncodeFileCompressedSizeWithinFactor(t *testing.T) {
 // (Validate -> config.LoadBytes), so the schema keys added by the plugin
 // platform and operator_trusted_proxies each raised the count on their own
 // branch (19,738 and 17,546 plain); the merged tree carries both increments.
-// The previous 20,000 ceiling covered either branch alone but not their sum,
-// so it failed without an encoder change, like the 17,000 ceiling before it
-// that sat below the race measurement.
+// The previous 20,000 ceiling covered either branch alone in plain mode but
+// not their sum, so it failed without an encoder change. Under the race
+// detector the plugin branch alone already exceeded it (20,420-20,439
+// measured), the same failure class as the 17,000 ceiling before it that sat
+// below the race measurement.
 func TestEncodeFileAllocationBounded(t *testing.T) {
 	created := time.Unix(1_700_000_123, 0).UTC()
 	a := Archive{Created: created, Config: largeValidConfig(t, 2<<20)}
