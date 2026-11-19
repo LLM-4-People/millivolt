@@ -3,6 +3,7 @@ package plugins
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,6 +87,16 @@ func markDuplicateIDs(scanned []scannedPlugin) {
 	}
 }
 
+// guestEntryError neutralizes one external entry refusal before it travels
+// to a host log or stderr sink: the read owners return raw *PathError chains
+// embedding guest-controlled filenames verbatim, and package/manifest decode
+// errors can carry guest text. Flattening to escaped text is the same
+// contract the guest call sites use; entry-error consumers only format the
+// text, never match sentinels (R2-C1, the F2 invariant on the load channel).
+func guestEntryError(err error) error {
+	return errors.New(guestErrorText(err))
+}
+
 // scanPluginEntry validates one entry through the shared chain. The digest is
 // the module SHA-256 for a .wasm pair and the whole-archive SHA-256 for a
 // .mvplugin package, the same fact the pins record.
@@ -99,7 +110,7 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 	info, err := entry.Info()
 	switch {
 	case err != nil:
-		scanned.err = err
+		scanned.err = guestEntryError(err)
 		return scanned
 	case !IsRegularFileInfo(info) || info.Size() > int64(limit):
 		scanned.err = fmt.Errorf("not a regular file under the %d byte cap", limit)
@@ -107,7 +118,7 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 	}
 	raw, err := ReadBoundedFile(filepath.Join(dir, name), limit)
 	if err != nil {
-		scanned.err = err
+		scanned.err = guestEntryError(err)
 		return scanned
 	}
 	if isArchive {
@@ -116,7 +127,7 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 			err = CheckArchiveName(name, pkg.Manifest)
 		}
 		if err != nil {
-			scanned.err = err
+			scanned.err = guestEntryError(err)
 			return scanned
 		}
 		scanned.manifest, scanned.module = pkg.Manifest, pkg.Module
@@ -125,7 +136,7 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 	}
 	manifest, err := LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, ".wasm")+".json"))
 	if err != nil {
-		scanned.err = err
+		scanned.err = guestEntryError(err)
 		return scanned
 	}
 	sum := sha256.Sum256(raw)

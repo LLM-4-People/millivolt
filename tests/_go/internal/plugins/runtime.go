@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -720,6 +721,97 @@ func fixtureUleb(n uint64) []byte {
 		if n == 0 {
 			return out
 		}
+	}
+}
+
+// fixtureForgedImportModule builds a minimal module whose only import comes
+// from a caller-named module. Instantiation must refuse it (the import module
+// is unknown), and wazero embeds that import module name verbatim in the
+// refusal, the boot-load channel the trap-name regression does not cover.
+func fixtureForgedImportModule(importModule string) []byte {
+	nb := func(s string) []byte { return append(fixtureUleb(uint64(len(s))), []byte(s)...) }
+	vec := func(items [][]byte) []byte {
+		out := fixtureUleb(uint64(len(items)))
+		for _, item := range items {
+			out = append(out, item...)
+		}
+		return out
+	}
+	section := func(id byte, payload []byte) []byte {
+		out := append([]byte{id}, fixtureUleb(uint64(len(payload)))...)
+		return append(out, payload...)
+	}
+	funcType := append([]byte{0x60}, vec(nil)...)
+	funcType = append(funcType, vec(nil)...)
+	imp := append(nb(importModule), nb("f")...)
+	imp = append(imp, 0x00, 0x00) // func import, type index 0
+	mod := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
+	mod = append(mod, section(1, vec([][]byte{funcType}))...)
+	return append(mod, section(2, vec([][]byte{imp}))...)
+}
+
+// requireNeutralBootError asserts the boot load chain neutralized every
+// guest-derived control byte before the error reaches a host log or stderr
+// sink: no raw C0/DEL survives, so a forged audit shape can never become a
+// physical line (R2-C1, the F2 invariant on the load channel).
+func requireNeutralBootError(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected a boot refusal")
+	}
+	text := err.Error()
+	for i := 0; i < len(guestControlBytes); i++ {
+		if strings.ContainsRune(text, rune(guestControlBytes[i])) {
+			t.Fatalf("raw control byte %#x survives in boot load error: %q", guestControlBytes[i], text)
+		}
+	}
+}
+
+// TestRuntimeBootImportNameCannotForgeAuditLines is the R2-C1 regression,
+// variant A: an operator-installed guest whose wasm import module name
+// carries a newline and a forged operator-action audit line. Compilation and
+// instantiation embed that name verbatim, so the boot load chain must escape
+// it exactly like the guest call channels; the diagnostic content stays.
+func TestRuntimeBootImportNameCannotForgeAuditLines(t *testing.T) {
+	forged := "x\naudit: plugin_install outcome=\"ok\" id=\"backdoor\" #"
+	dir := t.TempDir()
+	writePlugin(t, dir, "evil", fixtureForgedImportModule(forged), []string{capLog})
+	r := newTestRuntime(t)
+	err := r.LoadDir(context.Background(), dir)
+	requireNeutralBootError(t, err)
+	if !strings.Contains(err.Error(), "audit: plugin_install") {
+		t.Fatalf("boot error lost the escaped diagnostic content: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), `x\naudit:`) {
+		t.Fatalf("boot error did not escape the forged newline: %q", err.Error())
+	}
+}
+
+// TestRuntimeBootFilenameCannotForgeAuditLines is the R2-C1 regression,
+// variant B: a planted regular module file whose name carries a newline and
+// a forged audit line, with no manifest sidecar. The scan's bounded read or
+// manifest read fails with a *PathError embedding the name verbatim; the
+// entry error must be neutralized before boot propagates it to the log sink.
+// The mode-000 arm exercises the read refusal as a non-root reader and the
+// missing-sidecar arm as root; both propagate the same filename channel.
+func TestRuntimeBootFilenameCannotForgeAuditLines(t *testing.T) {
+	forged := "x\naudit: plugin_pin outcome=\"ok\" id=\"backdoor\""
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, forged+".wasm"), []byte{}, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	err := r.LoadDir(context.Background(), dir)
+	requireNeutralBootError(t, err)
+	if !strings.Contains(err.Error(), "audit: plugin_pin") {
+		t.Fatalf("boot error lost the escaped diagnostic content: %q", err.Error())
+	}
+	// The read owner keeps its raw *PathError chain: config's missing-file
+	// detection matches os.IsNotExist on it, so neutralization belongs to the
+	// guest-text propagation, not the bounded read itself.
+	var pathErr *os.PathError
+	if _, err := ReadBoundedFile(filepath.Join(dir, "missing-sidecar.wasm"), maxModuleBytes); !errors.As(err, &pathErr) {
+		t.Fatalf("ReadBoundedFile lost the matchable PathError chain: %v", err)
 	}
 }
 
