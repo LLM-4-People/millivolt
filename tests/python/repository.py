@@ -608,6 +608,12 @@ class RepositoryChecks(unittest.TestCase):
              "import re\np = re.compile(a) if c else re.compile(b)\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
             ("tests/python/example_nested_tuple.py",
              "import re\n(p, (q, r)) = (re.compile(a), (re.compile(b), re.compile(c)))\nx = q.sub(repl, text, " + "2)\n", 3, "re.Pattern.sub"),
+            ("tests/python/example_list_unpack.py",
+             "import re\n[p, q] = (re.compile(a), re.compile(b))\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
+            ("tests/python/example_list_unpack_nested.py",
+             "import re\n[p, [q, r]] = (re.compile(a), (re.compile(b), re.compile(c)))\nx = q.sub(repl, text, " + "2)\n", 3, "re.Pattern.sub"),
+            ("tests/python/example_tuple_target_list_value.py",
+             "import re\np, q = [re.compile(a), re.compile(b)]\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
         ]
         for name, text, line, func in missed:
             flagged.append((name, text))
@@ -659,7 +665,44 @@ class RepositoryChecks(unittest.TestCase):
                  ("tests/python/example_tuple_unprovable.py",
                   "import re\n"
                   "p, q = factory()\n"
-                  "a = p.split(',', 1)\n")]
+                  "a = p.split(',', 1)\n"),
+                 # A list-bound pattern later reassigned to a string keeps the
+                 # str.split exemption (all-bindings deny, same as the tuple).
+                 ("tests/python/example_list_reassigned.py",
+                  "import re\n"
+                  "[p, q] = (re.compile(a), re.compile(b))\n"
+                  "p = 'text'\n"
+                  "a = p.split(',', 1)\n"),
+                 # An unprovable list value binds no proven pattern, so the
+                 # positional str.split limit stays exempt (deny by default).
+                 ("tests/python/example_list_unprovable.py",
+                  "import re\n"
+                  "[p, q] = factory()\n"
+                  "a = p.split(',', 1)\n"),
+                 # A starred list element is unprovable, so every name the list
+                 # binds denies and the str.split limit stays exempt.
+                 ("tests/python/example_list_starred.py",
+                  "import re\n"
+                  "[p, *q] = (re.compile(a), re.compile(b))\n"
+                  "a = p.split(',', 1)\n"),
+                 # A list assignment overwrites a stale compile binding with an
+                 # unprovable value, so the name denies: no false positive on
+                 # the str.split exemption. The identical tuple case denies too.
+                 ("tests/python/example_list_after_compile_deny.py",
+                  "import re\n"
+                  "p = re.compile(a)\n"
+                  "[p, q] = factory()\n"
+                  "a = p.split(',', 1)\n"),
+                 # A string binding before a compile list unpacking is still a
+                 # non-compile binding: the flow-insensitive all-bindings rule
+                 # denies the name exactly like the tuple sibling, so the
+                 # deprecated form is conservatively not flagged (a documented
+                 # limitation, not a list-specific gap).
+                 ("tests/python/example_list_after_str_deny.py",
+                  "import re\n"
+                  "p = 'text'\n"
+                  "[p, q] = (re.compile(a), re.compile(b))\n"
+                  "a = p.split(text, " + "1)\n")]
         self.assertEqual(check.python_positional_maxsplit_errors(clean), [])
 
     def test_python_hygiene_corpus_scope(self):
@@ -684,11 +727,12 @@ class RepositoryChecks(unittest.TestCase):
         # proven receiver in the gate corpus - re.split/re.sub/re.subn through
         # any alias or from-import, and compiled Pattern methods through a
         # proven pattern variable (every binding a compile call, including
-        # tuple unpacking and both-branch conditional expressions) or a direct
-        # re.compile(...) receiver - so a reintroduced deprecated form on those
-        # receivers reddens here (R3-C5, V3-2). Receivers bound through function
-        # parameters or other unprovable bindings are not covered (no
-        # interprocedural analysis); the owner docstring states the same scope.
+        # tuple/list unpacking and both-branch conditional expressions) or a
+        # direct re.compile(...) receiver - so a reintroduced deprecated form on
+        # those receivers reddens here (R3-C5, V3-2, V3F-1). Receivers bound
+        # through function parameters or other unprovable bindings are not
+        # covered (no interprocedural analysis); the owner docstring states the
+        # same scope.
         _, names = check.source_inventory(check.ROOT)
         self.assertEqual(check.python_positional_maxsplit_errors(
             check.python_hygiene_corpus(check.ROOT, names)), [])

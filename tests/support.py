@@ -1022,14 +1022,15 @@ def raw_log_capture_errors(pairs):
 # .python-version, so the keyword spelling is the only one that keeps the
 # suite warning-clean. A -W error::DeprecationWarning gate leg is deliberately
 # NOT added: this static scan covers every positional slot filling on a
-# proven receiver (module aliases, from-imports, proven pattern variables and
-# direct compile receivers) across the whole gate corpus, while a runtime leg
-# would only execute already-scanned code and would also fire on third-party
-# deprecations the repository does not own. Receivers bound through function
-# parameters or other unprovable bindings are outside the scan's proof (no
-# interprocedural analysis), a documented limitation rather than a totality
-# claim. The pinned interpreter's warning remains the class evidence; this
-# detector is the prevention owner.
+# proven receiver (module aliases, from-imports, proven pattern variables bound
+# only by compile calls, including tuple/list unpacking and both-branch
+# conditionals, and direct compile receivers) across the whole gate corpus,
+# while a runtime leg would only execute already-scanned code and would also
+# fire on third-party deprecations the repository does not own. Receivers bound
+# through function parameters or other unprovable bindings are outside the
+# scan's proof (no interprocedural analysis), a documented limitation rather
+# than a totality claim. The pinned interpreter's warning remains the class
+# evidence; this detector is the prevention owner.
 _MAXSPLIT_FUNCS = {"split": 2, "sub": 3, "subn": 3}  # module-level positional slot index
 _PATTERN_FUNCS = {"split": 1, "sub": 2, "subn": 2}  # compiled-pattern positional slot index
 
@@ -1040,11 +1041,11 @@ def _maxsplit_receivers(tree):
     binding of it is proven to be a compile call, so a pattern variable later
     reassigned to a string keeps its str.split exemption. Proven bindings are
     a direct compile call, a conditional expression whose two branches are
-    both compile calls, and element-wise tuple unpacking of a matching tuple
-    of compile calls. Any other binding counts as non-compile (deny by
-    default): an unprovable value, a non-matching or starred tuple, or a
-    function parameter, which would need interprocedural analysis this scan
-    does not do."""
+    both compile calls, and element-wise tuple/list unpacking of a matching
+    sequence literal of compile calls. Any other binding counts as non-compile
+    (deny by default): an unprovable value, a non-matching or starred
+    tuple/list, or a function parameter, which would need interprocedural
+    analysis this scan does not do."""
     re_aliases = set()
     compile_aliases = set()
     from_funcs = {}
@@ -1063,7 +1064,7 @@ def _maxsplit_receivers(tree):
     def bound_names(target):
         if isinstance(target, ast.Name):
             yield target.id
-        elif isinstance(target, ast.Tuple):
+        elif isinstance(target, (ast.Tuple, ast.List)):
             for elt in target.elts:
                 yield from bound_names(elt)
         elif isinstance(target, ast.Starred):
@@ -1072,11 +1073,12 @@ def _maxsplit_receivers(tree):
     def bind(target, value):
         if isinstance(target, ast.Name):
             assignments.setdefault(target.id, []).append(is_compile(value))
-        elif isinstance(target, ast.Tuple):
-            # Element-wise proof only for a matching tuple literal with no
-            # starred element; any other shape is an unprovable binding, so
-            # every name it binds counts as non-compile.
-            if (isinstance(value, ast.Tuple)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            # Element-wise proof only for a matching sequence literal (tuple
+            # or list, in either target/value position) with no starred
+            # element; any other shape is an unprovable binding, so every name
+            # it binds counts as non-compile.
+            if (isinstance(value, (ast.Tuple, ast.List))
                     and len(value.elts) == len(target.elts)
                     and not any(isinstance(e, ast.Starred) for e in target.elts + value.elts)):
                 for elt, val in zip(target.elts, value.elts):
@@ -1111,7 +1113,7 @@ def python_positional_maxsplit_errors(pairs):
     from-import, and the compiled Pattern.split/sub/subn methods through a
     proven pattern variable or a direct re.compile(...) receiver. A pattern
     variable is proven only when every binding is a compile call, including
-    element-wise tuple unpacking and both-branch conditional expressions; a
+    element-wise tuple/list unpacking and both-branch conditional expressions; a
     receiver bound through a function parameter or another unprovable binding
     is not covered, since that needs interprocedural analysis the scan does
     not do. The stdlib ast scan reads the actual call structure, so literals,
