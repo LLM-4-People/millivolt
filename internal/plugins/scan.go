@@ -14,8 +14,7 @@ import (
 // chain. err carries the entry's refusal instead of aborting the scan: boot
 // load recovers invalid archives and Verify reports every row, so each caller
 // decides what an entry error means (A1). manifest, module and digest are set
-// only when err is nil; pkg is non-nil for .mvplugin archives and nil for
-// legacy .wasm pairs. duplicate carries the one duplicate-id refusal for the
+// only when err is nil. duplicate carries the one duplicate-id refusal for the
 // second and later entries naming an id, so boot and Verify report the same
 // cause from the same fact (H1).
 type scannedPlugin struct {
@@ -23,7 +22,6 @@ type scannedPlugin struct {
 	manifest  *PluginManifest
 	module    []byte
 	digest    string
-	pkg       *Package
 	err       error
 	duplicate error
 }
@@ -131,7 +129,7 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 			return scanned
 		}
 		scanned.manifest, scanned.module = pkg.Manifest, pkg.Module
-		scanned.digest, scanned.pkg = pkg.ArchiveSHA256, pkg
+		scanned.digest = pkg.ArchiveSHA256
 		return scanned
 	}
 	manifest, err := LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, ".wasm")+".json"))
