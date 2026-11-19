@@ -1,5 +1,6 @@
 """Shared repository location and private-state-safe source discovery."""
 
+import ast
 import contextlib
 import os
 from pathlib import Path
@@ -1016,24 +1017,111 @@ def raw_log_capture_errors(pairs):
 
 
 # Python 3.13 deprecates positional maxsplit/count arguments to re.split,
-# re.sub and re.subn, and a future release removes the form. The gate code
-# runs on the interpreter pinned by .python-version, so the keyword spelling
-# is the only one that keeps the suite warning-clean.
-_POSITIONAL_MAXSPLIT = re.compile(r're\.(split|sub|subn)\([^)]*, *[0-9]+\)')
+# re.sub and re.subn (and the compiled Pattern methods), and a future release
+# removes the form. The gate code runs on the interpreter pinned by
+# .python-version, so the keyword spelling is the only one that keeps the
+# suite warning-clean. A -W error::DeprecationWarning gate leg is deliberately
+# NOT added: this static scan is total over the gate corpus (every receiver
+# form, any positional slot filling), while a runtime leg would only execute
+# already-scanned code and would also fire on third-party deprecations the
+# repository does not own. The pinned interpreter's warning remains the
+# class evidence; this detector is the prevention owner.
+_MAXSPLIT_FUNCS = {"split": 2, "sub": 3, "subn": 3}  # module-level positional slot index
+_PATTERN_FUNCS = {"split": 1, "sub": 2, "subn": 2}  # compiled-pattern positional slot index
+
+
+def _maxsplit_receivers(tree):
+    """Collect the re-module aliases, from-imported functions and compiled
+    pattern names one file binds. A name counts as a pattern only when every
+    assignment to it is a compile call, so a pattern variable later reassigned
+    to a string keeps its str.split exemption."""
+    re_aliases = set()
+    compile_aliases = set()
+    from_funcs = {}
+    assignments = {}
+
+    def is_compile(node):
+        if not isinstance(node, ast.Call):
+            return False
+        fun = node.func
+        if isinstance(fun, ast.Attribute) and fun.attr == "compile":
+            return isinstance(fun.value, ast.Name) and fun.value.id in re_aliases
+        return isinstance(fun, ast.Name) and fun.id in compile_aliases
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "re":
+                    re_aliases.add(alias.asname or "re")
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "re":
+                for alias in node.names:
+                    if alias.name in _MAXSPLIT_FUNCS:
+                        from_funcs[alias.asname or alias.name] = alias.name
+                    elif alias.name == "compile":
+                        compile_aliases.add(alias.asname or "compile")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    assignments.setdefault(target.id, []).append(is_compile(node.value))
+    patterns = {name for name, flags in assignments.items() if all(flags)}
+    return re_aliases, compile_aliases, from_funcs, patterns
 
 
 def python_positional_maxsplit_errors(pairs):
-    """Flag re.split/re.sub/re.subn calls that pass maxsplit/count as a
-    trailing positional integer (deprecated since Python 3.13). The keyword
-    spelling carries no bare trailing integer and never flags; str.split
-    positional limits are not deprecated and stay out through the re.
-    prefix."""
+    """Flag any call that fills the deprecated maxsplit/count slot
+    positionally: re.split/re.sub/re.subn through any module alias or
+    from-import, and the compiled Pattern.split/sub/subn methods through a
+    proven pattern variable or a direct re.compile(...) receiver. The stdlib
+    ast scan reads the actual call structure, so literals, variables, nested
+    calls, multiline spellings and positional flags after the limit all flag
+    alike; a starred argument at or before the slot flags too, because its
+    expansion may fill the slot. Keyword maxsplit=/count= and str.split
+    positional limits (not deprecated) never flag. A file that does not parse
+    cannot be proven clean and flags as unscannable (deny by default)."""
     errors = []
     for name, text in pairs:
-        for match in _POSITIONAL_MAXSPLIT.finditer(text):
-            line = text.count('\n', 0, match.start()) + 1
-            errors.append(f"{name}:{line}: pass maxsplit/count to re.{match.group(1)} "
-                          "as a keyword argument (positional is deprecated since Python 3.13)")
+        try:
+            tree = ast.parse(text)
+        except SyntaxError as error:
+            errors.append(f"{name}:{error.lineno}: cannot parse for the positional-maxsplit scan: {error.msg}")
+            continue
+        re_aliases, compile_aliases, from_funcs, patterns = _maxsplit_receivers(tree)
+
+        def is_pattern(node):
+            if isinstance(node, ast.Name):
+                return node.id in patterns
+            if isinstance(node, ast.Call):
+                fun = node.func
+                if isinstance(fun, ast.Attribute) and fun.attr == "compile":
+                    return isinstance(fun.value, ast.Name) and fun.value.id in re_aliases
+                return isinstance(fun, ast.Name) and fun.id in compile_aliases
+            return False
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fun = node.func
+            func = slot = None
+            if isinstance(fun, ast.Attribute) and fun.attr in _MAXSPLIT_FUNCS:
+                if isinstance(fun.value, ast.Name) and fun.value.id in re_aliases:
+                    func, slot = fun.attr, _MAXSPLIT_FUNCS[fun.attr]
+                    spelled = f"re.{func}"
+                elif is_pattern(fun.value):
+                    func, slot = fun.attr, _PATTERN_FUNCS[fun.attr]
+                    spelled = f"re.Pattern.{func}"
+            elif isinstance(fun, ast.Name) and fun.id in from_funcs:
+                func = from_funcs[fun.id]
+                slot = _MAXSPLIT_FUNCS[func]
+                spelled = f"re.{func}"
+            if func is None:
+                continue
+            filled = len(node.args) > slot or any(
+                isinstance(arg, ast.Starred) for arg in node.args[:slot + 1])
+            if filled:
+                errors.append(f"{name}:{node.lineno}: pass maxsplit/count to {spelled} "
+                              "as a keyword argument (positional is deprecated since Python 3.13)")
     return sorted(set(errors))
 
 

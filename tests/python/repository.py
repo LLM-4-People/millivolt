@@ -561,24 +561,78 @@ class RepositoryChecks(unittest.TestCase):
     def test_python_positional_maxsplit_detector(self):
         # The fixture text is assembled so this scanned source file never
         # carries the literal deprecated spelling itself.
+        msg = ("pass maxsplit/count to {func} as a keyword argument "
+               "(positional is deprecated since Python 3.13)")
         calls = (("split", "re.split(pattern, text, " + "1)"),
                  ("sub", "re.sub(pattern, repl, text, " + "2)"),
                  ("subn", "re.subn(pattern, repl, text, " + "3)"))
         flagged = [(f"tests/python/example_{name}.py", "import re\nx = " + call + "\n")
                    for name, call in calls]
-        self.assertEqual(check.python_positional_maxsplit_errors(flagged), [
-            f"tests/python/example_{name}.py:2: pass maxsplit/count to re.{name} "
-            "as a keyword argument (positional is deprecated since Python 3.13)"
-            for name, _ in calls])
+        want = [f"tests/python/example_{name}.py:2: " + msg.format(func=f"re.{name}")
+                for name, _ in calls]
+        # The forms the trailing-integer regex missed (R3-C5): positional
+        # flags after the limit, nested parens, a multiline call, a variable
+        # limit, compiled patterns, an aliased re import, a from-import and
+        # the direct compile-call receiver. Every one is the same deprecated
+        # positional slot filling on the pinned interpreter.
+        missed = [
+            ("tests/python/example_flags.py",
+             "import re\nx = re.split(pattern, text, " + "1, re.I)\n", 2, "re.split"),
+            ("tests/python/example_subflags.py",
+             "import re\nx = re.sub(pattern, repl, text, " + "2, flags=re.I)\n", 2, "re.sub"),
+            ("tests/python/example_subnflags.py",
+             "import re\nx = re.subn(pattern, repl, text, " + "3, re.I)\n", 2, "re.subn"),
+            ("tests/python/example_nested.py",
+             "import re\nx = re.split(fn(), text, " + "1)\n", 2, "re.split"),
+            ("tests/python/example_multiline.py",
+             "import re\nx = re.split(\n    pattern,\n    text,\n    " + "1)\n", 2, "re.split"),
+            ("tests/python/example_variable.py",
+             "import re\nx = re.split(pattern, text, n)\n", 2, "re.split"),
+            ("tests/python/example_compiled.py",
+             "import re\np = re.compile(pattern)\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
+            ("tests/python/example_compiled_sub.py",
+             "import re\np = re.compile(pattern)\nx = p.sub(repl, text, " + "2)\n", 3, "re.Pattern.sub"),
+            ("tests/python/example_compiled_subn.py",
+             "import re\np = re.compile(pattern)\nx = p.subn(repl, text, " + "3)\n", 3, "re.Pattern.subn"),
+            ("tests/python/example_alias.py",
+             "import re as rx\nx = rx.split(pattern, text, " + "1)\n", 2, "re.split"),
+            ("tests/python/example_fromimport.py",
+             "from re import split\nx = split(pattern, text, " + "1)\n", 2, "re.split"),
+            ("tests/python/example_direct.py",
+             "import re\nx = re.compile(pattern).split(text, " + "1)\n", 2, "re.Pattern.split"),
+        ]
+        for name, text, line, func in missed:
+            flagged.append((name, text))
+            want.append(f"{name}:{line}: " + msg.format(func=func))
+        self.assertEqual(check.python_positional_maxsplit_errors(flagged), sorted(set(want)))
         # Keyword spellings, no-limit calls and str.split positional limits
-        # (not deprecated) never flag.
+        # (not deprecated) never flag, through every receiver form.
         clean = [("tests/python/example.py",
                   "import re\n"
                   "a = re.split(pattern, text, maxsplit=1)\n"
                   "b = re.sub(pattern, repl, text, count=2)\n"
                   "c = re.subn(pattern, repl, text, count=0)\n"
                   "d = re.split(pattern, text)\n"
-                  "e = text.split(',', 1)\n")]
+                  "e = text.split(',', 1)\n"),
+                 ("tests/python/example_clean_compiled.py",
+                  "import re\n"
+                  "p = re.compile(pattern)\n"
+                  "a = p.split(text, maxsplit=1)\n"
+                  "b = p.sub(repl, text, count=2)\n"
+                  "c = p.subn(repl, text, count=0)\n"
+                  "d = p.split(text)\n"),
+                 ("tests/python/example_clean_alias.py",
+                  "import re as rx\n"
+                  "from re import sub\n"
+                  "a = rx.split(pattern, text, maxsplit=1)\n"
+                  "b = sub(pattern, repl, text, count=2)\n"),
+                 # A name reassigned to a string is no longer a compiled
+                 # pattern: its str.split positional limit stays exempt.
+                 ("tests/python/example_reassigned.py",
+                  "import re\n"
+                  "p = re.compile(pattern)\n"
+                  "p = 'text'\n"
+                  "a = p.split(',', 1)\n")]
         self.assertEqual(check.python_positional_maxsplit_errors(clean), [])
 
     def test_python_hygiene_corpus_scope(self):
@@ -598,8 +652,11 @@ class RepositoryChecks(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("git"), "git is required for the source inventory")
     def test_real_tree_has_no_positional_maxsplit(self):
-        # The gate code runs on the interpreter pinned by .python-version;
-        # a reintroduced positional maxsplit/count reddens here.
+        # The gate code runs on the interpreter pinned by .python-version.
+        # The AST scan flags any positional maxsplit/count slot filling in
+        # the gate corpus - re.split/re.sub/re.subn through any alias or
+        # from-import, and compiled Pattern methods - so a reintroduced
+        # deprecated form reddens here (R3-C5).
         _, names = check.source_inventory(check.ROOT)
         self.assertEqual(check.python_positional_maxsplit_errors(
             check.python_hygiene_corpus(check.ROOT, names)), [])
