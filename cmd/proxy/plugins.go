@@ -267,7 +267,7 @@ func scanPluginInbox(cfg *config.Config, trust *plugins.Trust) (inboxInstallRepo
 		return report, fmt.Errorf("plugin inbox has more than %d entries", maxInboxEntries)
 	}
 	for _, name := range names {
-		if !strings.HasSuffix(name, ".mvplugin") {
+		if !strings.HasSuffix(name, plugins.PackageArchiveSuffix) {
 			continue
 		}
 		report.Scanned++
@@ -456,11 +456,11 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 			continue
 		}
 		fileCount++
-		if fileCount > 1 || !strings.HasSuffix(part.FileName(), ".mvplugin") {
+		if fileCount > 1 || !strings.HasSuffix(part.FileName(), plugins.PackageArchiveSuffix) {
 			part.Close()
 			return report, errInvalidUpload
 		}
-		tmp, err := os.CreateTemp("", "millivolt-plugin-upload-*.mvplugin")
+		tmp, err := os.CreateTemp("", "millivolt-plugin-upload-*"+plugins.PackageArchiveSuffix)
 		if err != nil {
 			part.Close()
 			return report, err

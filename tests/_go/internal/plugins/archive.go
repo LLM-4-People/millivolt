@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -191,6 +192,39 @@ func TestReadPackageRefusesZip64OffsetSentinelCheaply(t *testing.T) {
 	if _, err := ReadPackage(raw); err == nil || !strings.Contains(err.Error(), "ZIP64") {
 		t.Fatalf("ReadPackage on the offset-sentinel archive = %v, want the cheap ZIP64 refusal", err)
 	}
+}
+
+// TestPackageSuffixPatternsComposeFromTheConstants is the R2-C16 contract
+// pin: every suffix-bearing pattern equals the composition from the format
+// constants, so a suffix change a filter misses reddens here instead of
+// silently filtering the wrong names.
+func TestPackageSuffixPatternsComposeFromTheConstants(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"packagePinPattern", packagePinPattern.String(),
+			`^[a-z0-9][a-z0-9._-]{0,63}` + regexp.QuoteMeta(PackageArchiveSuffix) + `$`},
+		{"pluginAssetPattern", pluginAssetPattern.String(),
+			`^[a-z0-9][a-z0-9._-]{0,127}` + regexp.QuoteMeta(PackageArchiveSuffix) + `$`},
+		{"pluginModulePattern", pluginModulePattern.String(),
+			`^[A-Za-z0-9._-]+` + regexp.QuoteMeta(PackageModuleSuffix) + `$`},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want the suffix-constant composition %q", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+// TestPackageSuffixLiteralsHaveOneOwner is the R2-C16 drift detector: the
+// quoted suffix literals live exactly once, on their constant declarations;
+// a re-spelled literal at a filter site reddens the pin.
+func TestPackageSuffixLiteralsHaveOneOwner(t *testing.T) {
+	requireSingleOwnerLine(t, map[string]string{
+		`".mvplugin"`: "PackageArchiveSuffix",
+		`".wasm"`:     "PackageModuleSuffix",
+	})
 }
 
 func makePackageZip(t testing.TB, entries ...packageZipEntry) []byte {

@@ -43,8 +43,8 @@ func scanPluginDir(dir string) ([]scannedPlugin, error) {
 	count := 0
 	for _, entry := range entries {
 		name := entry.Name()
-		isModule := strings.HasSuffix(name, ".wasm")
-		isArchive := strings.HasSuffix(name, ".mvplugin")
+		isModule := strings.HasSuffix(name, PackageModuleSuffix)
+		isArchive := strings.HasSuffix(name, PackageArchiveSuffix)
 		if !isModule && !isArchive {
 			continue
 		}
@@ -71,8 +71,8 @@ func markDuplicateIDs(scanned []scannedPlugin) {
 		id := ""
 		if entry.manifest != nil {
 			id = entry.manifest.ID
-		} else if strings.HasSuffix(entry.name, ".mvplugin") {
-			id = strings.TrimSuffix(entry.name, ".mvplugin")
+		} else if strings.HasSuffix(entry.name, PackageArchiveSuffix) {
+			id = archiveID(entry.name)
 		}
 		if id == "" {
 			continue
@@ -132,7 +132,7 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 		scanned.digest = pkg.ArchiveSHA256
 		return scanned
 	}
-	manifest, err := LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, ".wasm")+".json"))
+	manifest, err := LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, PackageModuleSuffix)+".json"))
 	if err != nil {
 		scanned.err = guestEntryError(err)
 		return scanned

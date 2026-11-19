@@ -35,7 +35,7 @@ const (
 
 var (
 	pluginIDPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	pluginModulePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+\.wasm$`)
+	pluginModulePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+` + regexp.QuoteMeta(PackageModuleSuffix) + `$`)
 )
 
 // Capability spellings. PluginCapabilities is the closed set of host imports
@@ -148,7 +148,7 @@ func (m *PluginManifest) Validate() error {
 		}
 	}
 	if !pluginModulePattern.MatchString(m.Module) {
-		return fmt.Errorf("module: must be a .wasm filename")
+		return fmt.Errorf("module: must be a %s filename", PackageModuleSuffix)
 	}
 	if !pluginValidDigest(m.ModuleSHA256) {
 		return fmt.Errorf("module_sha256: must be 64 lowercase hex characters")

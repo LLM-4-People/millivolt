@@ -32,15 +32,29 @@ const (
 	// and the manifest's Module field reads the same constant, so the format
 	// fact has one owner (A6).
 	PackageManifestName = "manifest.json"
-	PackageModuleName   = "module.wasm"
+	PackageModuleName   = "module" + PackageModuleSuffix
 	packageLicenseName  = "LICENSE"
 	packageReadmeName   = "README.md"
+
+	// PackageArchiveSuffix and PackageModuleSuffix are the one filename
+	// suffix facts of the plugin format: every boundary filter, pattern and
+	// id-from-stem derivation composes from them, so a format change cannot
+	// drift past a re-spelled literal (R2-C16). The package suite pins the
+	// quoted literals to these declarations and the patterns to the
+	// composition.
+	PackageArchiveSuffix = ".mvplugin"
+	PackageModuleSuffix  = ".wasm"
 )
 
 // PackageArchiveName is the one archive filename for a plugin id: the
 // package-format fact every load, pin, verify, install and producer path
 // reads (A1/A6).
-func PackageArchiveName(id string) string { return id + ".mvplugin" }
+func PackageArchiveName(id string) string { return id + PackageArchiveSuffix }
+
+// archiveID derives the plugin id from an archive filename, the one
+// id-from-stem fact the scan's duplicate-id computation and boot recovery
+// share (R2-C16).
+func archiveID(name string) string { return strings.TrimSuffix(name, PackageArchiveSuffix) }
 
 // CheckArchiveName enforces the archive-name-matches-id rule beside the
 // package reader, so every boundary that accepts a named archive shares one

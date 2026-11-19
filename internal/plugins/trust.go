@@ -26,7 +26,7 @@ const (
 	maxInstallStateStr = 256
 )
 
-var packagePinPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}\.mvplugin$`)
+var packagePinPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}` + regexp.QuoteMeta(PackageArchiveSuffix) + `$`)
 
 // SigningPayload is the exact byte sequence a signer signs. Both core and SDK
 // must use this order; adding a field requires an ABI version bump. The order

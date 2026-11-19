@@ -243,7 +243,7 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 	}
 	for _, entry := range scanned {
 		manifest, code, digest, archive := entry.manifest, entry.module, entry.digest, ""
-		if strings.HasSuffix(entry.name, ".mvplugin") {
+		if strings.HasSuffix(entry.name, PackageArchiveSuffix) {
 			archive = entry.name
 			// Any shape or policy error on the active archive offers the
 			// recorded previous archive as the one recovery source.
@@ -311,7 +311,7 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 	if locks == nil || r.lockPath == "" {
 		return nil, fmt.Errorf("recovery requires a configured lock file")
 	}
-	id := strings.TrimSuffix(name, ".mvplugin")
+	id := archiveID(name)
 	if !pluginIDPattern.MatchString(id) {
 		return nil, fmt.Errorf("invalid archive name %q", name)
 	}

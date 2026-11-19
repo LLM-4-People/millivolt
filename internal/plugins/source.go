@@ -35,7 +35,7 @@ var (
 		"release-assets.githubusercontent.com": true,
 	}
 	githubNamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
-	pluginAssetPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}\.mvplugin$`)
+	pluginAssetPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}` + regexp.QuoteMeta(PackageArchiveSuffix) + `$`)
 )
 
 // FetchedPlugin is one validated plugin archive from a remote source.
@@ -253,7 +253,7 @@ func (s *GitHubSource) fetchRelease(ctx context.Context, owner, repo, tag string
 		}
 		return githubRelease{Tag: doc.TagName, AssetURL: ref.assetURL}, nil
 	}
-	return githubRelease{}, fmt.Errorf("GitHub release has no .mvplugin asset")
+	return githubRelease{}, fmt.Errorf("GitHub release has no %s asset", PackageArchiveSuffix)
 }
 
 // fetchBytes reads one initial source URL under an explicit byte cap. The
