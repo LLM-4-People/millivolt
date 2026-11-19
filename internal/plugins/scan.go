@@ -14,23 +14,27 @@ import (
 // load recovers invalid archives and Verify reports every row, so each caller
 // decides what an entry error means (A1). manifest, module and digest are set
 // only when err is nil; pkg is non-nil for .mvplugin archives and nil for
-// legacy .wasm pairs.
+// legacy .wasm pairs. duplicate carries the one duplicate-id refusal for the
+// second and later entries naming an id, so boot and Verify report the same
+// cause from the same fact (H1).
 type scannedPlugin struct {
-	name     string
-	manifest *PluginManifest
-	module   []byte
-	digest   string
-	pkg      *Package
-	err      error
+	name      string
+	manifest  *PluginManifest
+	module    []byte
+	digest    string
+	pkg       *Package
+	err       error
+	duplicate error
 }
 
 // scanPluginDir is the one enumeration/read owner for the plugin directory:
 // the suffix filter, the module-count cap, the regular-file and byte-cap
 // pre-checks, the bounded read, the package-or-manifest dispatch, the
-// archive-name rule and the digest match. LoadDirWithPolicy, Pin and Verify
-// all read it and keep their distinct policies (load: recovery, pins,
-// duplicate ids, instantiation; pin: signatures and SetPin; verify: report
-// rows). Directory-level failures abort; entry failures travel on the entry.
+// archive-name rule, the digest match and the duplicate-id fact.
+// LoadDirWithPolicy, Pin and Verify all read it and keep their distinct
+// policies (load: recovery, pins, instantiation; pin: signatures and SetPin;
+// verify: report rows). Directory-level failures abort; entry failures travel
+// on the entry.
 func scanPluginDir(dir string) ([]scannedPlugin, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -51,7 +55,35 @@ func scanPluginDir(dir string) ([]scannedPlugin, error) {
 		}
 		out = append(out, scanPluginEntry(dir, entry, isArchive))
 	}
+	markDuplicateIDs(out)
 	return out, nil
+}
+
+// markDuplicateIDs computes the one duplicate-id fact every caller shares:
+// the second and later entries naming an id carry the refusal boot reports.
+// The effective id of an unreadable archive is its filename stem, the id
+// recovery verifies, so the flag matches boot's post-recovery check; an
+// unreadable legacy pair has no known id and boot refuses it on its own
+// error before any duplicate could matter.
+func markDuplicateIDs(scanned []scannedPlugin) {
+	seen := make(map[string]string, len(scanned))
+	for i := range scanned {
+		entry := &scanned[i]
+		id := ""
+		if entry.manifest != nil {
+			id = entry.manifest.ID
+		} else if strings.HasSuffix(entry.name, ".mvplugin") {
+			id = strings.TrimSuffix(entry.name, ".mvplugin")
+		}
+		if id == "" {
+			continue
+		}
+		if other, exists := seen[id]; exists {
+			entry.duplicate = fmt.Errorf("duplicate plugin id %q already loaded from %q", id, other)
+		} else {
+			seen[id] = entry.name
+		}
+	}
 }
 
 // scanPluginEntry validates one entry through the shared chain. The digest is

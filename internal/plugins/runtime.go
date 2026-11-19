@@ -241,7 +241,6 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 	if err != nil {
 		return err
 	}
-	seen := make(map[string]string, MaxPluginFiles)
 	for _, entry := range scanned {
 		manifest, code, digest, archive := entry.manifest, entry.module, entry.digest, ""
 		if strings.HasSuffix(entry.name, ".mvplugin") {
@@ -276,13 +275,13 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 				return fmt.Errorf("plugin module %q: %w", entry.name, err)
 			}
 		}
-		// One explicit duplicate-id refusal at validation: a .wasm pair and
-		// a .mvplugin archive naming the same id must fail with the real
-		// cause, not wazero's module-name collision message (R1-35).
-		if other, exists := seen[manifest.ID]; exists {
-			return fmt.Errorf("plugin module %q: duplicate plugin id %q already loaded from %q", entry.name, manifest.ID, other)
+		// The duplicate-id refusal is the shared scan owner's fact, computed
+		// over the same effective ids recovery verifies: a .wasm pair and a
+		// .mvplugin archive naming the same id fail with the real cause, not
+		// wazero's module-name collision message (R1-35, H1).
+		if entry.duplicate != nil {
+			return fmt.Errorf("plugin module %q: %w", entry.name, entry.duplicate)
 		}
-		seen[manifest.ID] = entry.name
 		if err := r.load(ctx, manifest, code, archive); err != nil {
 			return fmt.Errorf("plugin module %q: %w", entry.name, err)
 		}

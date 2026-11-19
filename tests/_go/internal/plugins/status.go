@@ -248,6 +248,35 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 		}
 	})
 
+	t.Run("duplicate id", func(t *testing.T) {
+		dir := t.TempDir()
+		// A .wasm pair and a .mvplugin archive naming one id: boot refuses
+		// the set, so Verify must report the same refusal, not all-ok (H1).
+		writePlugin(t, dir, "dup", code, []string{capLog})
+		writeRuntimeArchive(t, dir, "dup", "0.1.0", code, []string{capLog}, "", nil)
+		r := newTestRuntime(t)
+		bootErr := r.LoadDir(context.Background(), dir)
+		if bootErr == nil || !strings.Contains(bootErr.Error(), "duplicate plugin id") {
+			t.Fatalf("boot accepted a duplicate id: %v", bootErr)
+		}
+		report, err := r.Verify(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.OK {
+			t.Fatalf("Verify reported loadable for a directory boot refuses: %+v", report)
+		}
+		dupRows := 0
+		for _, row := range report.Modules {
+			if strings.Contains(row.Detail, "duplicate plugin id") {
+				dupRows++
+			}
+		}
+		if dupRows != 1 {
+			t.Fatalf("Verify rows = %+v, want exactly one duplicate-id refusal naming the cause", report.Modules)
+		}
+	})
+
 	t.Run("verified set stays ok", func(t *testing.T) {
 		dir := t.TempDir()
 		trust, err := LoadTrust(writeTrust(t, dir, "release", pub))

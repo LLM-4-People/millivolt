@@ -217,11 +217,11 @@ type VerifyEntry struct {
 
 // Verify re-checks the committed plugin files through the shared directory
 // scan without loading code, applying the same policy as boot: trust
-// signatures, the committed digest pins and the version floor. An all-ok
-// report therefore means the set would load (H1). The pins come from the
-// committed lock document, not the boot snapshot, so state committed after
-// boot is honored. Each entry becomes one report row; an entry refusal is
-// the row's detail, never a silent pass.
+// signatures, the committed digest pins, the version floor and the
+// duplicate-id refusal. An all-ok report therefore means the set would load
+// (H1). The pins come from the committed lock document, not the boot
+// snapshot, so state committed after boot is honored. Each entry becomes one
+// report row; an entry refusal is the row's detail, never a silent pass.
 func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 	report := VerifyReport{OK: true, Modules: []VerifyEntry{}}
 	if dir == "" {
@@ -256,6 +256,11 @@ func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 		}
 		if err == nil {
 			err = CheckMinMillivolt(entry.manifest.MinMillivolt)
+		}
+		if err == nil {
+			// The shared scan owner's duplicate-id fact: a set boot refuses
+			// is never reported loadable (H1).
+			err = entry.duplicate
 		}
 		if err != nil {
 			item.Detail = err.Error()
