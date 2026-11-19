@@ -235,24 +235,27 @@ func TestRulePackVerifierMalformedSidecar(t *testing.T) {
 	}
 }
 
-// TestRulePackVerifierDevMode pins the empty-trust parity with modules: a
-// configured file with zero keys (or no trust at all) leaves unsigned packs
-// loadable through the same adapter.
+// TestRulePackVerifierDevMode pins the development-mode parity with modules:
+// no trust file (or a nil trust) leaves unsigned packs loadable through the
+// same adapter. A configured zero-key trust file is refused at load, so the
+// pack path can never fail open beside the module path (H2).
 func TestRulePackVerifierDevMode(t *testing.T) {
 	dir := t.TempDir()
 	writeRulePack(t, dir, "pack.yaml", "model_rules:\n  - mode: lower\n")
-	emptyTrust := writeTrustDocument(t, `{"keys":[]}`)
-	trust, err := LoadTrust(emptyTrust)
+	base := packBase(dir, "")
+	devTrust, err := LoadTrust("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := packBase(dir, emptyTrust)
-	if _, _, err := config.ApplyRulePacks(base, trust.RulePackVerifier(dir)); err != nil {
-		t.Fatalf("dev-mode pack refused with an empty trust store: %v", err)
+	if _, _, err := config.ApplyRulePacks(base, devTrust.RulePackVerifier(dir)); err != nil {
+		t.Fatalf("dev-mode pack refused with no trust file: %v", err)
 	}
 	var nilTrust *Trust
 	if _, _, err := config.ApplyRulePacks(base, nilTrust.RulePackVerifier(dir)); err != nil {
 		t.Fatalf("dev-mode pack refused with a nil trust: %v", err)
+	}
+	if _, err := LoadTrust(writeTrustDocument(t, `{"keys":[]}`)); err == nil || !strings.Contains(err.Error(), "at least one key") {
+		t.Fatalf("configured zero-key trust file accepted on the pack path: %v", err)
 	}
 }
 

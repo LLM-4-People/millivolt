@@ -86,6 +86,8 @@ signature, and the filename binds a signature to one exact file.
   is empty.
 - When `plugin_trust_file` is configured, every archive must carry a valid signer
   and signature, and every rule pack a valid sidecar signature.
+- A configured trust file with zero keys is a misconfiguration and fails boot;
+  development mode is no trust file at all.
 - Remote installs always require `plugin_trust_file` and a valid signature.
 - A pin changes only through a verified install, update, rollback or explicit pin
   operation.

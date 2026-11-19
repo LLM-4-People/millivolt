@@ -1017,7 +1017,8 @@ plugin_credentials_file: ""
 
 # Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned
 # development manifests and rule packs; when set, every plugin manifest and every rule
-# pack must carry a valid signer and signature. Restart required.
+# pack must carry a valid signer and signature, and a configured file with zero keys is a
+# misconfiguration that fails boot. Restart required.
 # Hot-reload: NO (restart required).
 #   type: string · range <= 4096 · default 
 plugin_trust_file: ""

@@ -220,7 +220,8 @@ seed so a second run reproduces the exact archive. The stdout summary carries
 
 With no `plugin_trust_file`, unsigned development manifests and rule packs load.
 With trust configured, every manifest and rule pack must verify, and remote
-installs always require trust. Never commit a private signing key.
+installs always require trust. A configured trust file with zero keys is a
+misconfiguration and fails boot. Never commit a private signing key.
 
 ### Install, update, rollback
 

@@ -187,21 +187,21 @@ func TestTrustRejectsTamperedPayload(t *testing.T) {
 	}
 }
 
-// TestTrustDevModeAllowsUnsigned pins the empty-trust semantics: no path, or
-// a configured file with zero keys, is development mode and leaves unsigned
-// manifests loadable.
+// TestTrustDevModeAllowsUnsigned pins the development-mode semantics: NO
+// trust file (empty path) or a nil Trust leaves unsigned manifests loadable.
+// A configured file with zero keys is a misconfiguration, not dev mode:
+// LoadTrust refuses it so boot fails closed instead of silently admitting
+// unsigned plugins and packs (H2).
 func TestTrustDevModeAllowsUnsigned(t *testing.T) {
-	for _, path := range []string{"", writeTrustDocument(t, `{"keys":[]}`)} {
-		trust, err := LoadTrust(path)
-		if err != nil {
-			t.Fatalf("LoadTrust(%q): %v", path, err)
-		}
-		if trust.Configured() {
-			t.Fatalf("LoadTrust(%q) reports configured with zero keys", path)
-		}
-		if err := trust.Verify(fixtureManifest()); err != nil {
-			t.Fatalf("dev mode refused an unsigned manifest: %v", err)
-		}
+	trust, err := LoadTrust("")
+	if err != nil {
+		t.Fatalf("LoadTrust with no path: %v", err)
+	}
+	if trust.Configured() {
+		t.Fatal("LoadTrust with no path reports configured")
+	}
+	if err := trust.Verify(fixtureManifest()); err != nil {
+		t.Fatalf("dev mode refused an unsigned manifest: %v", err)
 	}
 	var nilTrust *Trust
 	if nilTrust.Configured() {
@@ -209,6 +209,9 @@ func TestTrustDevModeAllowsUnsigned(t *testing.T) {
 	}
 	if err := nilTrust.Verify(fixtureManifest()); err != nil {
 		t.Fatalf("nil trust refused an unsigned manifest: %v", err)
+	}
+	if _, err := LoadTrust(writeTrustDocument(t, `{"keys":[]}`)); err == nil || !strings.Contains(err.Error(), "at least one key") {
+		t.Fatalf("configured zero-key trust file accepted: %v", err)
 	}
 }
 

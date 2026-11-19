@@ -463,7 +463,7 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 			Help: "Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. Restart required.",
 			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
 		{Key: "plugin_trust_file", Category: "plugins", Label: "Trusted plugin signers",
-			Help: "Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests and rule packs; when set, every plugin manifest and every rule pack must carry a valid signer and signature. Restart required.",
+			Help: "Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests and rule packs; when set, every plugin manifest and every rule pack must carry a valid signer and signature, and a configured file with zero keys is a misconfiguration that fails boot. Restart required.",
 			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
 		{Key: "plugin_lock_file", Category: "plugins", Label: "Plugin digest pins",
 			Help: "Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. Restart required for pin changes to load.",

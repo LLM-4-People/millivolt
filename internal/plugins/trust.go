@@ -58,14 +58,18 @@ type trustKey struct {
 	Ed25519Public string `json:"ed25519_public"`
 }
 
-// Trust is the bounded set of signers this process accepts. An empty trust
-// store is development mode: unsigned manifests are allowed.
+// Trust is the bounded set of signers this process accepts. Development mode
+// is NO trust file (empty path) or a nil Trust: unsigned manifests are
+// allowed. A configured file must name at least one key; a zero-key file is
+// a misconfiguration refused at load, never a silent fail-open (H2).
 type Trust struct {
 	keys map[string]ed25519.PublicKey
 }
 
 // LoadTrust reads one bounded JSON document through the strict adminjson
-// boundary. An empty path means no verifiers.
+// boundary. An empty path means no verifiers (development mode). A configured
+// path with zero keys is refused so boot fails closed instead of admitting
+// unsigned plugins and rule packs beside an operator who configured trust.
 func LoadTrust(path string) (*Trust, error) {
 	trust := &Trust{keys: map[string]ed25519.PublicKey{}}
 	if path == "" {
@@ -78,6 +82,9 @@ func LoadTrust(path string) (*Trust, error) {
 	var file trustFile
 	if err := adminjson.Unmarshal(raw, &file); err != nil {
 		return nil, fmt.Errorf("plugin trust %q: %w", path, err)
+	}
+	if len(file.Keys) == 0 {
+		return nil, fmt.Errorf("plugin trust %q: a configured trust file must name at least one key; remove plugin_trust_file for development mode", path)
 	}
 	if len(file.Keys) > maxTrustKeys {
 		return nil, fmt.Errorf("plugin trust %q: more than %d keys", path, maxTrustKeys)
