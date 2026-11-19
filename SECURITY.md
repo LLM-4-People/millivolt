@@ -136,6 +136,15 @@ guest never supplies HTML, CSS or JavaScript.
   archive with no verified previous archive fails boot. `plugin_boot_recovery`
   (default on) is the operator's recovery toggle; setting it false fails boot
   closed so the invalid archive can be inspected.
+- The pinned wazero v1.12.0 binary decoder has a known unreleased vector-size
+  amplification hardening (upstream PR #2567, merged after the release): a
+  crafted module can declare a vector count larger than the remaining input
+  and trigger a large host-heap allocation at compile time. The signature and
+  digest-pin trust gate ahead of compilation mitigates this by restricting
+  decoder input to trusted plugins; development mode loads unsigned modules,
+  so `plugin_dir` must be operator-trusted. The guest memory limit bounds
+  guest linear memory, not this host allocation. Upgrade when a stable wazero
+  release carries the fix.
 
 ## Client identity is a claim, not an authentication
 
