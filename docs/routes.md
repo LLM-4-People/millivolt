@@ -42,12 +42,12 @@ both.
 | `POST /admin/purge` | Delete matching finalized records. A genuinely bodyless POST deletes everything: that is the deliberate full-history command, it answers `200` rather than `404`, and any query key must be moved into a body instead. Otherwise the body is `{"filter":{...},"reviewed_count":N}`: an empty/invalid filter is rejected, and a supplied reviewed count is counted again inside the delete transaction, refusing with 409 when the row set moved. `status_code=0`, `debug=0` and `has_error=0` mean "no constraint" on that dimension, not a match for zero or false. The response is `{"deleted":N,"buffer_removed":N}`. Filters are body-only: any query key is rejected with 400 before the body is read, so `?provider=...` can never broaden the no-body full delete. |
 | `GET /admin/backup` | Download the self-checked `.mvb` Settings backup archive of config and/or database members. `?config=1` and `?database=1` select members, defaulting to both when no key is given; an explicit empty selection is an error. The query grammar is strict: parse errors, repeated or unknown keys, and malformed values all return 400. |
 | `POST /admin/restore` | Restore an uploaded `.mvb` Settings backup archive, validated before anything is applied. `?inspect=1` previews the archive (created time, member sizes, the config values plus their changed-key lists against defaults and the live config, and the database request span when a live store stages the member) without applying anything. A store-less preview still reports the member's presence and decoded size with `inspectable:false` and the reason. `?config=1` and `?database=1` select members as on backup; `?config_mode=` and `?database_mode=` take merge or replace and default to replace when omitted; an explicit empty or whitespace value is rejected as malformed. Success reports the `restart_required` keys. The upload is exempt from `request_body_read_timeout` (the idle bound still applies) and an expired read deadline answers 408. The query grammar is strict: parse errors, repeated or unknown keys, and malformed values all return 400. |
-| `GET/POST /admin/plugins` | Plugin status and global actions. GET reports the loaded modules (`status`), the boot-bound plugin configuration (`config`) and the async record fan-out (`delivery`: queue capacity and the exact drop total). POST `{"action":"verify"}` re-verifies every committed archive against the lock digests; `{"action":"pin"}` pins every installed module to its committed digest and tolerates a not-yet-created lock document. Both actions are global and report every module; there is no per-id variant. Enabling and disabling remain boot-time config changes. |
+| `GET/POST /admin/plugins` | Plugin status and global actions. GET reports the loaded modules (`status`), the boot-bound plugin configuration (`config`) and the async record fan-out (`delivery`: queue capacity and the exact drop total). POST `{"action":"verify"}` re-verifies every committed archive against its manifest and digest without loading code; `{"action":"pin"}` records every module's current digest and tolerates a not-yet-created lock document, but requires `plugin_lock_file` to be configured (400 otherwise). Both actions are global and report every module; there is no per-id variant. Enabling and disabling remain boot-time config changes. |
 | `POST /admin/plugins/install` | Install one signed plugin archive: a multipart upload (one `file` part named `*.mvplugin`), `{"source":"github:owner/repo@tag"}` (requires `plugin_downloads_enabled` and a configured trust store), or `{"action":"install_inbox"}` scanning the configured inbox (at most 16 entries, regular files only, symlinks never followed). Uploads are capped at the package archive limit plus a named multipart overhead, and the staged temp file is removed on every exit path. Every outcome, including refusals, writes one audit line; a refused remote reference is never echoed. |
 | `POST /admin/plugins/uninstall` | `{"id"}` removes one module and its committed state. The active archive is staged by rename, never left missing. Reports `restart_required:true`. |
 | `GET /admin/plugins/updates/check?id=` | Report newer verified release candidates for one module's GitHub source without mutating files. Requires enabled downloads and a configured trust store; a candidate must pass signature and minimum-version verification before it is surfaced. |
-| `POST /admin/plugins/update` | `{"id"}` fetches, verifies and commits one newer release; the previous archive is retained as `.prev` for rollback. An optional `source` overrides the recorded reference. Downgrades require `allow_downgrade:true` and capability changes require `confirm_capability_change:true`. Requires enabled downloads. |
-| `POST /admin/plugins/rollback` | `{"id"}` restores the retained `.prev` archive after full verification; the rolled-from archive becomes the new `.prev`, so the action stays reversible. A tampered active archive refuses the rollback. |
+| `POST /admin/plugins/update` | `{"id"}` fetches, verifies and commits one newer release; the previous archive is retained as `.prev` for rollback. An optional `source` overrides the recorded reference. Downgrades require `allow_downgrade:true`; added capabilities require `confirm_capability_change:true` (removed capabilities are reported but do not block). Requires enabled downloads and a configured trust store, and consults the managed install record: a boot-placed module without one is refused as not installed. |
+| `POST /admin/plugins/rollback` | `{"id"}` restores the retained `.prev` archive after full verification of both archives; the rolled-from archive becomes the new `.prev`, so the action stays reversible. A tampered active archive refuses the rollback, and a module with no previous archive or no managed install record is refused honestly. |
 | `GET /metrics/export` | Download all or exactly filtered finalized records as a gzip artifact named `millivolt-logs-<timestamp>.json.gz`; gunzip it for the JSON array. `status_code=0` and `debug=0` mean "no constraint" on that dimension. A debug capture rides as a sibling `debug_capture` member only for a row that has a stored sidecar, so debug bodies appear only while durable storage is live; a ring-only export never carries them, and debug bodies stay sensitive either way. |
 | `GET /metrics/query?q=` | Restricted SELECT with timeout/output limits; 503 when durable storage is disabled. Not a hostile-query sandbox. |
 | `GET /metrics/bootstrap` | Dashboard state and full/incremental recent-record snapshot. |
@@ -74,6 +74,12 @@ is retained between requests.
 The admitted credential keys an in-memory cache of its SDK server object. The
 cache is never logged or persisted, and it lets repeated calls avoid rebuilding
 the 25 registrations. `GET` and `DELETE` answer `405`.
+
+A scoped plugin credential narrows the registered tools to its granted
+capabilities plus the local docs registrations; the cache key includes the scope
+set, so alternating callers rebuild it. Its internal calls are re-validated by
+the same gate against the same derived route table, and an unmapped route or a
+missing capability is 403. See [Security](../SECURITY.md#plugin-platform).
 
 `/mcp/...` look-alikes are reserved and answer `404`, never inference. A
 reserved-namespace spelling whose separator is single-encoded (`%2f` or `%5c`,
@@ -158,6 +164,13 @@ request on a dashboard, admin, metrics or dash route also mints a session
 cookie, because the dashboard's live feed uses EventSource, which cannot send
 Authorization headers. The `/mcp` endpoint deliberately returns no cookie: its
 caller forwards the credential on the endpoint's internal calls.
+
+A scoped plugin credential is a boot-loaded narrowing of the operator token for
+MCP clients, not a second identity. It is accepted as a Bearer only on `/mcp`
+and the transport's context-marked internal calls; on any other gated route it
+is 403, it never mints a session cookie, and it is lockout-neutral. The full
+operator token remains the superset. See [MCP transport](#mcp-transport) and
+[Security](../SECURITY.md#plugin-platform).
 
 The cookie is HttpOnly (script never reads it), SameSite Strict, scoped to
 12 hours, and signed with a key derived from the operator token, so a

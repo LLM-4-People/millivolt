@@ -480,6 +480,48 @@ dashboard plane: pause, limits, configuration, restart, purge. Treat the client
 configuration that carries it as sensitive and keep it out of shared
 repositories. See [Security](../SECURITY.md).
 
+## Scoped plugin credentials
+
+The endpoint also admits a scoped plugin credential: a narrowing of the operator
+token for an MCP client, not a user account or a second identity. The full
+operator token remains the superset. The credential file
+(`plugin_credentials_file`) stores SHA-256 digests and capability scopes, never
+raw tokens, so a settings backup cannot export a usable credential. It is loaded
+once at boot (restart to apply), holds at most 64 entries, and any malformed
+entry fails the whole load.
+
+The scope vocabulary is closed and owned by the MCP capability owner:
+`read:metrics`, `read:records`, `read:audit`, `read:config`, `control:pause`,
+`control:audit`, `admin:config`, `admin:history`. An unknown capability is a load
+error. `read:config` here is the MCP operator permission, distinct from the
+plugin guest capability vocabulary, which has no config access at all.
+
+A scoped credential is accepted as a Bearer only on `/mcp` and on the transport's
+unforgeable context-marked internal calls. It never mints a session cookie and
+never reaches the dashboard plane: a scoped Bearer on any other gated route is
+403. Unmapped routes or methods and missing capabilities are 403, and spoofed
+internal headers are ignored because the mark is a context value, not a header.
+
+The registered tool surface is derived from the granted capabilities plus the
+three local docs registrations, which need no capability. The full operator
+surface remains 25 tools. Each tool's required set is the union of its declared
+internal routes' requirements, computed from one route table, so admission,
+registration and the gate's internal-call enforcement cannot drift. Two
+derivations worth knowing: `set_throttle` needs `read:audit` for its provider
+vocabulary guard, and `values` needs `read:records` plus `read:metrics`.
+
+Scoped admission is lockout-neutral: it neither clears nor burns the operator
+brute-force budget. A locked-out IP is denied the operator plane while scoped
+`/mcp` keeps working; only a correct operator credential or session clears the
+history. The single-entry server cache keys on the credential plus its scope set,
+so alternating callers rebuild it on each switch; correctness holds under any
+alternation, and the rebuild cost is the accepted trade for not adding an LRU.
+
+Plugin management itself stays operator-only through the dashboard and the
+plugin admin routes; no scoped capability grants it. See
+[Security](../SECURITY.md#plugin-platform) and the
+[plugin ecosystem](plugin-ecosystem.md).
+
 ## Verification
 
 The unit suite uses a fake proxy that pins the exact method, path, query and

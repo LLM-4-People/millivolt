@@ -593,6 +593,58 @@ See [routes and debugging](routes.md) for exact admission, filtering and
 failure behavior, [containers and data](containers.md) for restart, and
 [operations](operations.md) for persistence, before using these controls.
 
+## Plugins view
+
+The Plugins view is an operator-controlled top-level tab beside Traffic, inside
+the main landmark. It renders the boot-loaded plugin status document the
+bootstrap already carries and drives every management mutation through the
+shared operator gates. The [plugin ecosystem](plugin-ecosystem.md) owns the
+model; [operations](operations.md#plugin-operations) owns the procedures.
+
+The tab strip is a `tablist`: each tab carries `aria-selected` and
+`aria-controls` with a roving tabindex, and each panel is a `tabpanel` labelled
+by its tab. Arrow keys move selection and focus with wrap, Home and End jump to
+the ends, and a modifier guard keeps browser Back and Forward working (Alt+Arrow
+does not switch views). The selected view persists and rides the URL hash. The
+pane carries `aria-busy` from the shared mutation gate, and the receipt line is a
+polite live region.
+
+The view has these surfaces:
+
+- **Module list.** Each loaded module shows its id, version, ABI, module file and
+  license, capability chips, failure and denial counts with distinct tones, and
+  its latest numeric observations. Empty state: "No plugin modules are loaded."
+- **Delivery queue.** The bounded fan-out's capacity and exact drop total, so
+  queue-full loss is visible instead of silent.
+- **Boot recoveries.** Any archive healed at boot from its verified previous
+  archive, with the recovered version.
+- **Global actions.** "Verify all modules" and "Pin all modules" act on the whole
+  directory and report every module; pin confirms first.
+- **Install and update card.** A multipart `.mvplugin` upload ("Upload a
+  .mvplugin package"), a GitHub release source ("Install from a GitHub release
+  source", placeholder `github:owner/repo@v1.0.0`), an inbox scan, an "Allow
+  added capabilities on update" checkbox, and the verified update candidates.
+- **Per-module actions.** Check updates, Roll back and Uninstall. Roll back and
+  Uninstall confirm through the shared destructive dialog with cancel focused
+  first; the update dialog names the added-capability allowance.
+- **Plugin panels card.** Guest descriptors render as declared tools and panels.
+  Structured numeric quota keys render as core-owned meters with an honest
+  unavailable state; every other key renders as bounded key/value text. Empty
+  states: "No plugin panels have been declared." and "empty panel".
+
+A quota meter is an `img` with a label like "rolling: 40% used, 60% left"; a
+malformed or absent value renders "unavailable", never a fail-open gauge. Guest
+strings are escaped and bounded, model strings route through the shared
+canonicalizer, and money through the shared money formatter. There is no guest
+HTML, CSS or JavaScript and no provider-specific branch in the view.
+
+The boot-bound note reads: "Plugins load at boot and run isolated per request.
+Configure paths, switches and trust in Settings, then restart to apply.
+Management actions stage changes for the next restart." Mutation receipts name
+the result and append " · restart required to load" when a restart is pending.
+The Settings sheet's Plugins category holds the nine configuration fields; it is
+configuration, not this management surface.
+
 ## Theme
 
 ![The theme tray split between the Black and Clear surfaces, with the two-pane comparator and all eight palettes](images/theme/tray.png)

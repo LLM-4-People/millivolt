@@ -191,6 +191,101 @@ download a self-checked config and/or database archive from
 deployments and both persistent volumes, use
 [container backup and restore](containers.md#image-only-backup-and-restore).
 
+## Plugin operations
+
+The optional plugin platform is deny by default and boot-bound. Enable it with
+`plugins_enabled`, set `plugin_dir`, and configure trust, pins, credentials,
+inbox, downloads and the fetch allowlist as needed. Every plugin key is
+restart-bound; the generated [settings reference](settings.md#plugins) lists each
+field's default and range. The [plugin ecosystem](plugin-ecosystem.md) owns the
+model and the [package contract](plugin-package.md) owns the archive rules.
+
+### Produce and trust a package
+
+The producer builds, signs, packages and verifies one archive through the real
+core host before writing it:
+
+```sh
+go run ./cmd/pluginpkg -dir demo-plugins/dashboard-focus -out /tmp/packages \
+  -key /path/to/operator.key -signer release
+```
+
+Without `-key` it generates a scratch development key; `-save-key` persists the
+seed so a second run reproduces the exact archive. The stdout summary carries
+`ed25519_public`; put it in the operator trust file, which holds public keys only:
+
+```json
+{"keys": [{"id": "release", "ed25519_public": "<64 lowercase hex>"}]}
+```
+
+With no `plugin_trust_file`, unsigned development manifests and rule packs load.
+With trust configured, every manifest and rule pack must verify, and remote
+installs always require trust. Never commit a private signing key.
+
+### Install, update, rollback
+
+Install accepts one multipart upload, one GitHub release source, or an inbox
+scan. All three stage verified files and report `restart_required: true`; restart
+to load them, then re-check status.
+
+```sh
+curl -X POST http://127.0.0.1:8080/admin/plugins/install \
+  -H "Authorization: Bearer $MILLIVOLT_OPERATOR_TOKEN" \
+  -F "file=@/tmp/packages/dashboard-focus.mvplugin"
+```
+
+A GitHub source needs `plugin_downloads_enabled` and a configured trust file; the
+inbox needs `plugin_inbox_dir`. Update checks report newer verified candidates
+without mutating files; an update stages one newer release and retains the
+previous archive for rollback. Added capabilities require explicit confirmation
+(`confirm_capability_change`); a downgrade requires `allow_downgrade`.
+
+```sh
+curl -H "Authorization: Bearer $MILLIVOLT_OPERATOR_TOKEN" \
+  'http://127.0.0.1:8080/admin/plugins/updates/check?id=dashboard-focus'
+curl -X POST http://127.0.0.1:8080/admin/plugins/update \
+  -H "Authorization: Bearer $MILLIVOLT_OPERATOR_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"id":"dashboard-focus"}'
+```
+
+Rollback restores the recorded previous archive after full verification and keeps
+the rolled-from version as the new previous, so it stays reversible. Uninstall
+removes the archive and its install state. Update and rollback consult the managed
+install record: a module placed directly in the plugin directory without an install
+record is refused honestly as not installed.
+
+Two UI honesty notes. The check-driven update flow surfaces only server-verified
+newer candidates, so the downgrade confirmation is unreachable from it by design;
+a downgrade would need a separate explicit-source affordance. The rollback button
+is always offered, and the server refuses honestly when no previous archive or
+install record exists.
+
+### Verify and pin
+
+`POST /admin/plugins` with `{"action":"verify"}` re-reads every committed archive
+against its manifest and digest without loading code. `{"action":"pin"}` records
+every module's current digest in the lock file; pin requires `plugin_lock_file`
+and is refused otherwise. Both actions are global and report every module. A
+pinned module whose digest changes fails boot until the pins are refreshed.
+
+### Boot-bound loading and recovery
+
+Modules load at boot and run isolated per request; management actions stage
+changes for the next restart. An invalid active archive fails boot closed unless
+`plugin_boot_recovery` (default on) heals it from a fully verified previous
+archive. The recovery is logged prominently and surfaced in the status
+`recoveries` list; setting the toggle false fails boot closed so the invalid
+archive can be inspected. Recovery never bypasses trust.
+
+### Observe delivery and failures
+
+`GET /admin/plugins` reports the loaded modules with their failure and denial
+counts and latest observations, the guest descriptors, and the delivery queue:
+its capacity and the exact drop total. The bootstrap carries the same document,
+so the Plugins view shows queue-full loss instead of hiding it. A drop is a
+best-effort observability loss, never an inference failure; guest failures and
+denials are counted per module and logged with the record id.
+
 ## Performance and footprint
 
 Separate deployment size, cold startup, idle footprint, request overhead and
