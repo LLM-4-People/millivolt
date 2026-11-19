@@ -352,10 +352,12 @@
      specificity, later wins) always beats the neutral base skin. Weight goes
      with impact: delete-matching = light red tint, DELETE EVERYTHING and a
      confirmed destructive operator action = solid red fill. */
-  .btn-danger { background: color-mix(in srgb, var(--err) 16%, transparent); border-color: var(--err); color: var(--err); }
-  /* Both danger hovers cap the tint at 20%: the error ink must stay above the
-     4.5 contrast floor on the panel in every palette and surface. */
-  .btn-danger:hover { background: color-mix(in srgb, var(--err) 20%, transparent); color: var(--err); }
+  .btn-danger { background: color-mix(in srgb, var(--err) var(--pill-tint), transparent); border-color: var(--err); color: var(--err); }
+  /* Both danger rungs ride the shared tint ladder (--pill-tint idle,
+     --pill-tint-strong hover): the error ink must stay above the 4.5 contrast
+     floor on every surface the button sits on - panel and the panel2 module
+     cards - in every palette (R2-C8). */
+  .btn-danger:hover { background: color-mix(in srgb, var(--err) var(--pill-tint-strong), transparent); color: var(--err); }
   .btn-danger-solid { background: var(--err); border-color: var(--err); color: var(--bg); font-weight: 600; }
   .btn-danger-solid:hover { background: var(--danger-hover); border-color: var(--danger-hover); color: var(--bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) var(--halo), transparent); }
   /* Accent-filled primary action (settings Apply, a console commit) -

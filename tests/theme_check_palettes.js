@@ -61,8 +61,14 @@ function contrastContract(css) {
   const selected = resolvedColorMix(css, '.theme-opt[aria-checked="true"]');
   const cancel = resolvedColorMix(css, '.pill.cancel');
   const retryPill = resolvedColorMix(css, '.pill.err');
+  const dangerIdle = resolvedColorMix(css, '.btn-danger');
+  const dangerHover = resolvedColorMix(css, '.btn-danger:hover');
   return {
-    dangerHoverTint: cssTintPercentage(css, '.btn-danger:hover', 'err'),
+    dangerIdleRole: dangerIdle.role,
+    dangerIdleTint: dangerIdle.alpha,
+    dangerIdleInk: cssInk(css, '.btn-danger'),
+    dangerHoverRole: dangerHover.role,
+    dangerHoverTint: dangerHover.alpha,
     dangerHoverInk: cssInk(css, '.btn-danger:hover'),
     retryIdleTint: cssTintPercentage(css, 'tr.retry-sub td', 'warn'),
     retryIdleInk: cssInk(css, 'tr.retry-sub td'),
@@ -91,6 +97,7 @@ function contrastContract(css) {
 function tintContractErrors(contract) {
   const errors = [];
   for (const [label, alpha] of [
+    ['danger idle', contract.dangerIdleTint],
     ['danger hover', contract.dangerHoverTint],
     ['retry idle', contract.retryIdleTint],
     ['retry hover', contract.retryHoverTint],
@@ -105,6 +112,12 @@ function tintContractErrors(contract) {
   }
   if (contract.cursorInk !== MUTED_INK) {
     errors.push(`chart cursor ink must be ${MUTED_INK}, got ${contract.cursorInk || 'none'}`);
+  }
+  if (contract.dangerIdleRole !== 'err') {
+    errors.push(`danger idle tint must derive from --err, got --${contract.dangerIdleRole || 'none'}`);
+  }
+  if (contract.dangerHoverRole !== 'err') {
+    errors.push(`danger hover tint must derive from --err, got --${contract.dangerHoverRole || 'none'}`);
   }
   if (contract.selectedRole !== 'accent') {
     errors.push(`selected palette tint must derive from --accent, got ${contract.selectedRole || 'none'}`);
@@ -123,6 +136,7 @@ function inkContractErrors(contract) {
   for (const [label, ink, expected] of [
     ['selected entity', contract.entityInk, TEXT_INK],
     ['cancelled pill', contract.cancelInk, TEXT_INK],
+    ['danger idle', contract.dangerIdleInk, ERR_INK],
     ['danger hover', contract.dangerHoverInk, ERR_INK],
     ['retry idle', contract.retryIdleInk, MUTED_INK],
     ['retry hover', contract.retryHoverInk, TEXT_INK],
