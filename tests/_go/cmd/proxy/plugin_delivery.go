@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +16,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/plugins"
+	"github.com/LLM-4-People/millivolt/internal/plugins/wasmfixture"
 	"github.com/LLM-4-People/millivolt/internal/proxy"
 )
 
@@ -251,5 +255,67 @@ func TestPluginDeliveryFinalizeDoesNotHoldTheInflightSlot(t *testing.T) {
 	}
 	if status != http.StatusOK {
 		t.Fatalf("second request status = %d while the guest fan-out blocks: the finalize held the in-flight slot", status)
+	}
+}
+
+// TestPluginDeliveryShutdownCloseLineIsNeutral is the consumer-side half of
+// the Close-return regression: the shutdown drain logs runtime.Close's error
+// with "plugin runtime close: %v" on every process exit. A guest trapping
+// mv_shutdown with a forged name-section name must not forge physical log
+// lines through this consumer. The owner escape (Runtime.Close flattens the
+// guest error) makes the line neutral; this pins the consumer so a future
+// raw re-wrap reddens here even while the owner stays escaped.
+func TestPluginDeliveryShutdownCloseLineIsNeutral(t *testing.T) {
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	code := wasmfixture.ModuleWithShutdown(nil, wasmfixture.HandleBody(), wasmfixture.TrapHandleBody(), nil)
+	// mv_shutdown is function index 2 in the import-free fixture.
+	code = wasmfixture.AppendNameSection(code, 2, "evil\x1b\naudit: plugin_install outcome=\"ok\" id=\"backdoor\" \x7f#")
+	sum := sha256.Sum256(code)
+	manifest := plugins.PluginManifest{
+		ID:           "shutdown-trapper",
+		Version:      "0.1.0",
+		ABI:          "v1",
+		MinMillivolt: "0.1.0",
+		Capabilities: []string{"log"},
+		Module:       plugins.PackageModuleName,
+		ModuleSHA256: hex.EncodeToString(sum[:]),
+		License:      "MIT",
+	}
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := plugins.WritePackage(manifestJSON, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writePluginArchive(t, dir, "shutdown-trapper", raw)
+	runtime, err := plugins.NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.LoadDir(context.Background(), dir); err != nil {
+		t.Fatalf("trapping shutdown guest rejected at load: %v", err)
+	}
+	d := newPluginDelivery(runtime)
+	// Isolate the shutdown lines: the per-instance failure line plus the
+	// aggregate Close consumer line, each one physical line. The delivery
+	// owns the Close through shutdown (no separate cleanup close).
+	logs.Reset()
+	d.shutdown()
+	out := logs.String()
+	if !strings.Contains(out, "plugin runtime close:") {
+		t.Fatalf("shutdown did not log the Close error: %q", out)
+	}
+	if strings.Contains(out, "\naudit: plugin_install") {
+		t.Fatalf("guest shutdown name forged a physical audit-shaped line through the Close consumer: %q", out)
+	}
+	if !strings.Contains(out, `evil\x1b\naudit:`) {
+		t.Fatalf("Close consumer line lost the escaped guest name: %q", out)
+	}
+	if n := strings.Count(out, "\n"); n != 2 {
+		t.Fatalf("shutdown close log spans %d physical lines, want 2 (per-instance + consumer): %q", n, out)
 	}
 }

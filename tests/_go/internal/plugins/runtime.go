@@ -695,19 +695,59 @@ func TestRuntimeTrapNameCannotForgeLogLines(t *testing.T) {
 	}
 }
 
-// appendFixtureNameSection appends a custom "name" section naming one
-// function, the channel wazero quotes in trap stack traces.
-func appendFixtureNameSection(module []byte, funcIdx int, name string) []byte {
-	nb := func(s string) []byte { return append(fixtureUleb(uint64(len(s))), []byte(s)...) }
-	entry := append(fixtureUleb(uint64(funcIdx)), nb(name)...)
-	content := append(fixtureUleb(1), entry...) // namemap vec with one association
-	subsection := append([]byte{0x01}, fixtureUleb(uint64(len(content)))...)
-	subsection = append(subsection, content...)
-	payload := append(nb("name"), subsection...)
-	out := append([]byte{0x00}, fixtureUleb(uint64(len(payload)))...)
-	out = append(out, payload...)
-	return append(module, out...)
+// TestRuntimeShutdownTrapNameCannotForgeAuditLines is the Close-return
+// regression (the escape-landscape survey's new raw external-text gap): a
+// guest that traps during mv_shutdown with a crafted name-section function
+// name produced the same wazero trap error as the mv_handle channel, but
+// Close kept the aggregate firstErr RAW while the per-instance log line
+// escaped. The returned error reaches the shutdown drain consumer
+// (cmd/proxy plugin_delivery "plugin runtime close: %v") on every process
+// exit, so the raw name forged physical host log lines, including audit
+// shapes. Close now flattens the guest error through the same escape owner;
+// the returned error and the per-instance line both stay neutral.
+func TestRuntimeShutdownTrapNameCannotForgeAuditLines(t *testing.T) {
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	dir := t.TempDir()
+	// The import-free fixture exports mv_init/mv_handle/mv_shutdown at
+	// indices 0/1/2, so the crafted name lands on mv_shutdown at index 2.
+	// mv_handle stays a no-op: only the shutdown call traps.
+	base := fixtureModuleWithShutdown(nil, handleBody(), trapHandleBody(), nil)
+	evilName := "evil\x1b\naudit: plugin_install outcome=\"ok\" id=\"backdoor\" \x7f#"
+	code := appendFixtureNameSection(base, 2, evilName)
+	writePlugin(t, dir, "trapper", code, []string{capLog})
+	r, err := NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatalf("module with crafted shutdown name rejected at load: %v", err)
+	}
+	err = r.Close(context.Background())
+	if err == nil {
+		t.Fatal("a trapping mv_shutdown must surface a Close error")
+	}
+	requireNeutralExternalText(t, err.Error())
+	if !strings.Contains(err.Error(), "audit: plugin_install") {
+		t.Fatalf("Close error lost the escaped diagnostic content: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), `evil\x1b\naudit:`) {
+		t.Fatalf("Close error did not escape the forged shutdown name: %q", err.Error())
+	}
+	// The per-instance shutdown failure line stays one physical line: the
+	// host's own trailing newline is the only one the guest cannot multiply.
+	out := logs.String()
+	if strings.Contains(out, "\naudit: plugin_install") {
+		t.Fatalf("guest-controlled shutdown name forged a physical audit-shaped log line: %q", out)
+	}
+	if n := strings.Count(out, "\n"); n != 1 {
+		t.Fatalf("shutdown failure log spans %d physical lines, want 1: %q", n, out)
+	}
 }
+
+// fixtureUleb stays for fixtureForgedImportModule, which builds its own
+// minimal module; the name-section assembly moved to the shared fixture
+// owner (wasmfixture.AppendNameSection).
 
 func fixtureUleb(n uint64) []byte {
 	var out []byte

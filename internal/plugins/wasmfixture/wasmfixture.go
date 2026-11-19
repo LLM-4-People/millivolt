@@ -96,6 +96,20 @@ func ModuleWithShutdown(imports []string, handle, shutdown []byte, chunks []Data
 	return module
 }
 
+// AppendNameSection appends a custom "name" section naming one function, the
+// channel wazero quotes verbatim in trap stack traces. Tests attach a forged
+// name carrying control bytes to prove guest-derived function names cannot
+// forge physical log lines through any error channel: the per-call failure
+// line, the boot load return and the Close return (F2, R2-C1).
+func AppendNameSection(module []byte, funcIdx int, name string) []byte {
+	entry := append(uleb(uint64(funcIdx)), nameBytes(name)...)
+	content := append(uleb(1), entry...) // namemap vec with one association
+	subsection := append([]byte{0x01}, uleb(uint64(len(content)))...)
+	subsection = append(subsection, content...)
+	payload := append(nameBytes("name"), subsection...)
+	return append(module, section(0, payload)...)
+}
+
 // HandleBody wraps call sequences in a lifecycle function body: no locals,
 // the calls, then a zero result.
 func HandleBody(calls ...[]byte) []byte {

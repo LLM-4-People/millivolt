@@ -85,12 +85,16 @@ func markDuplicateIDs(scanned []scannedPlugin) {
 	}
 }
 
-// guestEntryError neutralizes one external entry refusal before it travels
-// to a host log or stderr sink: the read owners return raw *PathError chains
-// embedding guest-controlled filenames verbatim, and package/manifest decode
-// errors can carry guest text. Flattening to escaped text is the same
-// contract the guest call sites use; entry-error consumers only format the
-// text, never match sentinels (R2-C1, the F2 invariant on the load channel).
+// guestEntryError neutralizes one guest-derived error before it travels to a
+// host log or stderr sink as a returned error value: the scan entry refusals
+// (raw *PathError chains embedding guest-controlled filenames verbatim, and
+// package/manifest decode errors carrying guest text) and Runtime.Close's
+// aggregate shutdown error (a wazero trap embedding the guest's name-section
+// function names verbatim). Flattening to escaped text is the same contract
+// the guest call sites use; these consumers only format the text, never match
+// sentinels, so the flatten keeps the diagnostic while no raw C0/DEL reaches a
+// host log, stderr or audit sink (R2-C1, the F2 invariant on the load and
+// Close channels).
 func guestEntryError(err error) error {
 	return errors.New(guestErrorText(err))
 }

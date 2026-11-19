@@ -591,7 +591,12 @@ func (r *Runtime) Close(ctx context.Context) error {
 		if err != nil {
 			logging.Printf("", "plugins: %s shutdown failed: %s", inst.id, guestErrorText(err))
 			if firstErr == nil {
-				firstErr = err
+				// The aggregate return reaches the shutdown drain consumer
+				// ("plugin runtime close: %v") on every process exit, so it
+				// crosses the same escape owner as the per-instance line and
+				// the scan entry refusals. Close consumers only format the
+				// error, never match sentinels, so flattening is safe here.
+				firstErr = guestEntryError(err)
 			}
 		}
 		r.recordDenials(inst, state, "")
