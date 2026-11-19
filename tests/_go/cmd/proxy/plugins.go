@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -55,7 +54,7 @@ func pluginArchiveWithCapabilities(t *testing.T, id, version string, signer stri
 		ABI:          "v1",
 		MinMillivolt: "0.1.0",
 		Capabilities: capabilities,
-		Module:       "module.wasm",
+		Module:       plugins.PackageModuleName,
 		ModuleSHA256: hex.EncodeToString(sum[:]),
 		License:      "MIT",
 		Signer:       signer,
@@ -67,27 +66,13 @@ func pluginArchiveWithCapabilities(t *testing.T, id, version string, signer stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	writer := zip.NewWriter(&buf)
-	for _, entry := range []struct {
-		name string
-		data []byte
-	}{
-		{"manifest.json", manifest},
-		{"module.wasm", module},
-	} {
-		w, err := writer.Create(entry.name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write(entry.data); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := writer.Close(); err != nil {
+	// The producer owner builds every valid archive, so a format change
+	// propagates to this fixture instead of drifting beside it (A6, R2-C22).
+	raw, err := plugins.WritePackage(manifest, module)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return buf.Bytes()
+	return raw
 }
 
 func writePluginArchive(t *testing.T, dir, id string, raw []byte) string {
