@@ -162,8 +162,12 @@ func (d *pluginDelivery) drainQueue() int {
 // line, and runtime.Close then runs mv_shutdown under a fresh bounded
 // deadline (the canceled drain context would refuse it instantly). A
 // finalize that passed the stopping check before it was set may still land
-// one event after the drain; the final sweep keeps the counter exact, and
-// the bounded queue holds any straggler only until process exit.
+// one event after the drain: the post-Close sweep counts every straggler
+// that arrived by then, but a send landing after that final sweep is
+// neither delivered nor counted. That residual window is unobservable in
+// practice (the process exits after the drain and the status plane is
+// closed), and fencing it would put a mutex on the request path, so the
+// bounded nonblocking enqueue keeps the window instead of a fence.
 func (d *pluginDelivery) shutdown() {
 	if d == nil {
 		return
