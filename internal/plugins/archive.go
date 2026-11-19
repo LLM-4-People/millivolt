@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -17,6 +18,10 @@ const (
 	// the limit, so the read gate and the upload gate cannot drift apart.
 	MaxPackageArchiveBytes = 32 << 20
 	maxPackageEntries      = 8
+	// maxPackageCentralDirBytes bounds the declared central-directory size
+	// before the zip reader parses it. Eight closed-name entries need a tiny
+	// directory; the cap refuses an amplified or lying directory cheaply (H5).
+	maxPackageCentralDirBytes = 64 << 10
 
 	// maxModuleBytes bounds one uncompressed guest module. Go WASI guests
 	// are multi-megabyte; the runtime loader reads the same owner.
@@ -69,6 +74,9 @@ func ReadPackage(raw []byte) (*Package, error) {
 	}
 	if len(raw) > MaxPackageArchiveBytes {
 		return nil, fmt.Errorf("plugin package: archive exceeds the %d byte cap", MaxPackageArchiveBytes)
+	}
+	if err := checkPackageDirectory(raw); err != nil {
+		return nil, err
 	}
 	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
@@ -166,6 +174,41 @@ func WritePackage(manifestBytes, module []byte) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// checkPackageDirectory refuses an archive whose end-of-central-directory
+// record declares more entries or a larger central directory than the format
+// allows, BEFORE zip.NewReader parses the whole directory into per-entry
+// structures. A 32MiB archive can declare tens of thousands of entries;
+// parsing them all only to refuse at the entry cap is transient-memory
+// amplification on operator-authenticated upload and boot (H5). The ZIP64
+// sentinel values exceed both caps, so an amplified ZIP64 directory is
+// refused here too; the producer never needs ZIP64. A missing or truncated
+// record falls through to the zip reader, which refuses it as an invalid
+// archive (the boot-recovery path depends on that refusal).
+func checkPackageDirectory(raw []byte) error {
+	const eocdLen = 22
+	// The record sits in the last 22 bytes plus up to 65535 comment bytes.
+	start := len(raw) - eocdLen - 65535
+	if start < 0 {
+		start = 0
+	}
+	tail := raw[start:]
+	idx := bytes.LastIndex(tail, []byte{0x50, 0x4b, 0x05, 0x06})
+	if idx < 0 || idx+eocdLen > len(tail) {
+		return nil
+	}
+	eocd := tail[idx : idx+eocdLen]
+	diskEntries := uint64(binary.LittleEndian.Uint16(eocd[8:10]))
+	totalEntries := uint64(binary.LittleEndian.Uint16(eocd[10:12]))
+	dirSize := uint64(binary.LittleEndian.Uint32(eocd[12:16]))
+	if diskEntries > maxPackageEntries || totalEntries > maxPackageEntries {
+		return fmt.Errorf("plugin package: more than %d entries", maxPackageEntries)
+	}
+	if dirSize > maxPackageCentralDirBytes {
+		return fmt.Errorf("plugin package: central directory exceeds the %d byte cap", maxPackageCentralDirBytes)
+	}
+	return nil
 }
 
 func validatePackageEntry(name string) error {

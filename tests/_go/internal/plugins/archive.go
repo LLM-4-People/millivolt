@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -59,6 +60,40 @@ func TestWritePackageIsDeterministicAndReadable(t *testing.T) {
 	}
 	if err := CheckArchiveName("other.mvplugin", pkg.Manifest); err == nil {
 		t.Fatal("a mismatched archive name accepted")
+	}
+}
+
+// TestReadPackageRefusesAmplifiedDirectoryCheaply pins the H5 pre-parse
+// bound: a lying end-of-central-directory record declaring more entries or a
+// larger central directory than the format allows is refused on the declared
+// counts alone, before zip.NewReader parses the directory into memory. The
+// fixture carries no real directory bytes, so the old path could only fail
+// as an invalid zip after attempting the parse.
+func TestReadPackageRefusesAmplifiedDirectoryCheaply(t *testing.T) {
+	eocd := func(entries uint16, dirSize uint32) []byte {
+		record := make([]byte, 22)
+		copy(record, []byte{0x50, 0x4b, 0x05, 0x06})
+		binary.LittleEndian.PutUint16(record[8:10], entries)
+		binary.LittleEndian.PutUint16(record[10:12], entries)
+		binary.LittleEndian.PutUint32(record[12:16], dirSize)
+		return append([]byte("PK\x03\x04fixture-local-header"), record...)
+	}
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+		want string
+	}{
+		{"declared entry amplification", eocd(100, 64), "more than 8 entries"},
+		{"zip64 entry sentinel", eocd(0xFFFF, 64), "more than 8 entries"},
+		{"declared directory amplification", eocd(2, 1<<20), "central directory exceeds"},
+		{"zip64 directory sentinel", eocd(2, 0xFFFFFFFF), "central directory exceeds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ReadPackage(tc.raw)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("amplified directory = %v, want the pre-parse refusal %q", err, tc.want)
+			}
+		})
 	}
 }
 
