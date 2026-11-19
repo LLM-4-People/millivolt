@@ -1015,6 +1015,28 @@ def raw_log_capture_errors(pairs):
     return sorted(set(errors))
 
 
+# Python 3.13 deprecates positional maxsplit/count arguments to re.split,
+# re.sub and re.subn, and a future release removes the form. The gate code
+# runs on the interpreter pinned by .python-version, so the keyword spelling
+# is the only one that keeps the suite warning-clean.
+_POSITIONAL_MAXSPLIT = re.compile(r're\.(split|sub|subn)\([^)]*, *[0-9]+\)')
+
+
+def python_positional_maxsplit_errors(pairs):
+    """Flag re.split/re.sub/re.subn calls that pass maxsplit/count as a
+    trailing positional integer (deprecated since Python 3.13). The keyword
+    spelling carries no bare trailing integer and never flags; str.split
+    positional limits are not deprecated and stay out through the re.
+    prefix."""
+    errors = []
+    for name, text in pairs:
+        for match in _POSITIONAL_MAXSPLIT.finditer(text):
+            line = text.count('\n', 0, match.start()) + 1
+            errors.append(f"{name}:{line}: pass maxsplit/count to re.{match.group(1)} "
+                          "as a keyword argument (positional is deprecated since Python 3.13)")
+    return sorted(set(errors))
+
+
 PLUGIN_BINARY_SUFFIXES = ('.wasm', '.mvplugin')
 
 

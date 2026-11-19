@@ -11,7 +11,8 @@ from .support import (ROOT,
                        artifact_gzip_choke_point_errors,
                        dead_css_class_errors, duplicate_js_function_errors,
                        git_environment, js_template_comment_errors, log_capture_corpus,
-                       palette_mirror_errors, raw_log_capture_errors,
+                       palette_mirror_errors, python_positional_maxsplit_errors,
+                       raw_log_capture_errors,
                        removed_vocabulary_errors, site_palette_errors, source_inventory,
                        spark_height_mirror_errors, static_pairs, tap_target_errors,
                        test_layout_errors, tracked_plugin_binary_errors, vendor_notice_errors)
@@ -219,6 +220,23 @@ def gzip_corpus(root, names):
     return corpus
 
 
+def python_hygiene_corpus(root, names):
+    """The Python hygiene detector's corpus: every tracked .py file under
+    tests/ and scripts/, the gate and tooling code the pinned interpreter
+    runs. Binary assets never decode and never enter the corpus."""
+    corpus = []
+    for name in names:
+        if not name.endswith('.py') or not name.startswith(('tests/', 'scripts/')):
+            continue
+        try:
+            text = (root / name).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if '\0' not in text:
+            corpus.append((name, text))
+    return corpus
+
+
 def check(root):
     root = Path(root).resolve()
     inventory = source_inventory(root, (*IGNORED_PATHS, *PUBLIC_PATHS))
@@ -227,6 +245,7 @@ def check(root):
     # static detectors; gzip_corpus owns the assembly.
     gzip_pairs = gzip_corpus(root, inventory[1])
     log_pairs = log_capture_corpus(root, inventory[1])
+    python_pairs = python_hygiene_corpus(root, inventory[1])
     return (markdown_errors(root, inventory[1]) + publication_errors(root, inventory)
             + test_layout_errors(inventory[1])
             + dead_css_class_errors(pairs)
@@ -240,6 +259,7 @@ def check(root):
             + site_palette_errors(pairs)
             + artifact_gzip_choke_point_errors(gzip_pairs)
             + raw_log_capture_errors(log_pairs)
+            + python_positional_maxsplit_errors(python_pairs)
             + tracked_plugin_binary_errors(root))
 
 
@@ -255,7 +275,7 @@ def main():
           "duplicated helpers, retired vocabulary, vendored-notice versions, "
           "template comments, spark height mirror, static palette mirror, site palette "
           "ownership, artifact gzip choke point, test log capture ownership, "
-          "tracked plugin binaries")
+          "Python positional-maxsplit hygiene, tracked plugin binaries")
 
 
 if __name__ == "__main__":

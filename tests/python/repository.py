@@ -558,6 +558,52 @@ class RepositoryChecks(unittest.TestCase):
             [("internal/web/static/js/app.js", 'const t = `x\n//cdn.example/x\n`;\n')]),
             [flagged.format(2)])
 
+    def test_python_positional_maxsplit_detector(self):
+        # The fixture text is assembled so this scanned source file never
+        # carries the literal deprecated spelling itself.
+        calls = (("split", "re.split(pattern, text, " + "1)"),
+                 ("sub", "re.sub(pattern, repl, text, " + "2)"),
+                 ("subn", "re.subn(pattern, repl, text, " + "3)"))
+        flagged = [(f"tests/python/example_{name}.py", "import re\nx = " + call + "\n")
+                   for name, call in calls]
+        self.assertEqual(check.python_positional_maxsplit_errors(flagged), [
+            f"tests/python/example_{name}.py:2: pass maxsplit/count to re.{name} "
+            "as a keyword argument (positional is deprecated since Python 3.13)"
+            for name, _ in calls])
+        # Keyword spellings, no-limit calls and str.split positional limits
+        # (not deprecated) never flag.
+        clean = [("tests/python/example.py",
+                  "import re\n"
+                  "a = re.split(pattern, text, maxsplit=1)\n"
+                  "b = re.sub(pattern, repl, text, count=2)\n"
+                  "c = re.subn(pattern, repl, text, count=0)\n"
+                  "d = re.split(pattern, text)\n"
+                  "e = text.split(',', 1)\n")]
+        self.assertEqual(check.python_positional_maxsplit_errors(clean), [])
+
+    def test_python_hygiene_corpus_scope(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            names = ["tests/python/gate.py", "scripts/tool.py", "tests/top.py",
+                     "internal/app.py", "tests/python/data.json", "scripts/brand/logo.py"]
+            for name in names:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x = 1\n", encoding="utf-8")
+            (root / "tests/binary.py").write_bytes(b"\0x = 1\n")
+            self.assertEqual([name for name, _ in
+                              check.python_hygiene_corpus(root, names + ["tests/binary.py"])],
+                             ["tests/python/gate.py", "scripts/tool.py", "tests/top.py",
+                              "scripts/brand/logo.py"])
+
+    @unittest.skipUnless(shutil.which("git"), "git is required for the source inventory")
+    def test_real_tree_has_no_positional_maxsplit(self):
+        # The gate code runs on the interpreter pinned by .python-version;
+        # a reintroduced positional maxsplit/count reddens here.
+        _, names = check.source_inventory(check.ROOT)
+        self.assertEqual(check.python_positional_maxsplit_errors(
+            check.python_hygiene_corpus(check.ROOT, names)), [])
+
     def test_template_spans_scan_the_real_shadowed_regions(self):
         """Corpus canaries: the regions the regex-blind lexer lost to quote
         desync must be scanned. fillSettingsLive is the first region the
@@ -1031,11 +1077,11 @@ class PublishedContracts(unittest.TestCase):
         from .dev_scripts import promote_gate_commands
         contributing = self.read("CONTRIBUTING.md")
         section = contributing.split("### Push gate", 1)[1]
-        section = re.split(r"\n#{2,3} ", section, 1)[0]
+        section = re.split(r"\n#{2,3} ", section, maxsplit=1)[0]
         for command in promote_gate_commands():
             self.assertRegex(section, r"(?m)^" + re.escape(command) + r"$")
         checks = contributing.split("## Checks", 1)[1]
-        checks = re.split(r"\n#{2,3} ", checks, 1)[0]
+        checks = re.split(r"\n#{2,3} ", checks, maxsplit=1)[0]
         self.assertIn("scripts/check.sh demos", checks)
 
     def test_docs_history_capture_keeps_the_request_table_unclipped(self):
