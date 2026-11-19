@@ -2,6 +2,8 @@ package plugins
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -145,6 +147,142 @@ func TestVerifyAcceptsArchive(t *testing.T) {
 	if err != nil || report.OK || len(report.Modules) != 1 || report.Modules[0].OK {
 		t.Fatalf("verify after tamper = %+v, %v", report, err)
 	}
+}
+
+// TestVerifyAppliesBootPolicy is the H1 regression (ported from the security
+// sandbox with neutral fixtures): Verify reported OK for archives the boot
+// policy refuses (unsigned under configured trust, committed pin mismatch,
+// version floor), so "verify: all ok" did not mean loadable. Verify now
+// applies the same trust, committed-pin and floor policy as boot, without
+// loading code, and a fully verified set still reports ok.
+func TestVerifyAppliesBootPolicy(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := fixtureModule()
+
+	t.Run("unsigned under configured trust", func(t *testing.T) {
+		dir := t.TempDir()
+		trust, err := LoadTrust(writeTrust(t, dir, "release", pub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeRuntimeArchive(t, dir, "gap", "0.1.0", code, []string{capLog}, "", nil)
+		r := newTestRuntime(t)
+		if err := r.LoadDirWithPolicy(context.Background(), dir, trust, nil); err == nil {
+			t.Fatal("boot accepted an unsigned archive under configured trust")
+		}
+		report, err := r.Verify(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, "unsigned") {
+			t.Fatalf("Verify reported loadable for an unsigned archive: %+v", report)
+		}
+	})
+
+	t.Run("committed pin mismatch", func(t *testing.T) {
+		dir := t.TempDir()
+		trust, err := LoadTrust(writeTrust(t, dir, "release", pub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeRuntimeArchive(t, dir, "pinned", "0.1.0", code, []string{capLog}, "release", priv)
+		lockPath := filepath.Join(dir, "plugins.lock.json")
+		locks := &Locks{
+			Pins:     map[string]string{"pinned.mvplugin": strings.Repeat("ab", 32)},
+			Installs: map[string]InstallState{},
+		}
+		if err := locks.Save(lockPath); err != nil {
+			t.Fatal(err)
+		}
+		r := newTestRuntime(t)
+		r.SetLockPath(lockPath)
+		if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err == nil || !strings.Contains(err.Error(), "pinned") {
+			t.Fatalf("boot accepted a pin mismatch: %v", err)
+		}
+		report, err := r.Verify(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, "pinned") {
+			t.Fatalf("Verify reported loadable despite the committed pin mismatch: %+v", report)
+		}
+	})
+
+	t.Run("version floor", func(t *testing.T) {
+		dir := t.TempDir()
+		trust, err := LoadTrust(writeTrust(t, dir, "release", pub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest := &PluginManifest{
+			ID:           "floor",
+			Version:      "0.1.0",
+			ABI:          "v1",
+			MinMillivolt: "999.0.0",
+			Capabilities: []string{capLog},
+			Module:       PackageModuleName,
+			ModuleSHA256: pluginHash(code),
+			License:      "MIT",
+		}
+		signManifest(manifest, "release", priv)
+		raw := makePackageZip(t,
+			packageZipEntry{name: PackageManifestName, data: []byte(mustManifestJSON(t, manifest))},
+			packageZipEntry{name: PackageModuleName, data: code},
+		)
+		if err := os.WriteFile(filepath.Join(dir, "floor.mvplugin"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := newTestRuntime(t)
+		if err := r.LoadDirWithPolicy(context.Background(), dir, trust, nil); err == nil || !strings.Contains(err.Error(), "requires millivolt") {
+			t.Fatalf("boot accepted an over-floor archive: %v", err)
+		}
+		report, err := r.Verify(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, "requires millivolt") {
+			t.Fatalf("Verify reported loadable despite the version floor: %+v", report)
+		}
+	})
+
+	t.Run("verified set stays ok", func(t *testing.T) {
+		dir := t.TempDir()
+		trust, err := LoadTrust(writeTrust(t, dir, "release", pub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := writeRuntimeArchive(t, dir, "good", "0.1.0", code, []string{capLog}, "release", priv)
+		lockPath := filepath.Join(dir, "plugins.lock.json")
+		locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
+		if err := locks.SetPin("good.mvplugin", pluginHash(raw)); err != nil {
+			t.Fatal(err)
+		}
+		if err := locks.Save(lockPath); err != nil {
+			t.Fatal(err)
+		}
+		r := newTestRuntime(t)
+		r.SetLockPath(lockPath)
+		if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
+			t.Fatalf("boot refused a fully verified archive: %v", err)
+		}
+		report, err := r.Verify(dir)
+		if err != nil || !report.OK || len(report.Modules) != 1 || !report.Modules[0].OK || report.Modules[0].ID != "good" {
+			t.Fatalf("Verify refused a fully verified archive: %+v, %v", report, err)
+		}
+	})
+
+	t.Run("nil runtime keeps dev semantics", func(t *testing.T) {
+		dir := t.TempDir()
+		writeRuntimeArchive(t, dir, "dev", "0.1.0", code, []string{capLog}, "", nil)
+		var r *Runtime
+		report, err := r.Verify(dir)
+		if err != nil || !report.OK || len(report.Modules) != 1 {
+			t.Fatalf("nil-runtime Verify = %+v, %v", report, err)
+		}
+	})
 }
 
 func TestPinArchivePreservesInstallState(t *testing.T) {

@@ -216,8 +216,12 @@ type VerifyEntry struct {
 }
 
 // Verify re-checks the committed plugin files through the shared directory
-// scan without loading code. Each entry becomes one report row; an entry
-// refusal is the row's detail, never a silent pass.
+// scan without loading code, applying the same policy as boot: trust
+// signatures, the committed digest pins and the version floor. An all-ok
+// report therefore means the set would load (H1). The pins come from the
+// committed lock document, not the boot snapshot, so state committed after
+// boot is honored. Each entry becomes one report row; an entry refusal is
+// the row's detail, never a silent pass.
 func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 	report := VerifyReport{OK: true, Modules: []VerifyEntry{}}
 	if dir == "" {
@@ -227,12 +231,35 @@ func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 	if err != nil {
 		return report, err
 	}
+	var trust *Trust
+	var locks *Locks
+	if r != nil {
+		trust = r.trust
+		if r.lockPath != "" {
+			locks, err = loadLocksForInstall(r.lockPath)
+			if err != nil {
+				return report, err
+			}
+		}
+	}
 	for _, entry := range scanned {
 		item := VerifyEntry{File: entry.name}
-		if entry.err != nil {
-			item.Detail = entry.err.Error()
-		} else {
+		if entry.manifest != nil {
 			item.ID = entry.manifest.ID
+		}
+		err := entry.err
+		if err == nil {
+			err = trust.Verify(entry.manifest)
+		}
+		if err == nil {
+			err = locks.Check(entry.name, entry.digest)
+		}
+		if err == nil {
+			err = CheckMinMillivolt(entry.manifest.MinMillivolt)
+		}
+		if err != nil {
+			item.Detail = err.Error()
+		} else {
 			item.OK = true
 		}
 		report.OK = report.OK && item.OK

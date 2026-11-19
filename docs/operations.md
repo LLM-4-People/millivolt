@@ -263,7 +263,9 @@ install record exists.
 ### Verify and pin
 
 `POST /admin/plugins` with `{"action":"verify"}` re-reads every committed archive
-against its manifest and digest without loading code. `{"action":"pin"}` records
+without loading code and applies the boot policy: manifest and digest shape,
+trust signatures, the committed digest pins and the version floor. An all-ok
+report means the set would load. `{"action":"pin"}` records
 every module's current digest in the lock file; pin requires `plugin_lock_file`
 and is refused otherwise. Both actions are global and report every module. A
 pinned module whose digest changes fails boot until the pins are refreshed.
