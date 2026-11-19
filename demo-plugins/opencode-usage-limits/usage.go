@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	v1 "github.com/LLM-4-People/millivolt/sdk/abi/v1"
 	"github.com/LLM-4-People/millivolt/sdk/guest/go"
@@ -37,9 +36,8 @@ const (
 var PluginVersion = "0.0.0-dev"
 
 type zenUsageWindow struct {
-	Status   string  `json:"status"`
-	Percent  float64 `json:"percent"`
-	ResetsAt string  `json:"resetsAt"`
+	Status  string  `json:"status"`
+	Percent float64 `json:"percent"`
 }
 
 type zenUsageResponse struct {
@@ -50,10 +48,11 @@ type zenUsageResponse struct {
 	} `json:"usage"`
 }
 
+// quotaMeter carries the one structured quota fact the panel publishes: the
+// used percent. The remaining value is derived once at emission; the UI
+// renders both from the structured keys, so no display string repeats them.
 type quotaMeter struct {
-	Percent  float64
-	Limited  bool
-	ResetsAt int64
+	Percent float64
 }
 
 type quotaSnapshot struct {
@@ -61,6 +60,17 @@ type quotaSnapshot struct {
 	Weekly  *quotaMeter
 	Monthly *quotaMeter
 	Status  string
+}
+
+// meters is the demo's structured quota vocabulary: the window names it
+// publishes as <name>_percent/_left. usage_test.go pins this set against the
+// UI's PLUG_QUOTA_WINDOWS owner so the producer and consumer cannot drift.
+func (s quotaSnapshot) meters() map[string]*quotaMeter {
+	return map[string]*quotaMeter{
+		"rolling": s.Rolling,
+		"weekly":  s.Weekly,
+		"monthly": s.Monthly,
+	}
 }
 
 // Totals is one model's cumulative observed usage.
@@ -155,17 +165,7 @@ func quotaMeterFromWindow(window zenUsageWindow) *quotaMeter {
 		!strings.EqualFold(window.Status, "limited") {
 		return nil
 	}
-	var resetsAt int64
-	if window.ResetsAt != "" {
-		if parsed, err := time.Parse(time.RFC3339, window.ResetsAt); err == nil {
-			resetsAt = parsed.UnixMilli()
-		}
-	}
-	return &quotaMeter{
-		Percent:  window.Percent,
-		Limited:  strings.EqualFold(window.Status, "limited") || window.Percent >= 100,
-		ResetsAt: resetsAt,
-	}
+	return &quotaMeter{Percent: window.Percent}
 }
 
 func (p *Plugin) refreshQuota() {
@@ -192,9 +192,11 @@ func (p *Plugin) refreshQuota() {
 		return
 	}
 	usage := payload.Usage
-	if usage.Rolling.Percent == 0 && usage.Rolling.ResetsAt == "" &&
-		usage.Weekly.Percent == 0 && usage.Weekly.ResetsAt == "" &&
-		usage.Monthly.Percent == 0 && usage.Monthly.ResetsAt == "" {
+	// All three windows absent (no status, no percent) is an empty usage
+	// document: report unavailable instead of fabricating zero meters.
+	if usage.Rolling.Percent == 0 && usage.Rolling.Status == "" &&
+		usage.Weekly.Percent == 0 && usage.Weekly.Status == "" &&
+		usage.Monthly.Percent == 0 && usage.Monthly.Status == "" {
 		p.setQuotaUnavailable()
 		return
 	}
@@ -212,24 +214,6 @@ func (p *Plugin) setQuotaUnavailable() {
 	p.mu.Lock()
 	p.quota = quotaSnapshot{Status: "unavailable"}
 	p.mu.Unlock()
-}
-
-func quotaFields(name string, meter *quotaMeter) string {
-	if meter == nil {
-		return name + ": -"
-	}
-	left := 100 - meter.Percent
-	if left < 0 {
-		left = 0
-	}
-	resets := "-"
-	if meter.ResetsAt > 0 {
-		resets = time.UnixMilli(meter.ResetsAt).UTC().Format(time.RFC3339)
-	}
-	return name + " used: " + fmt.Sprintf("%.0f%%", meter.Percent) +
-		" | left: " + fmt.Sprintf("%.0f%%", left) +
-		" | limited: " + fmt.Sprintf("%t", meter.Limited) +
-		" | resets: " + resets
 }
 
 func (p *Plugin) add(model string, rec *v1.Record, rateLimited bool) Totals {
@@ -259,8 +243,8 @@ func (p *Plugin) add(model string, rec *v1.Record, rateLimited bool) Totals {
 }
 
 // PanelData is the bounded string view the core renders. Every value stays
-// inside the descriptor bounds; the numeric quota fields carry the guest's
-// own left value so no consumer has to re-derive it from a display string.
+// inside the descriptor bounds. Quota facts publish once, as structured
+// numeric keys the UI renders as meters; no display row repeats them (B9).
 func (p *Plugin) PanelData() map[string]string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -300,15 +284,8 @@ func (p *Plugin) PanelData() map[string]string {
 		"last_status":    status,
 		"model_list":     guest.CompactList(p.order, v1.MaxPanelDataValueBytes),
 		"quota_status":   quotaStatus,
-		"rolling":        quotaFields("rolling", p.quota.Rolling),
-		"weekly":         quotaFields("weekly", p.quota.Weekly),
-		"monthly":        quotaFields("monthly", p.quota.Monthly),
 	}
-	for name, meter := range map[string]*quotaMeter{
-		"rolling": p.quota.Rolling,
-		"weekly":  p.quota.Weekly,
-		"monthly": p.quota.Monthly,
-	} {
+	for name, meter := range p.quota.meters() {
 		if meter == nil {
 			continue
 		}

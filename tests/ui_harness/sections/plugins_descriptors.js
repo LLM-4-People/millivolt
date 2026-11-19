@@ -40,6 +40,23 @@ module.exports = async function pluginsDescriptors(H) {
     sw.close();
   }
 
+  // ---- quota facts render once: the key/value pass never repeats them ----
+  {
+    const doc = pluginDocFixture({ status: { descriptors: [descriptor([panel('usage', {
+      quota_status: 'ok', rolling_percent: '62', rolling_left: '38',
+      weekly_percent: '81', weekly_left: '19', monthly_percent: '37', monthly_left: '63',
+      requests: '12', provider: 'example.test',
+    })])] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const kvKeys = [...sd.querySelectorAll('.plug-kv-row dt')].map(dt => dt.textContent);
+    check('the quota facts render once as meters, never again as key/value rows',
+      sd.querySelectorAll('.plug-quota').length === 1 &&
+      !kvKeys.some(k => k === 'quota_status' || /_(percent|left)$/.test(k) ||
+        k === 'rolling' || k === 'weekly' || k === 'monthly') &&
+      kvKeys.includes('requests') && kvKeys.includes('provider'));
+    sw.close();
+  }
+
   // ---- malformed quota fails closed, never fail-open 100% left ----
   {
     const doc = pluginDocFixture({ status: { descriptors: [descriptor([panel('usage', {

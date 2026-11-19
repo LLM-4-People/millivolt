@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -124,7 +126,8 @@ func TestUsesAllSixCapabilities(t *testing.T) {
 		t.Fatalf("panels = %+v", panels)
 	}
 	for _, key := range []string{"provider", "requests", "models", "input_tokens", "output_tokens",
-		"cost", "rate_limited", "remaining", "plugin_version", "quota_status", "rolling", "weekly", "monthly"} {
+		"cost", "rate_limited", "remaining", "plugin_version", "quota_status",
+		"rolling_percent", "rolling_left", "weekly_percent", "weekly_left", "monthly_percent", "monthly_left"} {
 		if _, ok := panels[0].Data[key]; !ok {
 			t.Fatalf("panel data missing %q: %+v", key, panels[0].Data)
 		}
@@ -147,17 +150,19 @@ func TestQuotaPanelFromHTTPFetch(t *testing.T) {
 		t.Fatalf("fetch bounds = %+v", req)
 	}
 	data := h.Panels()[0].Data
-	if data["quota_status"] != "ok" || !strings.Contains(data["rolling"], "rolling used: 62%") ||
-		!strings.Contains(data["rolling"], "left: 38%") {
+	if data["quota_status"] != "ok" {
 		t.Fatalf("quota data = %+v", data)
 	}
-	if !strings.Contains(data["weekly"], "left: 19%") || !strings.Contains(data["monthly"], "left: 63%") {
-		t.Fatalf("quota detail = %+v", data)
-	}
-	// Structured numeric fields carry the guest's own left value.
+	// Structured numeric fields carry the guest's own left value, and the
+	// quota facts publish exactly once: no display row repeats them (B9).
 	if data["rolling_percent"] != "62" || data["rolling_left"] != "38" ||
 		data["weekly_left"] != "19" || data["monthly_left"] != "63" {
 		t.Fatalf("numeric quota fields = %+v", data)
+	}
+	for _, key := range []string{"rolling", "weekly", "monthly"} {
+		if _, ok := data[key]; ok {
+			t.Fatalf("duplicate quota display row %q still emitted: %+v", key, data)
+		}
 	}
 }
 
@@ -199,11 +204,11 @@ func TestQuotaFetchFailureModes(t *testing.T) {
 			if data["quota_status"] != "unavailable" {
 				t.Fatalf("quota_status = %q, want unavailable", data["quota_status"])
 			}
-			if data["rolling"] != "rolling: -" || data["weekly"] != "weekly: -" || data["monthly"] != "monthly: -" {
-				t.Fatalf("quota windows = %+v", data)
-			}
-			if _, ok := data["rolling_percent"]; ok {
-				t.Fatal("numeric quota fields must be absent when unavailable")
+			for _, key := range []string{"rolling", "weekly", "monthly",
+				"rolling_percent", "rolling_left", "weekly_percent", "weekly_left", "monthly_percent", "monthly_left"} {
+				if _, ok := data[key]; ok {
+					t.Fatalf("unavailable quota emitted %q: %+v", key, data)
+				}
 			}
 			if !tc.fetchCap {
 				if denials := h.Denials(); len(denials) == 0 {
@@ -215,21 +220,20 @@ func TestQuotaFetchFailureModes(t *testing.T) {
 }
 
 // TestQuotaWindowBoundaries pins the meter semantics at and beyond the
-// window edges, including unknown statuses and malformed reset timestamps.
+// window edges through the structured fields, including unknown statuses
+// and a malformed reset timestamp on the wire (ignored, never fatal).
 func TestQuotaWindowBoundaries(t *testing.T) {
 	cases := []struct {
-		name          string
-		window        string
-		wantLimited   string
-		wantLeft      string
-		wantLeftExact string
-		wantResets    bool
+		name        string
+		window      string
+		wantPercent string
+		wantLeft    string
 	}{
-		{"at_limit", `{"status":"ok","percent":100,"resetsAt":"2026-11-18T00:00:00Z"}`, "true", "0", "0", true},
-		{"over_limit", `{"status":"ok","percent":130,"resetsAt":"2026-11-18T00:00:00Z"}`, "true", "0", "0", true},
-		{"status_limited", `{"status":"limited","percent":5,"resetsAt":"2026-11-18T00:00:00Z"}`, "true", "95", "95", true},
-		{"fractional", `{"status":"ok","percent":62.5,"resetsAt":"2026-11-18T00:00:00Z"}`, "false", "38", "37.5", true},
-		{"bad_resets", `{"status":"ok","percent":10,"resetsAt":"not-a-date"}`, "false", "90", "90", false},
+		{"at_limit", `{"status":"ok","percent":100,"resetsAt":"2026-11-18T00:00:00Z"}`, "100", "0"},
+		{"over_limit", `{"status":"ok","percent":130,"resetsAt":"2026-11-18T00:00:00Z"}`, "130", "0"},
+		{"status_limited", `{"status":"limited","percent":5,"resetsAt":"2026-11-18T00:00:00Z"}`, "5", "95"},
+		{"fractional", `{"status":"ok","percent":62.5,"resetsAt":"2026-11-18T00:00:00Z"}`, "62.5", "37.5"},
+		{"bad_resets", `{"status":"ok","percent":10,"resetsAt":"not-a-date"}`, "10", "90"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -239,15 +243,9 @@ func TestQuotaWindowBoundaries(t *testing.T) {
 			p.SetHost(h)
 			runEvent(t, p, h, recordEvent("example.test", "model-a", 200, "", 0, 0))
 			data := h.Panels()[0].Data
-			if !strings.Contains(data["rolling"], "limited: "+tc.wantLimited) ||
-				!strings.Contains(data["rolling"], "left: "+tc.wantLeft+"%") {
-				t.Fatalf("rolling = %q, want limited %s left %s", data["rolling"], tc.wantLimited, tc.wantLeft)
-			}
-			if tc.wantResets != strings.Contains(data["rolling"], "resets: 2026-11-18T00:00:00Z") {
-				t.Fatalf("rolling resets = %q", data["rolling"])
-			}
-			if data["rolling_left"] != tc.wantLeftExact {
-				t.Fatalf("rolling_left = %q, want %q", data["rolling_left"], tc.wantLeftExact)
+			if data["rolling_percent"] != tc.wantPercent || data["rolling_left"] != tc.wantLeft {
+				t.Fatalf("rolling = %q/%q, want percent %q left %q",
+					data["rolling_percent"], data["rolling_left"], tc.wantPercent, tc.wantLeft)
 			}
 		})
 	}
@@ -258,8 +256,43 @@ func TestQuotaWindowBoundaries(t *testing.T) {
 	p := New("example.test")
 	p.SetHost(h)
 	runEvent(t, p, h, recordEvent("example.test", "model-a", 200, "", 0, 0))
-	if data := h.Panels()[0].Data; data["rolling"] != "rolling: -" {
-		t.Fatalf("unknown status rolling = %q", data["rolling"])
+	data := h.Panels()[0].Data
+	if _, ok := data["rolling_percent"]; ok {
+		t.Fatalf("unknown status fabricated a rolling meter: %+v", data)
+	}
+	if data["weekly_percent"] != "10" {
+		t.Fatalf("the valid windows must survive the dropped one: %+v", data)
+	}
+}
+
+// TestQuotaWindowVocabularyMatchesUI is the B9 single-source pin: the demo's
+// structured window names must equal the UI's PLUG_QUOTA_WINDOWS vocabulary
+// read from the canonical plugins.js owner, so a window added or renamed on
+// either side reddens instead of silently rendering as plain text.
+func TestQuotaWindowVocabularyMatchesUI(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "web", "static", "js", "plugins.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`PLUG_QUOTA_WINDOWS\s*=\s*\[([^\]]*)\]`).FindSubmatch(raw)
+	if match == nil {
+		t.Fatal("PLUG_QUOTA_WINDOWS vocabulary not found in plugins.js")
+	}
+	uiWindows := map[string]bool{}
+	for _, name := range regexp.MustCompile(`'([^']+)'`).FindAllStringSubmatch(string(match[1]), -1) {
+		uiWindows[name[1]] = true
+	}
+	demoWindows := map[string]bool{}
+	for name := range (quotaSnapshot{}).meters() {
+		demoWindows[name] = true
+	}
+	if len(uiWindows) == 0 || len(demoWindows) != len(uiWindows) {
+		t.Fatalf("quota vocabulary drift: demo %v, UI %v", demoWindows, uiWindows)
+	}
+	for name := range demoWindows {
+		if !uiWindows[name] {
+			t.Fatalf("demo window %q absent from the UI vocabulary %v", name, uiWindows)
+		}
 	}
 }
 

@@ -21,8 +21,9 @@ no paid service, because they run against the SDK's neutral recording host.
   the tracked inference request, and only to that provider's own host; the
   guest never sees the value.
 - Parses the quota windows guest-side (the ABI allows provider parsing in
-  the guest; core stays neutral) and publishes both display strings and
-  structured numeric fields (`rolling_percent`, `rolling_left`, ...).
+  the guest; core stays neutral) and publishes structured numeric fields
+  (`rolling_percent`, `rolling_left`, ...). The UI renders them as meters;
+  no display row repeats the same quota fact.
 - Reports `plugin_version` in its panel data; the producer stamps it from
   `plugin.json` through the linker, so updates are observable.
 - When no credential is available, the fetch is refused or fails, and the
@@ -135,9 +136,9 @@ curl -H "Authorization: Bearer $OPERATOR_TOKEN" \
   http://127.0.0.1:8080/admin/plugins
 ```
 
-Expected panel data includes `quota_status: ok`, rolling/weekly/monthly
-quota strings and numeric fields, and `plugin_version: 0.7.1`. Without an
-allowlisted credential the panel honestly reports `quota_status:
+Expected panel data includes `quota_status: ok`, the structured
+rolling/weekly/monthly percent and left fields, and `plugin_version: 0.7.1`.
+Without an allowlisted credential the panel honestly reports `quota_status:
 unavailable`.
 
 ## Tests
