@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/LLM-4-People/millivolt/internal/boundedread"
+	"github.com/LLM-4-People/millivolt/internal/errtext"
 	"gopkg.in/yaml.v3"
 )
 
@@ -110,7 +111,7 @@ func ApplyRulePacks(base *Config, verify PackVerifier) (*Config, []RulePackOrigi
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return nil, nil, fmt.Errorf("rule pack %q: %w", name, err)
+			return nil, nil, rulePackEntryError(name, err)
 		}
 		if !info.Mode().IsRegular() {
 			return nil, nil, fmt.Errorf("rule pack %q: not a regular file", name)
@@ -121,25 +122,25 @@ func ApplyRulePacks(base *Config, verify PackVerifier) (*Config, []RulePackOrigi
 		path := filepath.Join(base.PluginDir, name)
 		body, err := readRulePack(path)
 		if err != nil {
-			return nil, nil, fmt.Errorf("rule pack %q: %w", name, err)
+			return nil, nil, rulePackEntryError(name, err)
 		}
 		// Trust precedes parsing: unapproved bytes never reach the YAML
 		// decoder or the merge, and a refusal fails the whole apply closed.
 		if verify != nil {
 			if err := verify(name, body); err != nil {
-				return nil, nil, fmt.Errorf("rule pack %q: %w", name, err)
+				return nil, nil, rulePackEntryError(name, err)
 			}
 		}
 		pack, skipped, err := loadYAMLBytesFailClosed(path, body, false)
 		if err != nil {
-			return nil, nil, fmt.Errorf("rule pack %q: %w", name, err)
+			return nil, nil, rulePackEntryError(name, err)
 		}
 		if len(skipped) != 0 {
 			return nil, nil, fmt.Errorf("rule pack %q: dropped keys %q", name, strings.Join(skipped, ", "))
 		}
 		keys, err := rulePackPresentKeys(path, body)
 		if err != nil {
-			return nil, nil, fmt.Errorf("rule pack %q: %w", name, err)
+			return nil, nil, rulePackEntryError(name, err)
 		}
 		for _, key := range keys {
 			if !slices.Contains(rulePackKeys, key) {
@@ -161,10 +162,23 @@ func ApplyRulePacks(base *Config, verify PackVerifier) (*Config, []RulePackOrigi
 		origins = append(origins, RulePackOrigin{File: name, Keys: keys})
 	}
 	if err := out.Validate(); err != nil {
-		return nil, nil, fmt.Errorf("rule packs: merged config invalid: %w", err)
+		return nil, nil, fmt.Errorf("rule packs: merged config invalid: %s", errtext.Escape(err))
 	}
 	out.RulePackOrigins = origins
 	return out, origins, nil
+}
+
+// rulePackEntryError names one pack-entry refusal with the pack name and the
+// escaped external text. Entry errors embed guest-controlled filenames and
+// YAML values verbatim (read PathError chains, yaml.v3 type errors), and the
+// verifier is caller-supplied, so the escape belongs at this boundary, not
+// only in the plugins adapter. Consumers format the text and never match
+// sentinels on it, so flattening to escaped text keeps the diagnostic while
+// no raw C0/DEL reaches a host log, stderr or audit sink (R2-C1, R3-C2). The
+// merged-config validation wrap escapes the same way: pack-contributed labels
+// and values reach Validate's error text.
+func rulePackEntryError(name string, err error) error {
+	return fmt.Errorf("rule pack %q: %s", name, errtext.Escape(err))
 }
 
 // readRulePack reads one pack through the shared bounded-read contract

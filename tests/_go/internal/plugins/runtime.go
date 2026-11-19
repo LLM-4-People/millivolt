@@ -759,12 +759,7 @@ func requireNeutralBootError(t *testing.T, err error) {
 	if err == nil {
 		t.Fatal("expected a boot refusal")
 	}
-	text := err.Error()
-	for i := 0; i < len(guestControlBytes); i++ {
-		if strings.ContainsRune(text, rune(guestControlBytes[i])) {
-			t.Fatalf("raw control byte %#x survives in boot load error: %q", guestControlBytes[i], text)
-		}
-	}
+	requireNeutralExternalText(t, err.Error())
 }
 
 // TestRuntimeBootImportNameCannotForgeAuditLines is the R2-C1 regression,

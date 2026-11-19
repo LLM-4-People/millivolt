@@ -15,6 +15,7 @@ import (
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
 	"github.com/LLM-4-People/millivolt/internal/atomicfile"
+	"github.com/LLM-4-People/millivolt/internal/errtext"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/tetratelabs/wazero"
@@ -85,46 +86,23 @@ func (s *hostState) allow(capability string) uint32 {
 
 const hostDenied = ^uint32(0)
 
-// guestControlBytes is the C0 + DEL set the guest text channels neutralize:
-// a guest log line or error text must never forge physical log lines or
-// drive the terminal an operator tails (F2). The raw-line contract refuses
-// them whole; error text escapes them to visible spellings.
-const guestControlBytes = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
-	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
+// guestControlBytes is the C0 + DEL set the guest text channels neutralize,
+// owned by the shared errtext leaf below config and plugins: a guest log
+// line or error text must never forge physical log lines or drive the
+// terminal an operator tails (F2). The raw-line contract refuses them whole;
+// error text escapes them to visible spellings.
+const guestControlBytes = errtext.ControlBytes
 
 // guestErrorText neutralizes one guest-derived error before it reaches the
-// process log or a returned boot error. wazero embeds the guest's wasm
-// name-section function names verbatim in trap errors and import module
-// names in compile/instantiate refusals, so a crafted name carrying newlines
-// could forge physical log lines, including operator-action audit shapes
-// that bypass the audit owner's own quoting. Every control character becomes
-// a visible escape; trusted host formatting keeps its own newlines. This is
-// the one sanitizer for the guest error channel (F2).
-func guestErrorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	text := err.Error()
-	var out strings.Builder
-	for i := 0; i < len(text); i++ {
-		b := text[i]
-		if strings.IndexByte(guestControlBytes, b) < 0 {
-			out.WriteByte(b)
-			continue
-		}
-		switch b {
-		case '\n':
-			out.WriteString(`\n`)
-		case '\r':
-			out.WriteString(`\r`)
-		case '\t':
-			out.WriteString(`\t`)
-		default:
-			fmt.Fprintf(&out, `\x%02x`, b)
-		}
-	}
-	return out.String()
-}
+// process log or a returned boot error, through the one shared escape leaf
+// (errtext.Escape). wazero embeds the guest's wasm name-section function
+// names verbatim in trap errors and import module names in compile/instantiate
+// refusals, so a crafted name carrying newlines could forge physical log
+// lines, including operator-action audit shapes that bypass the audit owner's
+// own quoting. Every control character becomes a visible escape; trusted host
+// formatting keeps its own newlines. This is the one sanitizer for the guest
+// error channel (F2).
+func guestErrorText(err error) string { return errtext.Escape(err) }
 
 type instance struct {
 	id       string

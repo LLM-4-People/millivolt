@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/LLM-4-People/millivolt"
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
 	"github.com/LLM-4-People/millivolt/internal/atomicfile"
+	"github.com/LLM-4-People/millivolt/internal/errtext"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 )
 
@@ -140,11 +142,16 @@ func (t *Trust) Verify(m *PluginManifest) error {
 }
 
 // trustRefusal logs one trust verification failure with the subject identity
-// and the reason, never key material, and returns the error for the caller's
-// gate. Manifests and rule packs share this one owner (B3).
+// and the escaped reason, never key material, and returns the escaped error
+// for the caller's gate. The reason can embed external text verbatim (a
+// planted pack filename in a read PathError, a sidecar decode refusal), so it
+// is neutralized once here before BOTH the log line and the returned error
+// reach a host sink (R2-C1, R3-C2). Manifests and rule packs share this one
+// owner (B3).
 func trustRefusal(subject, id string, err error) error {
-	logging.Printf("", "plugin trust: %s %q: %v", subject, id, err)
-	return err
+	reason := errtext.Escape(err)
+	logging.Printf("", "plugin trust: %s %q: %s", subject, id, reason)
+	return errors.New(reason)
 }
 
 type lockFile struct {

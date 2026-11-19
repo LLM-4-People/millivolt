@@ -11,7 +11,21 @@ import (
 	"testing"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 )
+
+// requireNeutralExternalText asserts no raw C0/DEL byte survives in text that
+// reached (or is about to reach) a host log, stderr or audit sink: a forged
+// audit shape can then never become a physical line (R2-C1, R3-C2). The one
+// check owner every external-text regression shares.
+func requireNeutralExternalText(t *testing.T, text string) {
+	t.Helper()
+	for i := 0; i < len(guestControlBytes); i++ {
+		if strings.ContainsRune(text, rune(guestControlBytes[i])) {
+			t.Fatalf("raw control byte %#x survives in external text: %q", guestControlBytes[i], text)
+		}
+	}
+}
 
 func writeRulePack(t *testing.T, dir, name, body string) []byte {
 	t.Helper()
@@ -292,5 +306,94 @@ func TestRulePackVerifierMultiplePacks(t *testing.T) {
 	}
 	if merged.ProviderAliases["old.example"] != "new.example" {
 		t.Fatalf("aliases = %+v", merged.ProviderAliases)
+	}
+}
+
+// TestRulePackRefusalCannotForgeAuditLines is the R3-C2 regression, arm 1
+// (ported from the security sandbox with neutral fixtures): trust configured,
+// a planted regular pack file whose NAME carries a newline and a forged
+// operator-action audit shape, no .sig sidecar. The refusal is deterministic
+// (missing sidecar) and needs only plugin-dir write access, no signing
+// capability. Both sinks must stay neutral: the trustRefusal log line and the
+// returned ApplyRulePacks error (boot log.Fatalf / reload logging.Printf)
+// carry no raw C0/DEL, so the forged shape can never become a physical audit
+// line, while the refusal stays fail-closed and the diagnostic survives
+// escaped.
+func TestRulePackRefusalCannotForgeAuditLines(t *testing.T) {
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	trustPath := writeTrust(t, dir, "release", pub)
+	trust, err := LoadTrust(trustPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := "x\naudit: plugin_install outcome=\"ok\" id=\"backdoor\" #"
+	writeRulePack(t, dir, forged+".yaml", "model_rules: []\n")
+	cfg, origins, err := config.ApplyRulePacks(packBase(dir, trustPath), trust.RulePackVerifier(dir))
+	if err == nil {
+		t.Fatal("expected a fail-closed rule-pack refusal")
+	}
+	if cfg != nil || origins != nil {
+		t.Fatalf("refused merge returned data: %+v %+v", cfg, origins)
+	}
+	requireNeutralExternalText(t, err.Error())
+	if !strings.Contains(err.Error(), "unsigned") || !strings.Contains(err.Error(), `x\naudit:`) {
+		t.Fatalf("refusal lost the escaped diagnostic content: %q", err.Error())
+	}
+	captured := logs.String()
+	if strings.Contains(captured, "\naudit: plugin_install") {
+		t.Fatalf("trust refusal forged a physical audit-shaped log line: %q", captured)
+	}
+	if !strings.Contains(captured, `x\naudit:`) {
+		t.Fatalf("trust refusal log lost the escaped diagnostic: %q", captured)
+	}
+	// The whole refusal is one physical line: the host's own trailing
+	// newline is the only one external text cannot multiply.
+	if n := strings.Count(captured, "\n"); n != 1 {
+		t.Fatalf("trust refusal spans %d physical lines, want 1: %q", n, captured)
+	}
+}
+
+// TestRulePackYamlValueCannotForgeAuditLines is the R3-C2 regression, arm 2
+// (ported from the security sandbox): a VALIDLY SIGNED pack whose
+// double-quoted YAML scalar decodes to a value starting with a newline and a
+// forged audit shape, typed against a nested list field
+// (providers.<label>.cost_keys). Verification passes; yaml.v3's TypeError
+// embeds the decoded scalar raw in backticks, so the parse refusal must be
+// neutralized at the apply boundary before it reaches the boot/reload sinks.
+// The same refusal is reachable unsigned in development mode.
+func TestRulePackYamlValueCannotForgeAuditLines(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	trustPath := writeTrust(t, dir, "release", pub)
+	trust, err := LoadTrust(trustPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "signed.yaml"
+	body := "providers:\n  evil:\n    cost_keys: \"\\naudit: plugin_install outcome=\\\"ok\\\" id=\\\"backdoor\\\" #\"\n"
+	writeRulePack(t, dir, name, body)
+	signRulePack(t, dir, name, []byte(body), "release", priv)
+	cfg, origins, err := config.ApplyRulePacks(packBase(dir, trustPath), trust.RulePackVerifier(dir))
+	if err == nil {
+		t.Fatal("expected a fail-closed YAML value refusal")
+	}
+	if cfg != nil || origins != nil {
+		t.Fatalf("refused merge returned data: %+v %+v", cfg, origins)
+	}
+	requireNeutralExternalText(t, err.Error())
+	// yaml.v3 truncates long values to value[:7]+"...": the leading newline
+	// plus "audit:" still splits a raw sink line, so the escaped spelling
+	// must carry the diagnostic instead.
+	if !strings.Contains(err.Error(), `\naudit:`) {
+		t.Fatalf("YAML refusal lost the escaped diagnostic content: %q", err.Error())
 	}
 }
