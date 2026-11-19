@@ -47,9 +47,15 @@ const (
 )
 
 var (
-	// The placeholder suffix bound derives from the credential id cap: an
-	// env name is the exact uppercase image of one valid id.
-	fetchEnvPlaceholder = regexp.MustCompile(fmt.Sprintf(`\$\{env:([A-Z][A-Z0-9_]{0,%d})\}`, maxFetchCredentialIDBytes-1))
+	// The placeholder captures the FULL env name, so its length bound derives
+	// from len(credentialEnvPrefix)+maxFetchCredentialIDBytes: every id the
+	// credential_id arm accepts has a reachable placeholder. The id image is
+	// uppercase with separators normalized to underscores, a many-to-one
+	// mapping (foo-bar, foo_bar and foo.bar all map to FOO_BAR);
+	// isCredentialEnvName round-trips through credentialEnvName, so only
+	// canonical family names expand and out-of-shape placeholders stay inert
+	// literals (R2-C15).
+	fetchEnvPlaceholder = regexp.MustCompile(fmt.Sprintf(`\$\{env:([A-Z][A-Z0-9_]{0,%d})\}`, len(credentialEnvPrefix)+maxFetchCredentialIDBytes-1))
 	fetchCredentialID   = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
 )
 
@@ -104,7 +110,8 @@ func credentialEnvName(id string) (string, bool) {
 }
 
 // isCredentialEnvName reports whether name belongs to the credential family:
-// its suffix must be the exact uppercase image of a valid credential id.
+// its suffix must round-trip through credentialEnvName, the canonical
+// uppercase image of a valid id with separators normalized to underscores.
 func isCredentialEnvName(name string) bool {
 	suffix, ok := strings.CutPrefix(name, credentialEnvPrefix)
 	if !ok {

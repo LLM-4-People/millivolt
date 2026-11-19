@@ -505,6 +505,9 @@ func TestCredentialEnvNameMapping(t *testing.T) {
 		{"console", credentialEnvPrefix + "CONSOLE", true},
 		{"my-credential.v2", credentialEnvPrefix + "MY_CREDENTIAL_V2", true},
 		{"a", credentialEnvPrefix + "A", true},
+		// A digit-leading id is valid: the placeholder's leading [A-Z] matches
+		// the prefix's M, not the id image, so no inert-literal bypass exists.
+		{"1abc", credentialEnvPrefix + "1ABC", true},
 		{"", "", false},
 		{"Upper", "", false},
 		{"-leading", "", false},
@@ -530,5 +533,69 @@ func TestCredentialEnvNameMapping(t *testing.T) {
 		if isCredentialEnvName(name) {
 			t.Fatalf("family gate accepted %q", name)
 		}
+	}
+}
+
+// TestFetchCredentialGrammarArmsAgree is the R2-C15 regression: the URL
+// placeholder and the credential_id field are two arms of one grammar, so
+// every id the credential_id arm accepts must have a reachable placeholder.
+// The placeholder bound once capped the FULL env name at the id cap alone,
+// stranding ids of 32-64 chars (env names 65-97) that the credential_id arm
+// accepted. The boundary rows run both arms, the separator rows pin the
+// many-to-one normalization, and the quantifier rows tie the bound to
+// len(prefix)+maxID so the derivation cannot drift again.
+func TestFetchCredentialGrammarArmsAgree(t *testing.T) {
+	server, allowed, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	lookup := func(name string) (string, bool) {
+		return "fixture-credential-value", strings.HasPrefix(name, credentialEnvPrefix)
+	}
+	for _, id := range []string{
+		strings.Repeat("a", 31),                        // env name 64: the old full-name cap
+		strings.Repeat("a", 32),                        // env name 65: stranded before the fix
+		strings.Repeat("a", maxFetchCredentialIDBytes), // env name 97: the id cap
+		"1abc",                          // digit-leading: the prefix's M satisfies the leading [A-Z]
+		"foo-bar", "foo_bar", "foo.bar", // one env name, three spellings
+	} {
+		t.Run(id, func(t *testing.T) {
+			envName, ok := credentialEnvName(id)
+			if !ok {
+				t.Fatalf("credentialEnvName(%q) refused a valid id", id)
+			}
+			// credential_id arm: the id reaches the lookup and attaches.
+			got := fetchHTTPWithEnv(context.Background(), fetchRequestJSON(t, httpFetchRequest{
+				URL: server.URL, CredentialID: id, CredentialHeader: "Cookie",
+			}), allowed, lookup, nil, client)
+			if got.Error != "" || got.Status != http.StatusOK {
+				t.Fatalf("credential_id arm refused %q: %+v", id, got)
+			}
+			// URL placeholder arm: the same env name matches and expands.
+			raw := "https://plugins.example.test/${env:" + envName + "}"
+			expanded, err := expandFetchURL(raw, lookup)
+			if err != nil {
+				t.Fatalf("placeholder arm refused %q: %v", envName, err)
+			}
+			if expanded != "https://plugins.example.test/fixture-credential-value" {
+				t.Fatalf("placeholder for %q did not expand: %q", id, expanded)
+			}
+		})
+	}
+	// Separator normalization is many-to-one: one env name, three spellings.
+	for _, id := range []string{"foo-bar", "foo_bar", "foo.bar"} {
+		name, ok := credentialEnvName(id)
+		if !ok || name != credentialEnvPrefix+"FOO_BAR" {
+			t.Fatalf("credentialEnvName(%q) = %q, %v, want the one normalized name", id, name, ok)
+		}
+	}
+	// The quantifier derives from len(prefix)+maxID: the longest reachable
+	// env name matches, one byte longer does not.
+	longest := credentialEnvPrefix + strings.Repeat("A", maxFetchCredentialIDBytes)
+	if !fetchEnvPlaceholder.MatchString("${env:" + longest + "}") {
+		t.Fatalf("placeholder refuses the longest family name (%d bytes)", len(longest))
+	}
+	tooLong := credentialEnvPrefix + strings.Repeat("A", maxFetchCredentialIDBytes+1)
+	if fetchEnvPlaceholder.MatchString("${env:" + tooLong + "}") {
+		t.Fatalf("placeholder accepts a name beyond len(prefix)+maxID (%d bytes)", len(tooLong))
 	}
 }
