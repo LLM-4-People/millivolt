@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,17 +33,9 @@ type sourceDecl struct {
 }
 
 func loadSource(dir string) (*sourceDecl, error) {
-	file, err := os.Open(filepath.Join(dir, "plugin.json"))
+	raw, err := plugins.ReadBoundedFile(filepath.Join(dir, "plugin.json"), plugins.MaxManifestBytes)
 	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, plugins.MaxManifestBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > plugins.MaxManifestBytes {
-		return nil, fmt.Errorf("plugin.json exceeds the %d byte cap", plugins.MaxManifestBytes)
+		return nil, fmt.Errorf("plugin.json: %w", err)
 	}
 	var src sourceDecl
 	if err := adminjson.Unmarshal(raw, &src); err != nil {

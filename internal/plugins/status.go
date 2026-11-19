@@ -254,7 +254,7 @@ func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 		case !IsRegularFileInfo(info) || info.Size() > int64(limit):
 			item.Detail = "not a regular file under the byte cap"
 		default:
-			raw, readErr := readBoundedFile(filepath.Join(dir, name), limit)
+			raw, readErr := ReadBoundedFile(filepath.Join(dir, name), limit)
 			if readErr != nil {
 				item.Detail = readErr.Error()
 			} else if isArchive {

@@ -188,7 +188,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	}
 
 	activePath := filepath.Join(pluginDir, state.Archive)
-	currentRaw, err := readBoundedFile(activePath, MaxPackageArchiveBytes)
+	currentRaw, err := ReadBoundedFile(activePath, MaxPackageArchiveBytes)
 	if err != nil {
 		return report, fmt.Errorf("current plugin archive: %w", err)
 	}
@@ -289,7 +289,7 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 		return report, fmt.Errorf("plugin %q has no previous version", id)
 	}
 	prevPath := filepath.Join(pluginDir, state.Previous.Archive)
-	prevRaw, err := readBoundedFile(prevPath, MaxPackageArchiveBytes)
+	prevRaw, err := ReadBoundedFile(prevPath, MaxPackageArchiveBytes)
 	if err != nil {
 		return report, fmt.Errorf("previous archive: %w", err)
 	}
@@ -309,7 +309,7 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	}
 
 	activePath := filepath.Join(pluginDir, state.Archive)
-	currentRaw, err := readBoundedFile(activePath, MaxPackageArchiveBytes)
+	currentRaw, err := ReadBoundedFile(activePath, MaxPackageArchiveBytes)
 	if err != nil {
 		return report, fmt.Errorf("active archive: %w", err)
 	}
@@ -403,7 +403,7 @@ func diffCapabilities(current, candidate []string) CapabilityChanges {
 }
 
 func readOptionalBoundedFile(path string) ([]byte, bool, error) {
-	raw, err := readBoundedFile(path, MaxPackageArchiveBytes)
+	raw, err := ReadBoundedFile(path, MaxPackageArchiveBytes)
 	if err == nil {
 		return raw, true, nil
 	}

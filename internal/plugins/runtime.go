@@ -267,7 +267,7 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 		if !IsRegularFileInfo(info) || info.Size() > int64(limit) {
 			return fmt.Errorf("plugin module %q: not a regular file under the %d byte cap", name, limit)
 		}
-		raw, err := readBoundedFile(filepath.Join(dir, name), limit)
+		raw, err := ReadBoundedFile(filepath.Join(dir, name), limit)
 		if err != nil {
 			return err
 		}
@@ -354,7 +354,7 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 	if !ok || state.Previous == nil {
 		return nil, fmt.Errorf("no previous archive for %q", id)
 	}
-	prevRaw, err := readBoundedFile(filepath.Join(dir, state.Previous.Archive), MaxPackageArchiveBytes)
+	prevRaw, err := ReadBoundedFile(filepath.Join(dir, state.Previous.Archive), MaxPackageArchiveBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +372,7 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 	if err := CheckMinMillivolt(pkg.Manifest.MinMillivolt); err != nil {
 		return nil, err
 	}
-	currentRaw, currentErr := readBoundedFile(filepath.Join(dir, name), MaxPackageArchiveBytes)
+	currentRaw, currentErr := ReadBoundedFile(filepath.Join(dir, name), MaxPackageArchiveBytes)
 	next := locks.Clone()
 	if err := next.SetPin(name, pkg.ArchiveSHA256); err != nil {
 		return nil, err
@@ -459,7 +459,7 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 		if !IsRegularFileInfo(info) || info.Size() > int64(limit) {
 			return nil, fmt.Errorf("plugin module %q: not a regular file under the %d byte cap", name, limit)
 		}
-		raw, err := readBoundedFile(filepath.Join(dir, name), limit)
+		raw, err := ReadBoundedFile(filepath.Join(dir, name), limit)
 		if err != nil {
 			return nil, err
 		}

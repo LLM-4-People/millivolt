@@ -46,7 +46,7 @@ func (t *Trust) RulePackVerifier(dir string) config.PackVerifier {
 		if !t.Configured() {
 			return nil
 		}
-		raw, err := readBoundedFile(filepath.Join(dir, name+".sig"), maxTrustBytes)
+		raw, err := ReadBoundedFile(filepath.Join(dir, name+".sig"), maxTrustBytes)
 		if err != nil {
 			return trustRefusal("rule pack", name, fmt.Errorf("unsigned but plugin trust is configured: %w", err))
 		}

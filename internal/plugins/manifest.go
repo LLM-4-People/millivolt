@@ -90,7 +90,7 @@ type PluginManifest struct {
 // fields, duplicate keys, trailing content and invalid field values. A
 // malformed manifest fails boot before any code is instantiated.
 func LoadPluginManifest(path string) (*PluginManifest, error) {
-	raw, err := readBoundedFile(path, MaxManifestBytes)
+	raw, err := ReadBoundedFile(path, MaxManifestBytes)
 	if err != nil {
 		return nil, fmt.Errorf("plugin manifest %q: %w", path, err)
 	}
@@ -232,19 +232,19 @@ func IsRegularFileInfo(info os.FileInfo) bool {
 	return info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0
 }
 
-// readBoundedFile reads one regular file under an explicit byte cap. The
+// ReadBoundedFile reads one regular file under an explicit byte cap. The
 // pre-open stat rejects a FIFO, device or directory before os.Open, which
 // would block indefinitely on a FIFO with no writer; the post-open stat
 // repeats the check for the stat-to-open race, and the LimitReader keeps the
-// cap even if the file grows after the check. The manifest, trust, lock and
-// package readers share this owner.
+// cap even if the file grows after the check. The manifest, trust, lock,
+// package and producer readers share this one exported owner (B12).
 //
 // Trust context: this owner uses Stat, which follows symlinks, because its
 // callers read operator-configured paths (trust, lock and manifest files)
 // where a deployment symlink is legitimate. Untrusted plugin-directory
 // entries are validated with Lstat through IsRegularFileInfo instead, so a
 // planted symlink is refused before anything reads it (B4).
-func readBoundedFile(path string, limit int) ([]byte, error) {
+func ReadBoundedFile(path string, limit int) ([]byte, error) {
 	pre, err := os.Stat(path)
 	if err != nil {
 		return nil, err

@@ -41,7 +41,7 @@ func InstallFile(src, pluginDir, lockPath string, trust *Trust, allowUnsigned bo
 	if err := requireRegularFile(src); err != nil {
 		return InstallReport{}, err
 	}
-	raw, err := readBoundedFile(src, MaxPackageArchiveBytes)
+	raw, err := ReadBoundedFile(src, MaxPackageArchiveBytes)
 	if err != nil {
 		return InstallReport{}, fmt.Errorf("plugin source: %w", err)
 	}

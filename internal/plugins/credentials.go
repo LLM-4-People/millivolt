@@ -51,7 +51,7 @@ func LoadCredentials(path string) (*Credentials, error) {
 	if path == "" {
 		return nil, nil
 	}
-	raw, err := readBoundedFile(path, CredentialsMaxBytes)
+	raw, err := ReadBoundedFile(path, CredentialsMaxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("plugin credentials %q: %w", path, err)
 	}

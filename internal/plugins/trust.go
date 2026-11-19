@@ -71,7 +71,7 @@ func LoadTrust(path string) (*Trust, error) {
 	if path == "" {
 		return trust, nil
 	}
-	raw, err := readBoundedFile(path, maxTrustBytes)
+	raw, err := ReadBoundedFile(path, maxTrustBytes)
 	if err != nil {
 		return nil, fmt.Errorf("plugin trust %q: %w", path, err)
 	}
@@ -178,7 +178,7 @@ func LoadLocks(path string) (*Locks, error) {
 	if path == "" {
 		return locks, nil
 	}
-	raw, err := readBoundedFile(path, maxLockBytes)
+	raw, err := ReadBoundedFile(path, maxLockBytes)
 	if err != nil {
 		return nil, fmt.Errorf("plugin locks %q: %w", path, err)
 	}
