@@ -26,7 +26,11 @@ const (
 	maxFetchHeaderEntries = 16
 	maxFetchCredential    = 8 << 10
 	maxFetchResponseBytes = 64 << 10
-	maxFetchRequestBytes  = maxFetchURLBytes + maxFetchHeaderBytes + 4096
+	// maxFetchEnvelopeBytes is the named JSON envelope allowance around the
+	// URL and headers: field names, quotes, braces and the credential/timeout
+	// parameters. The total is parity-pinned to the schema limits owner.
+	maxFetchEnvelopeBytes = 4096
+	maxFetchRequestBytes  = maxFetchURLBytes + maxFetchHeaderBytes + maxFetchEnvelopeBytes
 	maxFetchTimeout       = 5 * time.Second
 	requestCredentialID   = "request"
 	// Credential field caps mirror the schema limits owner

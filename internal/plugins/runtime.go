@@ -30,11 +30,12 @@ import (
 const (
 	maxOutputBytes = 256 << 10 // ABI v1 MaxMessageBytes
 	maxMemoryPages = 128       // 8 MiB linear memory for full-capability Go WASI guests
-	// pluginCallLimit bounds mv_init, mv_handle and mv_shutdown alike. It
-	// covers the bounded 5s http:fetch cap plus guest work. PublishRecord
-	// derives it from the caller's context, so a drain deadline shorter than
-	// the limit wins and shutdown never waits past the drain budget.
-	pluginCallLimit = 6 * time.Second
+	// pluginCallLimit bounds mv_init, mv_handle and mv_shutdown alike: the
+	// bounded http:fetch cap plus one second of guest work, derived from the
+	// fetch owner so the two bounds cannot drift. PublishRecord derives it
+	// from the caller's context, so a drain deadline shorter than the limit
+	// wins and shutdown never waits past the drain budget.
+	pluginCallLimit = maxFetchTimeout + time.Second
 
 	// maxLogsPerCall bounds one guest call's log lines (ABI v1 MaxLogs) so a
 	// guest cannot flood the process log inside its call window.
