@@ -270,6 +270,40 @@ module.exports = async function pluginsFocus(H) {
     } finally { observer.disconnect(); sw.close(); }
   }
 
+  // ---- dialog open across a live tick (R2-C7): the trigger detaches while
+  // the dialog is up and the console pane is hidden from the Plugins view, so
+  // the dialog's stable focus home must be the Plugins pane, never BODY ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins/rollback': { id: 'example-plugin', version: '0.9.0', restart_required: true } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-focus-key="rollback-example-plugin"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => { const dlg = sd.getElementById('oc-confirm-dialog'); return dlg && !dlg.hidden; });
+      // A bootstrap tick with changed metrics repaints the module row while
+      // the dialog is open: the stored trigger detaches.
+      state.doc = pluginDocFixture({ status: { modules: [
+        neutralModule('example-plugin', { metrics: [{ name: 'observed', value: 3 }] }),
+      ] } });
+      await sw.fetchBootstrap('full');
+      await settleUntil(() => !trigger.isConnected);
+      check('the tick rebuilt the module row while the dialog was open', !trigger.isConnected);
+      sd.getElementById('oc-confirm-dialog').querySelector('[data-oc-confirm="ok"]').click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false &&
+        sd.getElementById('plugin-status').textContent.includes('Rolled back'));
+      await sleep(30);
+      const pane = sd.getElementById('view-plugins');
+      const back = sd.activeElement;
+      check('focus after the detached-trigger confirm lands in the Plugins pane, never BODY',
+        back && back !== sd.body && (back === pane || pane.contains(back)));
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
   // ---- unchanged tick guard: no disabled toggle, no blur, focus intact ----
   {
     const { sw, sd } = await pluginControlsReady(H, {});

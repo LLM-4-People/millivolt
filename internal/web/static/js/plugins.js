@@ -466,6 +466,7 @@ async function pluginPin() {
     title: 'Pin all modules',
     body: "Record every module's current digest in the pin file? A pinned module whose digest changes fails boot until the pins are refreshed. Restart to load new pins.",
     confirm: 'Pin all',
+    home: '#view-plugins',
   });
   if (!ok) return;
   await pluginMutate({ action: 'pin' }, report => {
@@ -493,6 +494,7 @@ async function pluginUpdate(button) {
     body: 'Update ' + id + ' from ' + from + ' to ' + to + '? The new archive loads after a process restart. Added capabilities: ' +
       (allowCap ? 'allowed.' : 'not allowed - the update is refused if the new version adds any.'),
     confirm: 'Update',
+    home: '#view-plugins',
   });
   if (!ok) return;
   await pluginMutate({ id, source, confirm_capability_change: allowCap }, report => {
@@ -512,6 +514,7 @@ async function pluginRollback(id) {
     body: 'Roll back ' + id + ' to its previous archived version? The restored archive loads after a process restart.',
     confirm: 'Roll back',
     danger: true,
+    home: '#view-plugins',
   });
   if (!ok) return;
   await pluginMutate({ id }, report => {
@@ -526,6 +529,7 @@ async function pluginUninstall(id) {
     body: 'Uninstall ' + id + '? Its archive and install state are removed. The running module stays loaded until a process restart.',
     confirm: 'Uninstall',
     danger: true,
+    home: '#view-plugins',
   });
   if (!ok) return;
   await pluginMutate({ id }, report => {
