@@ -160,7 +160,8 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 // record for one plugin id. Present archives are staged aside by rename into
 // private siblings instead of heap-buffering up to two archive caps (R1-35,
 // the backup owner's file-backed staging pattern); a failed lock commit
-// renames them back and surfaces every restore failure.
+// renames them back and surfaces every restore failure through the shared
+// commitFailure owner, so a half-restored directory is never a clean refusal.
 func Uninstall(pluginDir, lockPath, id string) error {
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
@@ -190,34 +191,34 @@ func Uninstall(pluginDir, lockPath, id string) error {
 
 	type stagedFile struct{ orig, staged string }
 	var staged []stagedFile
+	// restore aggregates every rename-back failure with per-file context and
+	// returns the aggregate without logging: commitFailure is the one owner
+	// that logs and names restore failures after a failed commit (R3-C7).
 	restore := func() error {
-		var firstErr error
+		var failures []error
 		for _, file := range staged {
 			if err := os.Rename(file.staged, file.orig); err != nil {
-				logging.Printf("", "plugins: uninstall restore of %s failed: %v", filepath.Base(file.orig), err)
-				if firstErr == nil {
-					firstErr = err
-				}
+				failures = append(failures, fmt.Errorf("uninstall restore of %s: %w", filepath.Base(file.orig), err))
 			}
 		}
-		return firstErr
+		return errors.Join(failures...)
 	}
 	for _, path := range []string{active, previous} {
 		present, err := installFilePresent(path)
 		if err != nil {
-			return errors.Join(err, restore())
+			return commitFailure(err, restore())
 		}
 		if !present {
 			continue
 		}
 		tmp, err := os.CreateTemp(pluginDir, "."+filepath.Base(path)+"-uninstall-*")
 		if err != nil {
-			return errors.Join(err, restore())
+			return commitFailure(err, restore())
 		}
 		tmp.Close()
 		if err := os.Rename(path, tmp.Name()); err != nil {
 			os.Remove(tmp.Name())
-			return errors.Join(err, restore())
+			return commitFailure(err, restore())
 		}
 		staged = append(staged, stagedFile{orig: path, staged: tmp.Name()})
 	}
@@ -226,10 +227,7 @@ func Uninstall(pluginDir, lockPath, id string) error {
 	next.RemovePin(state.Archive)
 	next.RemoveInstall(id)
 	if err := next.Save(lockPath); err != nil {
-		if restoreErr := restore(); restoreErr != nil {
-			return fmt.Errorf("%w; restore failed: %v", err, restoreErr)
-		}
-		return err
+		return commitFailure(err, restore())
 	}
 	// Post-commit cleanup: the uninstall already committed, so a failed
 	// removal is a warning, never a mutation error (R1-35).

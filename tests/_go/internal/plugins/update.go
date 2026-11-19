@@ -566,8 +566,14 @@ func TestUninstallRestoresStagedFilesOnCommitFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuseCommitByPermissions(t, lockDir)
-	if err := Uninstall(dir, lockPath, "fixture"); err == nil {
+	err = Uninstall(dir, lockPath, "fixture")
+	if err == nil {
 		t.Fatal("expected the lock commit failure")
+	}
+	// Single fault: both rename-backs succeed, so the shared commitFailure
+	// owner surfaces the bare commit error without the restore wrap (R3-C7).
+	if strings.Contains(err.Error(), "restore failed") {
+		t.Fatalf("successful restore wrapped the commit error: %v", err)
 	}
 	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
 	if err != nil || string(active) != string(raw) {
@@ -576,6 +582,17 @@ func TestUninstallRestoresStagedFilesOnCommitFailure(t *testing.T) {
 	prev, err := os.ReadFile(prevPath)
 	if err != nil || string(prev) != string(prevRaw) {
 		t.Fatalf("previous archive not restored: %v", err)
+	}
+	// The failed commit left the lock document untouched.
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := locks.Install("fixture"); !ok {
+		t.Fatal("failed uninstall commit removed the install record")
+	}
+	if _, ok := locks.Pins["fixture.mvplugin"]; !ok {
+		t.Fatal("failed uninstall commit removed the pin")
 	}
 }
 

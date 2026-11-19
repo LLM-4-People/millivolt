@@ -241,6 +241,19 @@ func TestInstallFileRejectsSymlinkSourceAndStalePrevious(t *testing.T) {
 // TestBootRecoveryCleanupFailureIsAWarning (an ENOTEMPTY leftover injected
 // at the owner), and TestPostCommitCleanupHasOneOwner pins both cleanup
 // sites to that owner.
+//
+// Double-fault restore exemption (R3-C7, GAP9 class): the arm where the lock
+// commit fails AND a rename-back fails has no deterministic non-root
+// injection either. Staging and the rename-back both need write permission
+// on the same pluginDir, while the Save failure is injected through a
+// separate read-only lock directory; no deterministic step between staging
+// and restore flips pluginDir's permission, and installFilePresent
+// Lstat-refuses symlinks, so the archive entry cannot be swapped mid-call.
+// The all-failures-named contract is pinned at the shared commitFailure
+// owner by TestBootRecoveryCommitFailureNamesRestoreFailure and by the
+// "restore failed" single-owner line in TestCoreRefusalVocabularyHasOneOwner;
+// the feasible single-fault arm (Save fails, both rename-backs succeed) is
+// TestUninstallRestoresStagedFilesOnCommitFailure.
 func TestUninstallRemovesArchiveAndMetadata(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourceArchive(t, "fixture", signedArchiveBytes(t, "fixture", "0.1.0", nil, ""))
@@ -329,6 +342,46 @@ func TestUninstallRejectsInvalidAndUnknownID(t *testing.T) {
 	}
 }
 
+// TestUninstallStagingFailureRestoresStagedArchive pins the staging-failure
+// early return through the shared surfacing owner (R3-C7): the active
+// archive is already staged when the previous entry refuses (a planted
+// symlink is not a regular file), so the staged active must rename back
+// through the same aggregation, and the refusal names the staging cause
+// without the restore wrap because the restore succeeded.
+func TestUninstallStagingFailureRestoresStagedArchive(t *testing.T) {
+	dir := t.TempDir()
+	raw := signedArchiveBytes(t, "fixture", "0.1.0", nil, "")
+	src := writeSourceArchive(t, "fixture", raw)
+	lockPath := filepath.Join(dir, "plugins.lock.json")
+	if _, err := InstallFile(src, dir, lockPath, devTrust(t), true); err != nil {
+		t.Fatal(err)
+	}
+	prevPath := filepath.Join(dir, "fixture.mvplugin.prev")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "target"), prevPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	err := Uninstall(dir, lockPath, "fixture")
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("symlinked previous entry accepted: %v", err)
+	}
+	if strings.Contains(err.Error(), "restore failed") {
+		t.Fatalf("successful restore wrapped the staging error: %v", err)
+	}
+	active, readErr := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if readErr != nil || string(active) != string(raw) {
+		t.Fatalf("staged active archive not restored: %v", readErr)
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), "-uninstall-") {
+			t.Fatalf("staging file survived the refused uninstall: %s", entry.Name())
+		}
+	}
+}
+
 // requireSingleOwnerLine scans the package's production sources and requires
 // each phrase to appear exactly once, on a line naming its owner. The
 // physical package directory holds only production sources (the tests live
@@ -381,6 +434,10 @@ func TestCoreRefusalVocabularyHasOneOwner(t *testing.T) {
 		`"plugin source fetcher is not configured"`: "errPluginSourceUnconfigured",
 		`"invalid plugin id %q"`:                    "errInvalidPluginID",
 		`"plugin %q is not installed"`:              "errPluginNotInstalled",
+		// The failed-commit restore wrap lives once, on commitFailure's
+		// all-failures join line (strings.Join names every restore failure;
+		// a re-spelled firstErr-only wrap beside it reddens the pin, R3-C7).
+		"restore failed": "strings.Join",
 	})
 }
 
