@@ -21,13 +21,16 @@ import (
 // sourceDecl is the tracked install declaration one demo ships. The digest,
 // signature and min_millivolt floor are producer output, never hand-written:
 // plugin.json owns identity, version, license, capabilities and the guest
-// main package, and the producer derives everything else.
+// main package, and the producer derives everything else. VerifyProvider is
+// the optional provider label the demo filters on; the producer delivers it
+// so a filtering guest's declaration path is exercised during verification.
 type sourceDecl struct {
-	ID           string   `json:"id"`
-	Version      string   `json:"version"`
-	License      string   `json:"license"`
-	Capabilities []string `json:"capabilities"`
-	Main         string   `json:"main"`
+	ID             string   `json:"id"`
+	Version        string   `json:"version"`
+	License        string   `json:"license"`
+	Capabilities   []string `json:"capabilities"`
+	Main           string   `json:"main"`
+	VerifyProvider string   `json:"verify_provider,omitempty"`
 }
 
 func loadSource(dir string) (*sourceDecl, error) {

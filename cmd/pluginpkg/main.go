@@ -106,7 +106,7 @@ func run(dir, out, keyPath, saveKey, signer string) error {
 		return fmt.Errorf("package exceeds the %d byte archive cap", plugins.MaxPackageArchiveBytes)
 	}
 	archiveName := manifest.ID + ".mvplugin"
-	report, err := verifyPackage(raw, archiveName, signer, key.Public().(ed25519.PublicKey))
+	report, err := verifyPackage(raw, archiveName, signer, key.Public().(ed25519.PublicKey), src.VerifyProvider)
 	if err != nil {
 		return fmt.Errorf("package verification refused: %w", err)
 	}

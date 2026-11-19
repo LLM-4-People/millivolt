@@ -273,6 +273,8 @@ class RepositoryChecks(unittest.TestCase):
         # without a module still fails the root rule.
         self.assertEqual(check.test_layout_errors([
             "sdk/abi/v1/schema_test.go", "sdk/mock/host_test.go",
+            "demo-plugins/opencode-usage-limits/usage_test.go",
+            "demo-plugins/dashboard-focus/focus_test.go",
         ]), [])
         for name in ("demo-plugins/loose_test.go", "sdk-extra/stray_test.go"):
             with self.subTest(name=name):

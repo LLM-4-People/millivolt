@@ -128,7 +128,10 @@ def container_matrix_mutation(job: dict, platform: str, field: str | None = None
 BROWSER_STEP = "Check isolated browser fixtures"
 MCP_GATE_ENV = "MILLIVOLT_MCP_INTEGRATION"
 GATE_STEP_COMMANDS = (
-    ("unit", "Check source and unit tests", ("bash scripts/check.sh",)),
+    ("unit", "Check source and unit tests", (
+        "bash scripts/check.sh",
+        "bash scripts/check.sh demos",
+    )),
     ("browser", BROWSER_STEP, (
         'bash scripts/check.sh browser --target "http://${DEV_HOST}:${DEV_PORT}"',
         "bash scripts/check.sh go test -count=1 ./internal/mcp/...",
@@ -323,6 +326,9 @@ def check_job_graph(checks: dict, errors: list[str]) -> None:
         ("masking the core gate with || true",
          lambda workflow: named_step_in(workflow, "unit", "Check source and unit tests")
          .update({"run": "bash scripts/check.sh || true"})),
+        ("dropping the plugin demos gate",
+         lambda workflow: named_step_in(workflow, "unit", "Check source and unit tests")
+         .update({"run": "bash scripts/check.sh"})),
         ("letting the core gate continue on error",
          lambda workflow: named_step_in(workflow, "unit", "Check source and unit tests")
          .update({"continue-on-error": True})),

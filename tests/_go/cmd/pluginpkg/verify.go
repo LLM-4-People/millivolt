@@ -38,7 +38,7 @@ func fixturePackage(t *testing.T, module []byte, capabilities []string, floor st
 func TestVerifyPackageLoadsBothTrustArms(t *testing.T) {
 	key := testKey(t)
 	raw, name := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)
-	report, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey))
+	report, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey), "")
 	if err != nil {
 		t.Fatalf("verification refused a valid package: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestVerifyPackageRefusesWrongSigner(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, name := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)
-	if _, err := verifyPackage(raw, name, "release", wrongKey.Public().(ed25519.PublicKey)); err == nil {
+	if _, err := verifyPackage(raw, name, "release", wrongKey.Public().(ed25519.PublicKey), ""); err == nil {
 		t.Fatal("a package signed by an untrusted key must be refused")
 	}
 }
@@ -76,7 +76,7 @@ func TestVerifyPackageRefusesTamperedModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey)); err == nil ||
+	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey), ""); err == nil ||
 		!strings.Contains(err.Error(), "digest mismatch") {
 		t.Fatalf("tampered package must fail the digest check, got %v", err)
 	}
@@ -85,7 +85,7 @@ func TestVerifyPackageRefusesTamperedModule(t *testing.T) {
 func TestVerifyPackageRefusesFutureFloor(t *testing.T) {
 	key := testKey(t)
 	raw, name := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "999.0.0", key)
-	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey)); err == nil ||
+	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey), ""); err == nil ||
 		!strings.Contains(err.Error(), "requires millivolt 999.0.0") {
 		t.Fatalf("a future version floor must be refused, got %v", err)
 	}
@@ -95,7 +95,7 @@ func TestVerifyPackageRefusesFailingGuest(t *testing.T) {
 	key := testKey(t)
 	trapping := wasmfixture.ModuleWith([]string{"mv_write_output"}, wasmfixture.TrapHandleBody(), nil)
 	raw, name := fixturePackage(t, trapping, []string{"declare_ui_panel"}, "", key)
-	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey)); err == nil ||
+	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey), ""); err == nil ||
 		!strings.Contains(err.Error(), "failed") {
 		t.Fatalf("a trapping guest must refuse the package, got %v", err)
 	}
@@ -104,7 +104,7 @@ func TestVerifyPackageRefusesFailingGuest(t *testing.T) {
 func TestVerifyPackageRefusesMismatchedArchiveName(t *testing.T) {
 	key := testKey(t)
 	raw, _ := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)
-	if _, err := verifyPackage(raw, "other-name.mvplugin", "release", key.Public().(ed25519.PublicKey)); err == nil {
+	if _, err := verifyPackage(raw, "other-name.mvplugin", "release", key.Public().(ed25519.PublicKey), ""); err == nil {
 		t.Fatal("an archive name that does not match the manifest id must be refused")
 	}
 }

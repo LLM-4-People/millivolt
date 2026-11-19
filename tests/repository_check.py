@@ -51,6 +51,10 @@ PUBLIC_PATHS = (
     ".github/dependabot.yml", ".github/pull_request_template.md", ".env.example",
     # The plugin ecosystem owners are public source, never ignored.
     "sdk/go.mod", "sdk/abi/v1/schema.json", "sdk/abi/v1/messages.go",
+    "demo-plugins/opencode-usage-limits/go.mod",
+    "demo-plugins/opencode-usage-limits/plugin.json",
+    "demo-plugins/dashboard-focus/go.mod",
+    "demo-plugins/dashboard-focus/plugin.json",
 )
 # Deliberately limited to the inline/reference-link syntax used by these docs.
 LINK = re.compile(r'!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s)]+)')

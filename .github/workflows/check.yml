@@ -176,7 +176,9 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           python3 -m pip install --require-hashes -r requirements-dev.txt
       - name: Check source and unit tests
-        run: bash scripts/check.sh
+        run: |
+          bash scripts/check.sh
+          bash scripts/check.sh demos
 
   browser:
     # Same gate events as `unit`. Both jobs run the same reviewed commit; the

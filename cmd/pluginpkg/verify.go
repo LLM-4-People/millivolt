@@ -25,7 +25,7 @@ type verifyReport struct {
 // the version floor, and a full runtime load plus one recorded request in
 // both trust arms (configured trust and development mode). A guest that
 // cannot run on the host never leaves the producer.
-func verifyPackage(raw []byte, archiveName, signer string, pub ed25519.PublicKey) (*verifyReport, error) {
+func verifyPackage(raw []byte, archiveName, signer string, pub ed25519.PublicKey, verifyProvider string) (*verifyReport, error) {
 	pkg, err := plugins.ReadPackage(raw)
 	if err != nil {
 		return nil, err
@@ -67,13 +67,13 @@ func verifyPackage(raw []byte, archiveName, signer string, pub ed25519.PublicKey
 	if err := trust.Verify(pkg.Manifest); err != nil {
 		return nil, err
 	}
-	report, err := loadAndPublish(staging, pkg.Manifest, trust)
+	report, err := loadAndPublish(staging, pkg.Manifest, trust, verifyProvider)
 	if err != nil {
 		return nil, fmt.Errorf("trust-configured load: %w", err)
 	}
 
 	// Development arm: no trust store, the same archive must load and run.
-	devReport, err := loadAndPublish(staging, pkg.Manifest, nil)
+	devReport, err := loadAndPublish(staging, pkg.Manifest, nil, verifyProvider)
 	if err != nil {
 		return nil, fmt.Errorf("development load: %w", err)
 	}
@@ -84,9 +84,11 @@ func verifyPackage(raw []byte, archiveName, signer string, pub ed25519.PublicKey
 }
 
 // loadAndPublish instantiates the archive through the boot policy boundary
-// and delivers one neutral recorded request. Guest failures refuse the
-// package; a self-reported plugin_version must equal the manifest version.
-func loadAndPublish(dir string, manifest *plugins.PluginManifest, trust *plugins.Trust) (*verifyReport, error) {
+// and delivers one recorded request. The provider label comes from the
+// demo's declaration (default neutral), so a filtering guest still runs its
+// declaration path. Guest failures refuse the package; a self-reported
+// plugin_version must equal the manifest version.
+func loadAndPublish(dir string, manifest *plugins.PluginManifest, trust *plugins.Trust, verifyProvider string) (*verifyReport, error) {
 	ctx := context.Background()
 	runtime, err := plugins.NewRuntime(ctx)
 	if err != nil {
@@ -96,10 +98,14 @@ func loadAndPublish(dir string, manifest *plugins.PluginManifest, trust *plugins
 	if err := runtime.LoadDirWithPolicy(ctx, dir, trust, nil); err != nil {
 		return nil, err
 	}
+	provider := verifyProvider
+	if provider == "" {
+		provider = "example.test"
+	}
 	now := time.Now()
 	runtime.PublishRecord(ctx, &metrics.Record{
 		ID:         "pluginpkg-verify",
-		Provider:   "example.test",
+		Provider:   provider,
 		Model:      "model-a",
 		Client:     "pluginpkg",
 		StatusCode: 200,

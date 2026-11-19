@@ -118,6 +118,7 @@ func (h *Host) HTTPFetch(req v1.HTTPFetchRequest) (*v1.HTTPFetchResponse, bool) 
 	if req.URL == "" || len(req.URL) > v1.MaxFetchURLBytes ||
 		(req.Method != "" && !strings.EqualFold(req.Method, "GET")) ||
 		len(req.Headers) > v1.MaxFetchHeaderEntries ||
+		len(req.CredentialID) > 64 || len(req.CredentialHeader) > 128 ||
 		(req.TimeoutMs != nil && (*req.TimeoutMs <= 0 || *req.TimeoutMs > v1.MaxFetchTimeoutMs)) ||
 		(req.MaxResponseBytes != nil && (*req.MaxResponseBytes <= 0 || *req.MaxResponseBytes > v1.MaxFetchResponseBytes)) {
 		h.deny("http_fetch")

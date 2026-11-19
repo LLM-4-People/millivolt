@@ -18,8 +18,9 @@ import (
 )
 
 // Plugin manifests are data-only install declarations. The field names and
-// capability vocabulary mirror millivolt-plugin-sdk abi/v1; keeping the
-// decoder here avoids a source dependency from the proxy image to the SDK.
+// capability vocabulary mirror the canonical ABI owner sdk/abi/v1/schema.json
+// (pinned by the ABI contract tests); keeping the decoder here avoids a
+// source dependency from the proxy image to the SDK module.
 const (
 	// MaxManifestBytes bounds one manifest document. A manifest is a small
 	// install declaration; the cap leaves room for long license identifiers

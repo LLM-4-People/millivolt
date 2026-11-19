@@ -1,0 +1,1 @@
+{"id": "opencode-usage-limits", "version": "0.7.1", "license": "MIT", "capabilities": ["log", "emit_metric", "read:records", "declare_tool", "declare_ui_panel", "http:fetch"], "main": "./cmd/usage-wasm", "verify_provider": "opencode-go"}
