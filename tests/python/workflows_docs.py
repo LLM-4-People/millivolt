@@ -12,6 +12,23 @@ from pathlib import Path
 
 from .workflows_support import non_comment_lines, shell_declaration
 
+# The one docs-only validation command set: docs.yml and check.yml's
+# docs-only promotion validation must both run every line, because the full
+# unit gate does not run on Markdown-only pushes or docs-only promotions.
+# The gen lines byte-gate the generated Markdown surfaces (the SDK contract
+# and the skill references) on exactly those paths (R2-C4); both are offline
+# stdlib-only runs, so the docs job needs no module downloads.
+DOCS_VALIDATION_COMMANDS = (
+    "python3 -m pip install --require-hashes -r requirements-docs.txt",
+    "python3 -B -m tests.repository_check",
+    "python3 -B -O -m tests.python.site",
+    "python3 -B -O -m tests.python.repository",
+    "python3 -B -O -m tests.python.workflows",
+    "python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1",
+    "(cd sdk && go run -mod=readonly ./cmd/gen -check)",
+    "(cd sdk && go run -mod=readonly ./cmd/gen -skill -check)",
+)
+
 
 def github_glob(pattern: str, path: str) -> bool:
     """Match one repository path against GitHub's paths-filter glob syntax.

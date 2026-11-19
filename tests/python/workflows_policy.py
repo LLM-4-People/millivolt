@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from .workflows_docs import (
+    DOCS_VALIDATION_COMMANDS,
     WORKFLOW_FAMILY_GLOB,
     WORKFLOW_FAMILY_YAML_GLOB,
     WORKFLOW_SUFFIXES,
@@ -199,14 +200,7 @@ def check_docs_site(checks: dict, errors: list[str]) -> None:
     if "pull_request" not in docs_on:
         errors.append("docs.yml: docs site changes need a pull request trigger")
     docs_text = all_run_text(docs)
-    docs_commands = (
-        "python3 -m pip install --require-hashes -r requirements-docs.txt",
-        "python3 -B -m tests.repository_check",
-        "python3 -B -O -m tests.python.site",
-        "python3 -B -O -m tests.python.repository",
-        "python3 -B -O -m tests.python.workflows",
-        "python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1",
-    )
+    docs_commands = DOCS_VALIDATION_COMMANDS
     missing_docs = missing_commands(docs_text, docs_commands)
     if missing_docs:
         errors.append("docs.yml: docs-only validation is missing command lines: "

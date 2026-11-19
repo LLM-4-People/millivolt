@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from .workflows_docs import (
+    DOCS_VALIDATION_COMMANDS,
     WORKFLOW_DOCS_ERROR,
     WORKFLOW_FAMILY_GLOB,
     WORKFLOW_FAMILY_YAML_GLOB,
@@ -731,14 +732,7 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
                           + DOCS_ONLY_VALIDATION_IF)
         if missing_commands(docs_validation_run, ("set -euo pipefail",)):
             errors.append("check.yml: docs-only validation must keep set -euo pipefail as a command line")
-        docs_commands = (
-            "python3 -m pip install --require-hashes -r requirements-docs.txt",
-            "python3 -B -O -m tests.python.site",
-            "python3 -B -O -m tests.python.repository",
-            "python3 -B -O -m tests.python.workflows",
-            "python3 -B -m tests.repository_check",
-            "python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1",
-        )
+        docs_commands = DOCS_VALIDATION_COMMANDS
         missing_docs_commands = missing_commands(docs_validation_run, docs_commands)
         if missing_docs_commands:
             errors.append("check.yml: docs-only validation is missing command lines: "
@@ -748,6 +742,15 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
             for line in docs_validation_run.splitlines())
         if not missing_commands(commented, ("python3 -B -O -m tests.python.site",)):
             errors.append("workflows self-check: a commented-out docs command must not satisfy the contract")
+        # Removal mutations: dropping any validation command (including the
+        # generated-byte-gate gen lines) from the docs-only step must redden
+        # the pin, mirroring the docs.yml comment-out proofs (R2-C4).
+        for command in docs_commands:
+            mutated = docs_validation_run.replace(command + "\n", "")
+            if mutated == docs_validation_run:
+                errors.append(f"workflows self-check: cannot remove the docs command: {command}")
+            elif not missing_commands(mutated, docs_commands):
+                errors.append(f"workflows self-check: removing a docs command must fail: {command}")
         if docs_validation.get("env", {}).get("GOTOOLCHAIN") != "local":
             errors.append("check.yml: docs-only validation must set GOTOOLCHAIN: local")
     setup_python = next((step for step in required_steps

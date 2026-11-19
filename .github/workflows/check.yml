@@ -1026,9 +1026,10 @@ jobs:
           exit 0
       - name: Set up Python for docs-only validation
         # A docs-only promotion skips the full gate, so validate Markdown, the
-        # generated site, workflow policy and docs contracts here; the separate
-        # docs workflow is not the only validation. Dependabot is excluded
-        # because its PR already runs the full gate.
+        # generated site, the SDK/skill generation byte-identity, workflow
+        # policy and docs contracts here; the separate docs workflow is not
+        # the only validation. Dependabot is excluded because its PR already
+        # runs the full gate.
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: success() && github.event_name == 'pull_request' && github.event.action != 'closed' && github.base_ref == 'main' && github.event.pull_request.user.login != 'dependabot[bot]' && steps.promotion.outputs.docs_only == 'true'
         with:
@@ -1043,6 +1044,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --require-hashes -r requirements-docs.txt
+          (cd sdk && go run -mod=readonly ./cmd/gen -check)
+          (cd sdk && go run -mod=readonly ./cmd/gen -skill -check)
           python3 -B -O -m tests.python.site
           python3 -B -O -m tests.python.repository
           python3 -B -O -m tests.python.workflows
