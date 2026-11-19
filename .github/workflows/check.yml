@@ -1051,6 +1051,7 @@ jobs:
           python3 -B -O -m tests.python.workflows
           python3 -B -m tests.repository_check
           python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1
+          python3 -B -m tests.go test -mod=readonly ./internal/config -count=1 -run 'TestSettingsReferenceMatchesTheCode|TestSettingsReferenceCoversEveryOwner|TestProseDefaultsMatchTheSettingsReference'
       - name: Require an unreleased version for main promotions
         if: success() && github.event_name == 'pull_request' && github.event.action != 'closed' && github.base_ref == 'main' && github.event.pull_request.user.login != 'dependabot[bot]' && steps.promotion.outputs.docs_only != 'true'
         run: |

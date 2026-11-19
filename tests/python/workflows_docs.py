@@ -17,7 +17,11 @@ from .workflows_support import non_comment_lines, shell_declaration
 # unit gate does not run on Markdown-only pushes or docs-only promotions.
 # The gen lines byte-gate the generated Markdown surfaces (the SDK contract
 # and the skill references) on exactly those paths (R2-C4); both are offline
-# stdlib-only runs, so the docs job needs no module downloads.
+# stdlib-only runs, so the docs job needs no module downloads. The bounded
+# config -run line guards the generated settings reference and the prose
+# default claims (R3-C3): docs/settings.md and the root prose pages classify
+# as docs-only, so their Go owners must run on this path too, not only in the
+# code-bearing shard. Go is already set up on both consumers for the mcp line.
 DOCS_VALIDATION_COMMANDS = (
     "python3 -m pip install --require-hashes -r requirements-docs.txt",
     "python3 -B -m tests.repository_check",
@@ -25,6 +29,7 @@ DOCS_VALIDATION_COMMANDS = (
     "python3 -B -O -m tests.python.repository",
     "python3 -B -O -m tests.python.workflows",
     "python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1",
+    "python3 -B -m tests.go test -mod=readonly ./internal/config -count=1 -run 'TestSettingsReferenceMatchesTheCode|TestSettingsReferenceCoversEveryOwner|TestProseDefaultsMatchTheSettingsReference'",
     "(cd sdk && go run -mod=readonly ./cmd/gen -check)",
     "(cd sdk && go run -mod=readonly ./cmd/gen -skill -check)",
 )
