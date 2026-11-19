@@ -14,6 +14,13 @@ import (
 // in its row count and add gate.
 const RequestOverridesMax = 64
 
+// OperatorTrustedProxiesMax bounds the operator_trusted_proxies list
+// (internal guardrail, same shape as RequestOverridesMax): the gate checks
+// the socket peer and every walked X-Forwarded-For element against the list
+// on each gated request, and an unbounded operator list would make that
+// walk unbounded.
+const OperatorTrustedProxiesMax = 64
+
 // storageWriteChanCapMax bounds the buffered-record channel (16 bytes per slot
 // at deployment time): a typo must not reserve gigabytes at boot. Internal
 // guardrail, not a tunable.
