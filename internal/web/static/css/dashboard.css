@@ -465,6 +465,7 @@
   .plugin-status { min-height: 16px; margin: 0 0 10px; font: 11px var(--mono); color: var(--muted); }
   .plugin-status[data-tone="ok"] { color: var(--ok); }
   .plugin-status[data-tone="warn"] { color: var(--warn); }
+  .plugin-status[data-tone="err"] { color: var(--err); }
   .plug-empty { color: var(--muted); font: 11px var(--mono); margin: 6px 0; }
   .plug-module { border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); padding: 10px 12px; margin-bottom: 8px; }
   .plug-module-hd { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }

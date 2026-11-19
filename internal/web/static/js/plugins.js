@@ -26,8 +26,8 @@ let _pluginSig = '';
 // so a metric tick never rebuilds the other region (or the static form).
 let _pluginModulesSig = '';
 let _pluginDescriptorsSig = '';
-// pluginNotice is the last mutation receipt (message + restart truth). The
-// management mutations own it; the status line renders it.
+// pluginNotice is the last mutation receipt (message + outcome + restart
+// truth). The management mutations own it; the status line renders it.
 let pluginNotice = null;
 
 // PLUG_QUOTA_WINDOWS are the generic quota window names a guest may publish as
@@ -97,13 +97,15 @@ function renderPluginSummary() {
   if (note) setText(note, 'Plugins load at boot and run isolated per request. Configure paths, switches and trust in Settings, then restart to apply. Management actions stage changes for the next restart.');
 }
 
-// renderPluginStatus is the live receipt line: the last mutation result and its
-// restart truth, or empty when nothing has been staged this session.
+// renderPluginStatus is the live receipt line: the last mutation result, its
+// outcome and its restart truth, or empty when nothing has been staged this
+// session. A failed report is err even when a restart is pending; a clean
+// staged change is warn; a clean settled change is ok.
 function renderPluginStatus() {
   const el = $('plugin-status');
   if (!el) return;
   if (!pluginNotice) { setText(el, ''); el.removeAttribute('data-tone'); return; }
-  el.setAttribute('data-tone', pluginNotice.restart ? 'warn' : 'ok');
+  el.setAttribute('data-tone', pluginNotice.failed ? 'err' : pluginNotice.restart ? 'warn' : 'ok');
   setText(el, pluginNotice.message + (pluginNotice.restart ? ' · restart required to load' : ''));
 }
 
@@ -366,11 +368,12 @@ function syncPluginControls() {
   }
 }
 
-// pluginReceipt renders the last mutation result and its restart truth on the
-// live status line. pluginClearNotice drops it once a restart has loaded the
-// staged changes (the notice would otherwise claim a restart still pending).
-function pluginReceipt(message, restart) {
-  pluginNotice = { message, restart: !!restart };
+// pluginReceipt renders the last mutation result, its outcome and its restart
+// truth on the live status line. pluginClearNotice drops it once a restart has
+// loaded the staged changes (the notice would otherwise claim a restart still
+// pending).
+function pluginReceipt(message, restart, failed) {
+  pluginNotice = { message, restart: !!restart, failed: !!failed };
   renderPluginStatus();
 }
 function pluginClearNotice() {
@@ -443,7 +446,7 @@ async function pluginInbox() {
     const failed = Array.isArray(report.failed) ? report.failed : [];
     let message = 'Inbox scan: ' + report.installed.length + ' installed, ' + failed.length + ' failed of ' + report.scanned + ' scanned';
     if (failed.length) message += ' (' + failed.map(f => String(f.file) + ': ' + String(f.error)).join('; ') + ')';
-    pluginReceipt(message, report.restart_required);
+    pluginReceipt(message, report.restart_required, failed.length > 0);
     pluginResync();
   }, { route: '/admin/plugins/install', valid: pluginInboxValid, fail: 'could not scan the plugin inbox' });
 }
@@ -454,7 +457,7 @@ async function pluginVerify() {
     const message = report.ok
       ? 'Verified ' + countPhrase(report.modules.length, 'module') + ': all ok'
       : 'Verified ' + countPhrase(report.modules.length, 'module') + ': ' + failed.length + ' failed (' + failed.map(m => String(m.file)).join(', ') + ')';
-    pluginReceipt(message, false);
+    pluginReceipt(message, false, failed.length > 0);
   }, { valid: pluginVerifyValid, fail: 'could not verify the plugins' });
 }
 

@@ -43,6 +43,35 @@ module.exports = async function pluginsMutations(H) {
     check('the inbox receipt counts installed/failed/scanned and names the failure',
       sd.getElementById('plugin-status').textContent.includes('1 installed, 1 failed of 2 scanned') &&
       sd.getElementById('plugin-status').textContent.includes('bad.mvplugin: invalid filename'));
+    check('a failed inbox receipt is err even when a restart is pending, and keeps the restart truth',
+      sd.getElementById('plugin-status').dataset.tone === 'err' &&
+      sd.getElementById('plugin-status').textContent.includes('restart required to load'));
+    sw.close();
+  }
+
+  // ---- receipt tone is the outcome: clean ok, failed err, never success green ----
+  {
+    let inboxReport = { scanned: 1, installed: [installReport], failed: [], restart_required: false };
+    const state = { reports: { '/admin/plugins/install': () => inboxReport } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const status = () => sd.getElementById('plugin-status');
+    sd.querySelector('[data-operator="plugin-inbox"]').click();
+    await settleUntil(() => status().textContent.includes('Inbox scan'));
+    check('a clean inbox receipt without a restart stays ok', status().dataset.tone === 'ok');
+    inboxReport = { scanned: 2, installed: [installReport], failed: [{ file: 'bad.mvplugin', error: 'invalid filename' }], restart_required: false };
+    sd.querySelector('[data-operator="plugin-inbox"]').click();
+    await settleUntil(() => status().textContent.includes('bad.mvplugin'));
+    check('a failed inbox receipt without a restart is err, not success green', status().dataset.tone === 'err');
+    const errProbe = sd.createElement('span');
+    errProbe.style.color = 'var(--err)';
+    const okProbe = sd.createElement('span');
+    okProbe.style.color = 'var(--ok)';
+    sd.body.append(errProbe, okProbe);
+    check('the err tone paints the established error ink, never the ok ink',
+      sw.getComputedStyle(status()).color === sw.getComputedStyle(errProbe).color &&
+      sw.getComputedStyle(status()).color !== sw.getComputedStyle(okProbe).color);
+    errProbe.remove();
+    okProbe.remove();
     sw.close();
   }
 
@@ -172,7 +201,8 @@ module.exports = async function pluginsMutations(H) {
       postsTo(state, '/admin/plugins')[0].body.action === 'verify');
     await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Verified'));
     check('verify reports all modules ok',
-      sd.getElementById('plugin-status').textContent.includes('Verified 1 module: all ok'));
+      sd.getElementById('plugin-status').textContent.includes('Verified 1 module: all ok') &&
+      sd.getElementById('plugin-status').dataset.tone === 'ok');
     const originalConfirm = sw.ocConfirm;
     sw.ocConfirm = () => Promise.resolve(true);
     try {
@@ -202,17 +232,20 @@ module.exports = async function pluginsMutations(H) {
       sd.querySelector('[data-operator="plugin-verify"]').click();
       await settleUntil(() => status().includes('Verified 2'));
       check('the verify receipt names two modules, never undefined',
-        status().includes('Verified 2 modules: all ok') && !status().includes('undefined'));
+        status().includes('Verified 2 modules: all ok') && !status().includes('undefined') &&
+        sd.getElementById('plugin-status').dataset.tone === 'ok');
       verifyReport = { ok: false, modules: [okModule, badModule] };
       sd.querySelector('[data-operator="plugin-verify"]').click();
       await settleUntil(() => status().includes('failed'));
       check('the failed verify receipt names two modules and the failure, never undefined',
-        status().includes('Verified 2 modules: 1 failed (second-plugin.mvplugin)') && !status().includes('undefined'));
+        status().includes('Verified 2 modules: 1 failed (second-plugin.mvplugin)') && !status().includes('undefined') &&
+        sd.getElementById('plugin-status').dataset.tone === 'err');
       verifyReport = { ok: false, modules: [badModule] };
       sd.querySelector('[data-operator="plugin-verify"]').click();
       await settleUntil(() => status().includes('Verified 1'));
       check('the single-module failed verify receipt stays singular, never undefined',
-        status().includes('Verified 1 module: 1 failed (second-plugin.mvplugin)') && !status().includes('undefined'));
+        status().includes('Verified 1 module: 1 failed (second-plugin.mvplugin)') && !status().includes('undefined') &&
+        sd.getElementById('plugin-status').dataset.tone === 'err');
       sd.querySelector('[data-operator="plugin-pin"]').click();
       await settleUntil(() => status().includes('Pinned 2'));
       check('the pin receipt names two modules, never undefined',
