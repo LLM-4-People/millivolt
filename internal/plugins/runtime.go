@@ -264,7 +264,7 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 		if isArchive {
 			limit = MaxPackageArchiveBytes
 		}
-		if !info.Mode().IsRegular() || info.Size() > int64(limit) {
+		if !IsRegularFileInfo(info) || info.Size() > int64(limit) {
 			return fmt.Errorf("plugin module %q: not a regular file under the %d byte cap", name, limit)
 		}
 		raw, err := readBoundedFile(filepath.Join(dir, name), limit)
@@ -456,7 +456,7 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 		if isArchive {
 			limit = MaxPackageArchiveBytes
 		}
-		if !info.Mode().IsRegular() || info.Size() > int64(limit) {
+		if !IsRegularFileInfo(info) || info.Size() > int64(limit) {
 			return nil, fmt.Errorf("plugin module %q: not a regular file under the %d byte cap", name, limit)
 		}
 		raw, err := readBoundedFile(filepath.Join(dir, name), limit)

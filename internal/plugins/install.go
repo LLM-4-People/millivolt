@@ -278,7 +278,7 @@ func requireRegularFile(path string) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+	if !IsRegularFileInfo(info) {
 		return fmt.Errorf("%q is not a regular file", path)
 	}
 	return nil
@@ -295,7 +295,7 @@ func installFilePresent(path string) (bool, error) {
 		}
 		return false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+	if !IsRegularFileInfo(info) {
 		return false, fmt.Errorf("%q is not a regular file", path)
 	}
 	return true, nil

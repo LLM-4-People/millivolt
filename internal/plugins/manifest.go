@@ -223,12 +223,27 @@ func decodeEd25519Hex(s string, size int) ([]byte, bool) {
 	return decoded, true
 }
 
+// IsRegularFileInfo reports whether info names a regular file, refusing
+// symlinks and special files. Plugin mutations, directory scans and the
+// inbox scan validate the entry they will stage or read with this one
+// predicate (B4). It pairs with Lstat: the caller must not follow a symlink
+// before asking.
+func IsRegularFileInfo(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0
+}
+
 // readBoundedFile reads one regular file under an explicit byte cap. The
 // pre-open stat rejects a FIFO, device or directory before os.Open, which
 // would block indefinitely on a FIFO with no writer; the post-open stat
 // repeats the check for the stat-to-open race, and the LimitReader keeps the
 // cap even if the file grows after the check. The manifest, trust, lock and
 // package readers share this owner.
+//
+// Trust context: this owner uses Stat, which follows symlinks, because its
+// callers read operator-configured paths (trust, lock and manifest files)
+// where a deployment symlink is legitimate. Untrusted plugin-directory
+// entries are validated with Lstat through IsRegularFileInfo instead, so a
+// planted symlink is refused before anything reads it (B4).
 func readBoundedFile(path string, limit int) ([]byte, error) {
 	pre, err := os.Stat(path)
 	if err != nil {

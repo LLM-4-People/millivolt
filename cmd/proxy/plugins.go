@@ -261,7 +261,7 @@ func scanPluginInbox(cfg *config.Config, trust *plugins.Trust) (inboxInstallRepo
 			auditLog("plugin_install", "file", name, "source", "inbox", "outcome", "refused", "reason", err.Error())
 			continue
 		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		if !plugins.IsRegularFileInfo(info) {
 			report.Failed = append(report.Failed, inboxFailure{File: name, Error: "not a regular file"})
 			auditLog("plugin_install", "file", name, "source", "inbox", "outcome", "refused", "reason", "not a regular file")
 			continue
