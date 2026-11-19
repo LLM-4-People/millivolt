@@ -362,6 +362,47 @@ func TestFetchEnvCredentialValueGuards(t *testing.T) {
 	}
 }
 
+// TestFetchCredentialFieldBounds pins the schema-declared credential field
+// caps at the real host boundary (A4): the mock enforced 64/128 as raw
+// literals while the host accepted an over-long credential_header, so a guest
+// could pass the mock and differ at the real boundary. The caps below are the
+// schema limits values; the ABI parity gate pins the host constants to them.
+func TestFetchCredentialFieldBounds(t *testing.T) {
+	server, allowed, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	host := strings.TrimPrefix(server.URL, "https://")
+	lookup := func(name string) (string, bool) {
+		return "fixture-credential-value", strings.HasPrefix(name, credentialEnvPrefix)
+	}
+	for _, tc := range []struct {
+		name string
+		req  httpFetchRequest
+		cred *plugincred.Credential
+		want string
+	}{
+		{"env header over cap", httpFetchRequest{URL: server.URL, CredentialID: "console", CredentialHeader: strings.Repeat("H", 129)}, nil, "invalid fetch credential header"},
+		{"env header at cap", httpFetchRequest{URL: server.URL, CredentialID: "console", CredentialHeader: strings.Repeat("H", 128)}, nil, ""},
+		{"env id over cap", httpFetchRequest{URL: server.URL, CredentialID: strings.Repeat("a", 65), CredentialHeader: "Cookie"}, nil, "invalid fetch credential id"},
+		{"env id at cap", httpFetchRequest{URL: server.URL, CredentialID: strings.Repeat("a", 64), CredentialHeader: "Cookie"}, nil, ""},
+		// The request arm caps the guest-supplied header name too, even when
+		// it matches the provider's own (operator-configured) header: the
+		// guest may still omit credential_header and receive the credential.
+		{"request header over cap", httpFetchRequest{URL: server.URL, CredentialID: requestCredentialID, CredentialHeader: strings.Repeat("H", 129)},
+			&plugincred.Credential{Header: strings.Repeat("H", 129), Value: "Bearer fixture-request-value", Host: host}, "invalid fetch credential header"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := fetchHTTPWithEnv(context.Background(), fetchRequestJSON(t, tc.req), allowed, lookup, tc.cred, client)
+			if got.Error != tc.want {
+				t.Fatalf("fetch = %+v, want error %q", got, tc.want)
+			}
+			if tc.want == "" && got.Status != http.StatusOK {
+				t.Fatalf("at-cap credential field refused: %+v", got)
+			}
+		})
+	}
+}
+
 func TestFetchHeaderGuards(t *testing.T) {
 	server, allowed, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Error("a malformed header reached the server")

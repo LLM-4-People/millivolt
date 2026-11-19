@@ -261,6 +261,8 @@ var definitionBounds = []struct {
 	{"UIPanel", "data", boundValueMaxBytes, "max_panel_data_value_bytes"},
 	{"MetricObservation", "name", boundMaxLength, "max_metric_name_bytes"},
 	{"HTTPFetchRequest", "url", boundMaxLength, "max_fetch_url_bytes"},
+	{"HTTPFetchRequest", "credential_id", boundMaxLength, "max_fetch_credential_id_bytes"},
+	{"HTTPFetchRequest", "credential_header", boundMaxLength, "max_fetch_credential_header_bytes"},
 	{"HTTPFetchRequest", "timeout_ms", boundMaximum, "max_fetch_timeout_ms"},
 	{"HTTPFetchRequest", "max_response_bytes", boundMaximum, "max_fetch_response_bytes"},
 }

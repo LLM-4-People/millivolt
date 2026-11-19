@@ -29,6 +29,12 @@ const (
 	maxFetchRequestBytes  = maxFetchURLBytes + maxFetchHeaderBytes + 4096
 	maxFetchTimeout       = 5 * time.Second
 	requestCredentialID   = "request"
+	// Credential field caps mirror the schema limits owner
+	// (max_fetch_credential_id_bytes / max_fetch_credential_header_bytes);
+	// the ABI parity gate pins them, and the mock enforces the same generated
+	// constants so a guest cannot pass one boundary and differ at the other.
+	maxFetchCredentialIDBytes     = 64
+	maxFetchCredentialHeaderBytes = 128
 
 	// credentialEnvPrefix is the only environment family a guest URL may
 	// expand. Every other name, including the operator token, is denied
@@ -37,8 +43,10 @@ const (
 )
 
 var (
-	fetchEnvPlaceholder = regexp.MustCompile(`\$\{env:([A-Z][A-Z0-9_]{0,63})\}`)
-	fetchCredentialID   = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+	// The placeholder suffix bound derives from the credential id cap: an
+	// env name is the exact uppercase image of one valid id.
+	fetchEnvPlaceholder = regexp.MustCompile(fmt.Sprintf(`\$\{env:([A-Z][A-Z0-9_]{0,%d})\}`, maxFetchCredentialIDBytes-1))
+	fetchCredentialID   = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
 )
 
 type httpFetchRequest struct {
@@ -84,7 +92,7 @@ func normalizeHTTPHosts(hosts []string) map[string]struct{} {
 // round-trips through it so the accepted family cannot drift from the names
 // the credential lookup actually reads.
 func credentialEnvName(id string) (string, bool) {
-	if !fetchCredentialID.MatchString(id) {
+	if len(id) > maxFetchCredentialIDBytes || !fetchCredentialID.MatchString(id) {
 		return "", false
 	}
 	name := strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(id))
@@ -226,6 +234,15 @@ func fetchHTTPWithEnv(ctx context.Context, raw []byte, allowed map[string]struct
 			return httpFetchResponse{Error: "fetch headers exceed host bounds"}
 		}
 		out.Header.Set(name, value)
+	}
+	// The guest-supplied credential fields are bounded by the schema limits
+	// owner in both credential arms, before any lookup or attachment: the
+	// declared caps are enforced here, not only in the mock (A4).
+	if len(req.CredentialID) > maxFetchCredentialIDBytes {
+		return httpFetchResponse{Error: "invalid fetch credential id"}
+	}
+	if len(req.CredentialHeader) > maxFetchCredentialHeaderBytes {
+		return httpFetchResponse{Error: "invalid fetch credential header"}
 	}
 	if req.CredentialID == requestCredentialID {
 		if cred == nil || cred.Header == "" || cred.Value == "" ||
