@@ -30,12 +30,15 @@ func pluginHandlerConfig() *config.Config {
 	return cfg
 }
 
-// pluginDirConfig wires a disposable plugin dir and lock path.
+// pluginDirConfig wires a disposable plugin dir and a lock path outside it:
+// the placement gate refuses a lock co-located with plugin_dir, so the
+// fixture mirrors the operator-trusted layout (lock beside the config, not
+// inside the attacker-writable plugin directory).
 func pluginDirConfig(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := pluginHandlerConfig()
 	cfg.PluginDir = t.TempDir()
-	cfg.PluginLockFile = filepath.Join(cfg.PluginDir, "plugins.lock.json")
+	cfg.PluginLockFile = filepath.Join(t.TempDir(), "plugins.lock.json")
 	return cfg
 }
 

@@ -42,7 +42,7 @@ func recoveryFixture(t *testing.T) (dir, lockPath string, trust *Trust, prevRaw,
 		t.Fatal(err)
 	}
 
-	lockPath = filepath.Join(dir, "plugins.lock.json")
+	lockPath = filepath.Join(t.TempDir(), "plugins.lock.json")
 	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
 	if err := locks.SetPin("fixture.mvplugin", pluginHash(activeRaw)); err != nil {
 		t.Fatal(err)

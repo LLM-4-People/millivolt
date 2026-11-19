@@ -125,7 +125,7 @@ func TestUpdateStagesNewVersionAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 	next := fetchedArchive(t, "fixture", "0.2.0", key)
@@ -198,7 +198,7 @@ func TestUpdateRequiresCapabilityConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 	grown := fetchedArchive(t, "fixture", "0.2.0", key, "emit_metric", "read:records")
@@ -228,7 +228,7 @@ func TestUpdateRefusesTamperedCurrentArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	trust := trustedTestTrust(t, key)
 	src := writeSourceArchive(t, "victim", signedArchiveBytes(t, "victim", "0.1.0", key, "release", capLog))
 	if _, err := InstallFile(src, dir, lockPath, trust, false); err != nil {
@@ -292,7 +292,7 @@ func TestUpdateCapabilityDiffUsesVerifiedCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	trust := trustedTestTrust(t, key)
 	src := writeSourceArchive(t, "victim", signedArchiveBytes(t, "victim", "0.1.0", key, "release", capLog))
 	if _, err := InstallFile(src, dir, lockPath, trust, false); err != nil {
@@ -337,7 +337,7 @@ func TestUpdateDowngradeGuardAndFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.2.0")
 	trust := trustedTestTrust(t, key)
 	older := fetchedArchive(t, "fixture", "0.1.0", key)
@@ -385,7 +385,7 @@ func TestUpdateRestoresOnLockCommitFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	currentRaw, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
 	if err != nil {
@@ -427,7 +427,7 @@ func TestRollbackRefusesTamperedOrUntrustedPrevious(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 	next := fetchedArchive(t, "fixture", "0.2.0", key)
@@ -480,7 +480,7 @@ func TestRollbackRefusesTamperedOrUntrustedPrevious(t *testing.T) {
 		t.Fatal(err)
 	}
 	freshDir := t.TempDir()
-	freshLock := filepath.Join(freshDir, "plugins.lock.json")
+	freshLock := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, freshDir, freshLock, key, "fixture", "0.1.0")
 	if _, err := Rollback(freshDir, freshLock, "fixture", trust); err == nil || !strings.Contains(err.Error(), "no previous version") {
 		t.Fatalf("rollback without previous accepted: %v", err)
@@ -493,7 +493,7 @@ func TestRollbackRefusesTamperedActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 	next := fetchedArchive(t, "fixture", "0.2.0", key)
@@ -602,7 +602,7 @@ func TestCheckUpdatesReportsNewerRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	next := fetchedArchive(t, "fixture", "0.2.0", key)
 	candidates, err := CheckUpdates(context.Background(), "fixture", lockPath, trustedTestTrust(t, key), fakeSource{fetched: next})
@@ -623,7 +623,7 @@ func TestCheckUpdatesRefusesUnverifiedCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 
@@ -652,7 +652,7 @@ func TestCheckUpdatesRefusesUnverifiedCandidate(t *testing.T) {
 
 	// Local source: no remote resolution, empty candidates.
 	localDir := t.TempDir()
-	localLock := filepath.Join(localDir, "plugins.lock.json")
+	localLock := filepath.Join(t.TempDir(), "plugins.lock.json")
 	src := writeSourceArchive(t, "fixture", signedArchiveBytes(t, "fixture", "0.1.0", key, "release"))
 	if _, err := InstallFile(src, localDir, localLock, trust, true); err != nil {
 		t.Fatal(err)
@@ -678,7 +678,7 @@ func TestCheckUpdatesRefusesFutureFloorCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	raw := signedArchiveBytesWithFloor(t, "fixture", "0.2.0", fixtureFutureFloor, key, "release")
 	pkg, err := ReadPackage(raw)
@@ -717,7 +717,7 @@ func rollbackFloorFixture(t *testing.T, floorSide string) (dir, lockPath string,
 	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin"), activeRaw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lockPath = filepath.Join(dir, "plugins.lock.json")
+	lockPath = filepath.Join(t.TempDir(), "plugins.lock.json")
 	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
 	if err := locks.SetPin("fixture.mvplugin", pluginHash(activeRaw)); err != nil {
 		t.Fatal(err)
@@ -788,7 +788,7 @@ func TestConcurrentSameIDUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 	next := fetchedArchive(t, "fixture", "0.2.0", key)
@@ -837,7 +837,7 @@ func TestConcurrentUpdateAndPinSerialize(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 	next := fetchedArchive(t, "fixture", "0.2.0", key)
@@ -890,7 +890,7 @@ func TestConcurrentRollbackAndUpdateSerialize(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 	next := fetchedArchive(t, "fixture", "0.2.0", key)
@@ -962,7 +962,7 @@ func TestConcurrentUpdateActiveArchivePresence(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	trust := trustedTestTrust(t, key)
 	activePath := filepath.Join(dir, "fixture.mvplugin")

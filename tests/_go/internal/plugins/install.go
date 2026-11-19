@@ -72,7 +72,7 @@ func TestInstallFileWritesArchivePinAndState(t *testing.T) {
 	dir := t.TempDir()
 	raw := signedArchiveBytes(t, "fixture", "0.1.0", nil, "")
 	src := writeSourceArchive(t, "fixture", raw)
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 
 	report, err := InstallFile(src, dir, lockPath, devTrust(t), true)
 	if err != nil {
@@ -114,7 +114,7 @@ func TestInstallFileWritesArchivePinAndState(t *testing.T) {
 func TestInstallFileRejectsUnsignedWithoutAllow(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourceArchive(t, "fixture", signedArchiveBytes(t, "fixture", "0.1.0", nil, ""))
-	_, err := InstallFile(src, dir, filepath.Join(dir, "plugins.lock.json"), devTrust(t), false)
+	_, err := InstallFile(src, dir, filepath.Join(t.TempDir(), "plugins.lock.json"), devTrust(t), false)
 	if err == nil || !strings.Contains(err.Error(), "unsigned") {
 		t.Fatalf("unsigned archive accepted: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestInstallFileRequiresTrustedSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := writeSourceArchive(t, "fixture", signedArchiveBytes(t, "fixture", "0.1.0", nil, ""))
-	_, err = InstallFile(src, dir, filepath.Join(dir, "plugins.lock.json"), trust, true)
+	_, err = InstallFile(src, dir, filepath.Join(t.TempDir(), "plugins.lock.json"), trust, true)
 	if err == nil || !strings.Contains(err.Error(), "unsigned") {
 		t.Fatalf("unsigned archive accepted under trust: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestInstallFileRejectsDuplicateAndPinMismatch(t *testing.T) {
 	dir := t.TempDir()
 	raw := signedArchiveBytes(t, "fixture", "0.1.0", nil, "")
 	src := writeSourceArchive(t, "fixture", raw)
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	trust := devTrust(t)
 	if _, err := InstallFile(src, dir, lockPath, trust, true); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestInstallFileRejectsDuplicateAndPinMismatch(t *testing.T) {
 	}
 
 	otherDir := t.TempDir()
-	otherLock := filepath.Join(otherDir, "plugins.lock.json")
+	otherLock := filepath.Join(t.TempDir(), "plugins.lock.json")
 	if err := os.WriteFile(otherLock, []byte(`{"pins":{"fixture.mvplugin":"`+strings.Repeat("1", 64)+`"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestInstallFileEnforcesMinMillivolt(t *testing.T) {
 		packageZipEntry{name: PackageModuleName, data: module},
 	)
 	src := writeSourceArchive(t, "fixture", raw)
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	_, err := InstallFile(src, dir, lockPath, devTrust(t), true)
 	if err == nil || !strings.Contains(err.Error(), "requires millivolt") {
 		t.Fatalf("version floor not enforced at install: %v", err)
@@ -207,11 +207,12 @@ func TestInstallFileRejectsSymlinkSourceAndStalePrevious(t *testing.T) {
 	dir := t.TempDir()
 	raw := signedArchiveBytes(t, "fixture", "0.1.0", nil, "")
 	src := writeSourceArchive(t, "fixture", raw)
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	link := filepath.Join(t.TempDir(), "link.mvplugin")
 	if err := os.Symlink(src, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if _, err := InstallFile(link, dir, filepath.Join(dir, "plugins.lock.json"), devTrust(t), true); err == nil {
+	if _, err := InstallFile(link, dir, lockPath, devTrust(t), true); err == nil {
 		t.Fatal("symlink source accepted")
 	}
 
@@ -219,7 +220,7 @@ func TestInstallFileRejectsSymlinkSourceAndStalePrevious(t *testing.T) {
 	if err := os.WriteFile(stale, []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallFile(src, dir, filepath.Join(dir, "plugins.lock.json"), devTrust(t), true); err == nil ||
+	if _, err := InstallFile(src, dir, lockPath, devTrust(t), true); err == nil ||
 		!strings.Contains(err.Error(), "stale previous") {
 		t.Fatalf("stale previous archive accepted: %v", err)
 	}
@@ -257,7 +258,7 @@ func TestInstallFileRejectsSymlinkSourceAndStalePrevious(t *testing.T) {
 func TestUninstallRemovesArchiveAndMetadata(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourceArchive(t, "fixture", signedArchiveBytes(t, "fixture", "0.1.0", nil, ""))
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	if _, err := InstallFile(src, dir, lockPath, devTrust(t), true); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +299,7 @@ func TestUninstallRefusesUnreadableLockDocument(t *testing.T) {
 	dir := t.TempDir()
 	raw := signedArchiveBytes(t, "fixture", "0.1.0", nil, "")
 	src := writeSourceArchive(t, "fixture", raw)
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	if _, err := InstallFile(src, dir, lockPath, devTrust(t), true); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func TestUninstallRefusesUnreadableLockDocument(t *testing.T) {
 
 func TestUninstallRejectsInvalidAndUnknownID(t *testing.T) {
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	if err := Uninstall(dir, lockPath, "../escape"); err == nil || !strings.Contains(err.Error(), "invalid plugin id") {
 		t.Fatalf("invalid id accepted: %v", err)
 	}
@@ -352,7 +353,7 @@ func TestUninstallStagingFailureRestoresStagedArchive(t *testing.T) {
 	dir := t.TempDir()
 	raw := signedArchiveBytes(t, "fixture", "0.1.0", nil, "")
 	src := writeSourceArchive(t, "fixture", raw)
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	if _, err := InstallFile(src, dir, lockPath, devTrust(t), true); err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +462,7 @@ func TestConcurrentInstallSameID(t *testing.T) {
 	dir := t.TempDir()
 	raw := signedArchiveBytes(t, "fixture", "0.1.0", nil, "")
 	src := writeSourceArchive(t, "fixture", raw)
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	trust := devTrust(t)
 
 	const callers = 8
@@ -510,7 +511,7 @@ func TestConcurrentInstallSameID(t *testing.T) {
 // updates: every distinct install commits its own pin and install record.
 func TestConcurrentInstallDistinctIDs(t *testing.T) {
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	trust := devTrust(t)
 	const callers = 8
 	var wg sync.WaitGroup
@@ -546,7 +547,7 @@ func TestConcurrentInstallDistinctIDs(t *testing.T) {
 
 func TestInstallSourceRequiresTrustAndFetcher(t *testing.T) {
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	if _, err := InstallSource(context.Background(), "github:owner/repo@0.1.0", dir, lockPath, devTrust(t), fakeSource{}); err == nil ||
 		!strings.Contains(err.Error(), "plugin_trust_file") {
 		t.Fatalf("untrusted source install accepted: %v", err)
@@ -567,7 +568,7 @@ func TestInstallSourceInstallsVerifiedArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	raw := signedArchiveBytes(t, "fixture", "0.1.0", key, "release")
 	pkg, err := ReadPackage(raw)
 	if err != nil {

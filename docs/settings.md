@@ -1073,7 +1073,9 @@ Plugin digest pins · `string`
 
 Default `""` · Accepted <= 4096 · Restart required
 
-Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. Restart required for pin changes to load.
+Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. The lock must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries while the lock commit follows deployment symlinks, so a lock resolving inside either is a plantable symlink-overwrite channel and is refused at load, naming both keys.
+
+Place it beside plugin_trust_file (for example /config/plugins.lock.json); a lock in any other attacker-writable directory outside product knowledge stays operator responsibility. Restart required for pin changes to load.
 
 #### `plugin_inbox_dir`
 

@@ -93,10 +93,16 @@ built; it is never hand-written.
 plugins_enabled: true
 plugin_dir: "/plugins"
 plugin_trust_file: "/config/trust.json"
-plugin_lock_file: "/plugins/plugins.lock.json"
+plugin_lock_file: "/config/plugins.lock.json"
 plugin_http_allow_hosts:
   - "opencode.ai"
 ```
+
+The lock file lives outside `plugin_dir`, beside the trust file. The plugin
+directory holds attacker-writable plugin entries, and the lock commit follows
+deployment symlinks, so a lock placed inside `plugin_dir` (or `plugin_inbox_dir`)
+is a plantable symlink-overwrite channel and is refused at load. Keep the lock
+in an operator-trusted directory such as `/config`.
 
 The trust file carries the producer's public key:
 

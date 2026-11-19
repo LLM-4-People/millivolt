@@ -189,7 +189,7 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeRuntimeArchive(t, dir, "pinned", "0.1.0", code, []string{capLog}, "release", priv)
-		lockPath := filepath.Join(dir, "plugins.lock.json")
+		lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 		locks := &Locks{
 			Pins:     map[string]string{"pinned.mvplugin": strings.Repeat("ab", 32)},
 			Installs: map[string]InstallState{},
@@ -284,7 +284,7 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw := writeRuntimeArchive(t, dir, "good", "0.1.0", code, []string{capLog}, "release", priv)
-		lockPath := filepath.Join(dir, "plugins.lock.json")
+		lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 		locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
 		if err := locks.SetPin("good.mvplugin", pluginHash(raw)); err != nil {
 			t.Fatal(err)
@@ -321,7 +321,7 @@ func TestPinArchivePreservesInstallState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
 	if err := locks.SetInstall("fixture", InstallState{
 		Version:         "0.1.0",
@@ -366,7 +366,7 @@ func TestPinPreservesStateInstalledAfterBoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockPath := filepath.Join(dir, "plugins.lock.json")
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	r := newTestRuntime(t)
 	bootLocks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
 	if err := bootLocks.Save(lockPath); err != nil {

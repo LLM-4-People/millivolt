@@ -658,3 +658,169 @@ func TestPluginBootRecoveryToggle(t *testing.T) {
 		t.Fatal("Apply accepted a non-boolean value for the bool toggle")
 	}
 }
+
+// TestPluginLockPlacementGate is the R4-C1 regression: validatePlugins denies
+// a plugin_lock_file whose real path lies inside plugin_dir or
+// plugin_inbox_dir, fail-closed naming both keys, and accepts an outside
+// placement. Those directories hold attacker-writable guest entries while
+// Locks.Save commits through the atomicfile follow contract, so a co-located
+// lock is a plantable symlink-overwrite channel. Symlinks resolve on both
+// sides: an intermediate link component cannot smuggle the lock inside, a
+// co-located link flipped to an outside victim is refused by its literal
+// placement, and a lock configured outside but linking in is refused by its
+// resolved target. Relative/.. spellings and a non-existent lock resolve
+// through their parents. At HEAD validatePlugins was length-only and accepted
+// every co-located placement below.
+func TestPluginLockPlacementGate(t *testing.T) {
+	// placement builds a config with one plugin directory and a lock path,
+	// then returns the Validate error so each arm asserts the gate's verdict.
+	placement := func(t *testing.T, dirKey, dir, lock string) error {
+		t.Helper()
+		c := Default()
+		switch dirKey {
+		case "plugin_dir":
+			c.PluginDir = dir
+		case "plugin_inbox_dir":
+			c.PluginInboxDir = dir
+		}
+		c.PluginLockFile = lock
+		return c.Validate()
+	}
+	requireRefused := func(t *testing.T, err error, dirKey string) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("co-located lock accepted, want the placement gate refusal")
+		}
+		if !strings.Contains(err.Error(), "plugin_lock_file:") || !strings.Contains(err.Error(), dirKey) {
+			t.Fatalf("refusal must name both plugin_lock_file and %s: %v", dirKey, err)
+		}
+	}
+
+	t.Run("co-located in plugin_dir refused", func(t *testing.T) {
+		dir := t.TempDir()
+		err := placement(t, "plugin_dir", dir, filepath.Join(dir, "plugins.lock.json"))
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("co-located in plugin_inbox_dir refused", func(t *testing.T) {
+		dir := t.TempDir()
+		err := placement(t, "plugin_inbox_dir", dir, filepath.Join(dir, "plugins.lock.json"))
+		requireRefused(t, err, "plugin_inbox_dir")
+	})
+	t.Run("outside lock accepted", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := placement(t, "plugin_dir", dir, filepath.Join(root, "config", "plugins.lock.json")); err != nil {
+			t.Fatalf("outside lock rejected: %v", err)
+		}
+	})
+	t.Run("empty lock accepted", func(t *testing.T) {
+		if err := placement(t, "plugin_dir", t.TempDir(), ""); err != nil {
+			t.Fatalf("empty lock rejected: %v", err)
+		}
+	})
+	t.Run("no plugin directory accepted", func(t *testing.T) {
+		c := Default()
+		c.PluginLockFile = filepath.Join(t.TempDir(), "plugins.lock.json")
+		if err := c.Validate(); err != nil {
+			t.Fatalf("lock with no plugin directory rejected: %v", err)
+		}
+	})
+	t.Run("relative dot-dot resolved into plugin_dir refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		err := placement(t, "plugin_dir", dir, filepath.Join(dir, "..", "plugins", "plugins.lock.json"))
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("non-existent lock parent resolved into plugin_dir refused", func(t *testing.T) {
+		dir := t.TempDir()
+		err := placement(t, "plugin_dir", dir, filepath.Join(dir, "not-created-yet", "plugins.lock.json"))
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("sibling prefix directory is not inside", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := placement(t, "plugin_dir", dir, filepath.Join(root, "plugins-other", "plugins.lock.json")); err != nil {
+			t.Fatalf("sibling-prefix lock rejected as inside: %v", err)
+		}
+	})
+
+	// Symlink arms need link support; the gate resolves real paths, so a
+	// platform without symlinks cannot exercise the resolution contract.
+	t.Run("symlinked lock resolving into plugin_dir refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(dir, "real-lock.json")
+		if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		lock := filepath.Join(root, "config", "plugins.lock.json")
+		if err := os.Mkdir(filepath.Dir(lock), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, lock); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		err := placement(t, "plugin_dir", dir, lock)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("co-located link flipped to outside victim refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		victim := filepath.Join(root, "victim.json")
+		if err := os.WriteFile(victim, []byte("victim"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		lock := filepath.Join(dir, "plugins.lock.json")
+		if err := os.Symlink(victim, lock); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		// The resolved target is outside, but the literal entry is co-located:
+		// the gate must refuse by placement, not follow the link out.
+		err := placement(t, "plugin_dir", dir, lock)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("intermediate symlink component into plugin_dir refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// A lock whose parent is a symlink into plugin_dir: the lexical path
+		// is outside, the real parent is inside.
+		linkParent := filepath.Join(root, "link-parent")
+		if err := os.Symlink(dir, linkParent); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		err := placement(t, "plugin_dir", dir, filepath.Join(linkParent, "plugins.lock.json"))
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("plugin_dir symlink resolves for containment", func(t *testing.T) {
+		root := t.TempDir()
+		realDir := filepath.Join(root, "real-plugins")
+		if err := os.Mkdir(realDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		dirLink := filepath.Join(root, "plugins")
+		if err := os.Symlink(realDir, dirLink); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		// The lock is co-located in the real directory the link names.
+		err := placement(t, "plugin_dir", dirLink, filepath.Join(realDir, "plugins.lock.json"))
+		requireRefused(t, err, "plugin_dir")
+	})
+}

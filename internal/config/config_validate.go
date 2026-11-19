@@ -2,10 +2,13 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -778,9 +781,12 @@ func validateClientErrorClass(c *Config) error {
 // Every path field is checked independently against the one rule-pack path
 // cap and names its own key: a nested or shared check would let an over-long
 // lock or inbox path load cleanly and fail later at boot, misattributed. The
-// allowlist is the fetch boundary for guest outbound requests, so its shape
-// is denied at load, never clamped: an entry is an exact host or host:port
-// with no scheme, userinfo, path, query, fragment or whitespace.
+// lock placement gate then denies a lock that resolves into a plugin
+// directory, the one attacker-writable placement the follow-commit contract
+// cannot safely serve. The allowlist is the fetch boundary for guest outbound
+// requests, so its shape is denied at load, never clamped: an entry is an
+// exact host or host:port with no scheme, userinfo, path, query, fragment or
+// whitespace.
 func validatePlugins(c *Config) error {
 	for _, path := range [...]struct {
 		key   string
@@ -796,6 +802,9 @@ func validatePlugins(c *Config) error {
 			return fmt.Errorf("%s: path must be at most %d bytes", path.key, RulePackMaxPathLen)
 		}
 	}
+	if err := validatePluginLockPlacement(c); err != nil {
+		return err
+	}
 	if len(c.PluginHTTPAllowHosts) > PluginHTTPAllowHostsMax {
 		return fmt.Errorf("plugin_http_allow_hosts: at most %d entries are allowed", PluginHTTPAllowHostsMax)
 	}
@@ -806,6 +815,97 @@ func validatePlugins(c *Config) error {
 		}
 	}
 	return nil
+}
+
+// validatePluginLockPlacement denies a plugin_lock_file whose real path lies
+// inside plugin_dir or plugin_inbox_dir, fail-closed naming both keys. Those
+// directories hold attacker-writable guest entries under the R3-C1 local-write
+// threat model, while Locks.Save commits through atomicfile.WriteFile's follow
+// contract (a deployment symlink is legitimate for an operator-trusted path).
+// A co-located lock entry is therefore a plantable symlink-overwrite channel:
+// a link flipped to an outside victim before Save renames the lock document
+// over it, and a failed Save embeds the attacker-chosen target raw in the boot
+// error (R4-C1). The gate closes the product-documented co-location channel at
+// load; a lock in any other attacker-writable directory outside product
+// knowledge stays operator responsibility. Symlinks resolve on both sides
+// (filepath.Abs + EvalSymlinks on the parents) so an intermediate link
+// component cannot smuggle the lock inside. The literal entry location is
+// checked even when the lock is a link pointing out, and a link resolving into
+// a plugin directory is refused too; a non-existent lock resolves through its
+// parent. Plugin keys are boot-bound, so this runs at load validation.
+func validatePluginLockPlacement(c *Config) error {
+	if c.PluginLockFile == "" || (c.PluginDir == "" && c.PluginInboxDir == "") {
+		return nil
+	}
+	lockAbs, err := filepath.Abs(c.PluginLockFile)
+	if err != nil {
+		return fmt.Errorf("plugin_lock_file: %w", err)
+	}
+	// The literal entry location resolves the parent's real path and rejoins
+	// the base without following the leaf, so a co-located link flipped to an
+	// outside victim is still refused by its placement.
+	lockDirReal, err := realPath(filepath.Dir(lockAbs))
+	if err != nil {
+		return fmt.Errorf("plugin_lock_file: %w", err)
+	}
+	lockLiteral := filepath.Join(lockDirReal, filepath.Base(lockAbs))
+	// The fully resolved target follows the leaf link when it exists: a lock
+	// configured outside but linking into a plugin directory is refused here.
+	lockResolved, err := realPath(lockAbs)
+	if err != nil {
+		return fmt.Errorf("plugin_lock_file: %w", err)
+	}
+	for _, dir := range [...]struct {
+		key   string
+		value string
+	}{
+		{"plugin_dir", c.PluginDir},
+		{"plugin_inbox_dir", c.PluginInboxDir},
+	} {
+		if dir.value == "" {
+			continue
+		}
+		dirReal, err := realPath(dir.value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", dir.key, err)
+		}
+		if pathInside(lockLiteral, dirReal) || pathInside(lockResolved, dirReal) {
+			return fmt.Errorf("plugin_lock_file: %q must not resolve inside %s (%q): the plugin directories hold attacker-writable entries, so a co-located lock is a plantable symlink-overwrite channel; place the lock outside them, for example beside plugin_trust_file",
+				c.PluginLockFile, dir.key, dir.value)
+		}
+	}
+	return nil
+}
+
+// realPath resolves path to an absolute real path, following symlinks on every
+// existing component. A non-existent leaf (a lock file before its first commit,
+// or a not-yet-created plugin directory) resolves through its parent so the
+// placement gate still sees the literal location; a resolution failure other
+// than absence is returned so the gate fails closed.
+func realPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err == nil {
+		return resolved, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	parent, err := realPath(filepath.Dir(abs))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(abs)), nil
+}
+
+// pathInside reports whether child resolves to parent itself or a path beneath
+// it, comparing real path components so /plugins-other is not inside /plugins.
+func pathInside(child, parent string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ParseOperatorTrustedProxy parses one operator_trusted_proxies entry into

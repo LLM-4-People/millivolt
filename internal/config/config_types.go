@@ -635,8 +635,12 @@ type Config struct {
 	PluginTrustFile string `yaml:"plugin_trust_file" json:"plugin_trust_file"`
 	// PluginLockFile is an optional JSON file pinning module filenames to
 	// SHA-256 digests. Empty means unpinned. A pinned module with a changed
-	// digest fails boot until the operator refreshes the pins. Restart
-	// required for pin changes to load.
+	// digest fails boot until the operator refreshes the pins. The lock must
+	// live outside PluginDir and PluginInboxDir: those directories hold
+	// attacker-writable plugin entries while the lock commit follows
+	// deployment symlinks, so validatePluginLockPlacement refuses a lock
+	// resolving inside either at load (R4-C1). Restart required for pin
+	// changes to load.
 	PluginLockFile string `yaml:"plugin_lock_file" json:"plugin_lock_file"`
 	// PluginInboxDir is an optional directory of .mvplugin files scanned on
 	// demand by the operator install route. Empty disables inbox scanning.
