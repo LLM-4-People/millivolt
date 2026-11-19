@@ -221,7 +221,10 @@ func TestQuotaFetchFailureModes(t *testing.T) {
 
 // TestQuotaWindowBoundaries pins the meter semantics at and beyond the
 // window edges through the structured fields, including unknown statuses
-// and a malformed reset timestamp on the wire (ignored, never fatal).
+// and a malformed reset timestamp on the wire (ignored, never fatal). The
+// emission clamps percent to [0,100] and derives left from the clamped
+// value, so an exhausted window reads as 100% used / 0% left instead of
+// rendering "unavailable" in the UI range gate (R2-C6).
 func TestQuotaWindowBoundaries(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -230,7 +233,8 @@ func TestQuotaWindowBoundaries(t *testing.T) {
 		wantLeft    string
 	}{
 		{"at_limit", `{"status":"ok","percent":100,"resetsAt":"2026-11-18T00:00:00Z"}`, "100", "0"},
-		{"over_limit", `{"status":"ok","percent":130,"resetsAt":"2026-11-18T00:00:00Z"}`, "130", "0"},
+		{"over_limit", `{"status":"ok","percent":130,"resetsAt":"2026-11-18T00:00:00Z"}`, "100", "0"},
+		{"under_zero", `{"status":"ok","percent":-5,"resetsAt":"2026-11-18T00:00:00Z"}`, "0", "100"},
 		{"status_limited", `{"status":"limited","percent":5,"resetsAt":"2026-11-18T00:00:00Z"}`, "5", "95"},
 		{"fractional", `{"status":"ok","percent":62.5,"resetsAt":"2026-11-18T00:00:00Z"}`, "62.5", "37.5"},
 		{"bad_resets", `{"status":"ok","percent":10,"resetsAt":"not-a-date"}`, "10", "90"},

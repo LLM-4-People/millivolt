@@ -49,8 +49,9 @@ type zenUsageResponse struct {
 }
 
 // quotaMeter carries the one structured quota fact the panel publishes: the
-// used percent. The remaining value is derived once at emission; the UI
-// renders both from the structured keys, so no display string repeats them.
+// used percent. Emission clamps it to [0,100] and derives the remaining value
+// once from the clamped percent; the UI renders both from the structured
+// keys, so no display string repeats them.
 type quotaMeter struct {
 	Percent float64
 }
@@ -289,11 +290,19 @@ func (p *Plugin) PanelData() map[string]string {
 		if meter == nil {
 			continue
 		}
-		left := 100 - meter.Percent
-		if left < 0 {
-			left = 0
+		// The UI range gate renders an out-of-range percent as unavailable,
+		// which would read an exhausted window as absent data. Clamp at
+		// emission and derive left from the clamped value, so the pair always
+		// sums to 100 and exhaustion reads as 100% used / 0% left (R2-C6).
+		percent := meter.Percent
+		if percent < 0 {
+			percent = 0
 		}
-		data[name+"_percent"] = strconv.FormatFloat(meter.Percent, 'f', -1, 64)
+		if percent > 100 {
+			percent = 100
+		}
+		left := 100 - percent
+		data[name+"_percent"] = strconv.FormatFloat(percent, 'f', -1, 64)
 		data[name+"_left"] = strconv.FormatFloat(left, 'f', -1, 64)
 	}
 	return data
