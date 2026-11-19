@@ -193,6 +193,11 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     f"{MODULE}/internal/plugins": (
         "*Concurrent*",
         "*Serializ*",
+        # The transport-error regression captures the global logger while a
+        # TLS fixture server's connection goroutine logs the handshake
+        # refusal through it; the capture sink must stay synchronized, and
+        # only the race pass can prove that (reproduced fixture race).
+        "*FetchTransportErrorNeverEchoesURL*",
     ),
     # Per-request goroutines, stream pump, SSE fan-out, retry pacing, holds,
     # throttles and storm scheduling. The named areas cover the concurrent

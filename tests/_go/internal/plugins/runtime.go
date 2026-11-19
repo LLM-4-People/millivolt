@@ -29,20 +29,41 @@ func pluginHash(code []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// capturePluginLog points the standard logger at a buffer for one test and
-// restores the process sink afterwards, the same pattern the logging owner's
-// own tests use.
-func capturePluginLog(t *testing.T) *bytes.Buffer {
+// syncLogBuffer is a mutex-guarded log sink. The standard logger is global:
+// fixture server goroutines write connection errors through it (net/http's
+// Server.logf) concurrently with the test goroutine's reads, so a raw
+// bytes.Buffer sink races those readers under -race.
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// capturePluginLog points the standard logger at a synchronized buffer for
+// one test and restores the process sink afterwards, the same pattern the
+// logging owner's own tests use.
+func capturePluginLog(t *testing.T) *syncLogBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	buf := &syncLogBuffer{}
 	oldOut, oldFlags := log.Writer(), log.Flags()
-	log.SetOutput(&buf)
+	log.SetOutput(buf)
 	log.SetFlags(0)
 	t.Cleanup(func() {
 		log.SetOutput(oldOut)
 		log.SetFlags(oldFlags)
 	})
-	return &buf
+	return buf
 }
 
 func writePlugin(t *testing.T, dir, id string, code []byte, capabilities []string) {
@@ -379,7 +400,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 		chunks       []dataChunk
 		calls        [][]byte
 		wantDenials  uint64
-		checkEffect  func(t *testing.T, r *Runtime, logs *bytes.Buffer)
+		checkEffect  func(t *testing.T, r *Runtime, logs *syncLogBuffer)
 	}{
 		{
 			name:         "mv_read_input without read:records",
@@ -387,7 +408,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			capabilities: []string{"log"},
 			calls:        [][]byte{callImport(0, guestBufferOffset, 8192)},
 			wantDenials:  1,
-			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 64)
 				if !ok {
 					t.Fatal("guest memory unreadable")
@@ -406,7 +427,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			chunks:       []dataChunk{{0, []byte("denied log line")}},
 			calls:        [][]byte{callImport(0, 0, len("denied log line"))},
 			wantDenials:  1,
-			checkEffect: func(t *testing.T, _ *Runtime, logs *bytes.Buffer) {
+			checkEffect: func(t *testing.T, _ *Runtime, logs *syncLogBuffer) {
 				if strings.Contains(logs.String(), "denied log line") {
 					t.Fatal("a guest without log emitted a log line")
 				}
@@ -419,7 +440,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			chunks:       []dataChunk{{0, metricDoc}},
 			calls:        [][]byte{callImport(0, 0, len(metricDoc))},
 			wantDenials:  1,
-			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				if metrics := r.Status().Modules[0].Metrics; len(metrics) != 0 {
 					t.Fatalf("a guest without emit_metric recorded %v", metrics)
 				}
@@ -435,7 +456,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 				callImport(1, guestBufferOffset, 8192),
 			},
 			wantDenials: 2,
-			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 64)
 				if !ok {
 					t.Fatal("guest memory unreadable")
@@ -454,7 +475,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			chunks:       []dataChunk{{0, fixtureResponse}},
 			calls:        [][]byte{callImport(0, 0, len(fixtureResponse))},
 			wantDenials:  1,
-			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				if r.LastOutput() != nil {
 					t.Fatal("a log-only guest published output")
 				}
@@ -470,7 +491,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			chunks:       []dataChunk{{0, []byte(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`)}},
 			calls:        [][]byte{callImport(0, 0, len(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`))},
 			wantDenials:  1,
-			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				if r.LastOutput() != nil {
 					t.Fatal("tools published without declare_tool")
 				}
@@ -483,7 +504,7 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			chunks:       []dataChunk{{0, fixtureResponse}},
 			calls:        [][]byte{callImport(0, 0, len(fixtureResponse))},
 			wantDenials:  1,
-			checkEffect: func(t *testing.T, r *Runtime, _ *bytes.Buffer) {
+			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				if r.LastOutput() != nil {
 					t.Fatal("panels published without declare_ui_panel")
 				}
