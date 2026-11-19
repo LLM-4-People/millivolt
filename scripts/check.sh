@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 die() { echo "check: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "required tool not found: $1"; }
-usage="usage: scripts/check.sh [core | race | flake | go COMMAND [ARGS...] | browser --target URL | container --image SHA256 | release -revision SHA [-tag vVERSION]]"
+usage="usage: scripts/check.sh [core | race | flake | demos | go COMMAND [ARGS...] | browser --target URL | container --image SHA256 | release -revision SHA [-tag vVERSION]]"
 mode="${1:-core}"
 case "$mode" in
   core)
@@ -71,7 +71,7 @@ case "$mode" in
     # gate that actually runs it.
     python3 -B -m tests.go mod tidy -diff
     # Explicit command paths make missing command source fail on a fresh checkout.
-    go list ./cmd/proxy ./cmd/stress ./cmd/release ./cmd/mvctl
+    go list ./cmd/proxy ./cmd/stress ./cmd/release ./cmd/mvctl ./cmd/pluginpkg
     go build -mod=readonly -o "$check_dir/" ./...
     python3 -B -m tests.go vet -mod=readonly ./...
     # Independent suites do not share source state. Start them while the race
@@ -120,6 +120,57 @@ case "$mode" in
     python3 -B -m tests.go test -race -count=5 -run "$flake_proxy" ./internal/proxy
     python3 -B -m tests.go test -race -count=5 -run "$flake_scheduler" ./internal/scheduler
     python3 -B -m tests.go test -race -count=5 -run "$flake_cmd_proxy" ./cmd/proxy
+    ;;
+  demos)
+    (( $# <= 1 )) || die "$usage"
+    for tool in go gofmt jq python3; do need "$tool"; done
+    # The plugin ecosystem gate: SDK generation byte-check, every nested
+    # module's format/build/vet/tests, the core ABI mirror parity, and the
+    # producer reproducibility proof. The CI unit job runs this after core.
+    (cd sdk && go run -mod=readonly ./cmd/gen -check) || die "sdk generation drift"
+    # Module discovery is mechanical: a new demo module cannot hide from the
+    # gate, and the layout guard's nested-module exception matches it.
+    modules=(sdk)
+    for manifest in demo-plugins/*/go.mod; do
+      [ -e "$manifest" ] || continue
+      modules+=("$(dirname "$manifest")")
+    done
+    for module in "${modules[@]}"; do
+      (
+        cd "$module"
+        unformatted="$(gofmt -l .)"
+        [ -z "$unformatted" ] || die "gofmt required in $module: $unformatted"
+        go build -mod=readonly ./...
+        go vet -mod=readonly ./...
+        # The WASI adapter only compiles for wasip1/wasm; native vet never
+        # sees it, so the cross target is vetted explicitly.
+        GOOS=wasip1 GOARCH=wasm go vet -mod=readonly ./...
+        go test -mod=readonly -count=1 ./...
+      ) || die "nested module checks failed: $module"
+    done
+    # The host side of the same contract: the core mirror pinned to schema.json.
+    scripts/check.sh go test -count=1 -run TestABIContract ./internal/plugins || die "core ABI mirror parity failed"
+    # Reproducibility: produce each demo twice under one key and compare the
+    # archive and module digests. The producer itself verifies every package
+    # through the real core host in both trust arms before writing it.
+    if compgen -G "demo-plugins/*/plugin.json" >/dev/null; then
+      demo_dir="$(mktemp -d /tmp/millivolt-demos.XXXXXX)"
+      trap 'rm -rf -- "$demo_dir"' EXIT
+      for declaration in demo-plugins/*/plugin.json; do
+        demo="$(dirname "$declaration")"
+        go run -mod=readonly ./cmd/pluginpkg -dir "$demo" -out "$demo_dir/a" \
+          -save-key "$demo_dir/key" -signer gate >"$demo_dir/a.json" || die "producer failed: $demo"
+        go run -mod=readonly ./cmd/pluginpkg -dir "$demo" -out "$demo_dir/b" \
+          -key "$demo_dir/key" -signer gate >"$demo_dir/b.json" || die "producer rebuild failed: $demo"
+        archive_a="$(jq -r .archive "$demo_dir/a.json")"
+        archive_b="$(jq -r .archive "$demo_dir/b.json")"
+        [ "$(sha256sum "$archive_a" | cut -d' ' -f1)" = "$(sha256sum "$archive_b" | cut -d' ' -f1)" ] ||
+          die "archive digest drift: $demo"
+        [ "$(jq -r .module_sha256 "$demo_dir/a.json")" = "$(jq -r .module_sha256 "$demo_dir/b.json")" ] ||
+          die "module digest drift: $demo"
+        echo "demos: $demo reproducible (archive $(jq -r .archive_sha256 "$demo_dir/a.json"))"
+      done
+    fi
     ;;
   go)
     (( $# >= 2 )) || die "$usage"

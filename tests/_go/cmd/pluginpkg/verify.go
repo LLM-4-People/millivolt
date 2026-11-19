@@ -1,0 +1,120 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/LLM-4-People/millivolt/internal/plugins"
+	"github.com/LLM-4-People/millivolt/internal/plugins/wasmfixture"
+)
+
+// fixturePackage builds one signed archive around a real hand-assembled
+// core-WASM guest from the shared fixture owner, so the verification chain
+// runs against the actual runtime without a WASM toolchain build.
+func fixturePackage(t *testing.T, module []byte, capabilities []string, floor string, key ed25519.PrivateKey) ([]byte, string) {
+	t.Helper()
+	src := testSource()
+	src.Capabilities = capabilities
+	manifest, manifestBytes, err := assembleManifest(src, testDigest(module), "release", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if floor != "" {
+		manifest.MinMillivolt = floor
+		manifest.Signature = hex.EncodeToString(ed25519.Sign(key, manifest.SigningPayload()))
+		manifestBytes = marshalManifest(t, manifest)
+	}
+	raw, err := writeArchive(manifestBytes, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, manifest.ID + ".mvplugin"
+}
+
+func TestVerifyPackageLoadsBothTrustArms(t *testing.T) {
+	key := testKey(t)
+	raw, name := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)
+	report, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatalf("verification refused a valid package: %v", err)
+	}
+	// One descriptor per arm: trust-configured and development mode.
+	if report.Descriptors != 2 || report.Failures != 0 {
+		t.Fatalf("report = %+v, want two descriptor publications and zero failures", report)
+	}
+}
+
+func TestVerifyPackageRefusesWrongSigner(t *testing.T) {
+	key := testKey(t)
+	_, wrongKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, name := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)
+	if _, err := verifyPackage(raw, name, "release", wrongKey.Public().(ed25519.PublicKey)); err == nil {
+		t.Fatal("a package signed by an untrusted key must be refused")
+	}
+}
+
+func TestVerifyPackageRefusesTamperedModule(t *testing.T) {
+	key := testKey(t)
+	module := wasmfixture.Module()
+	raw, name := fixturePackage(t, module, []string{"declare_ui_panel"}, "", key)
+	// Rebuild the archive around a tampered module while keeping the
+	// original manifest digest: the reader must refuse the drift.
+	tampered := append([]byte(nil), module...)
+	tampered[len(tampered)-1] ^= 0xff
+	_, manifestBytes, err := assembleManifest(testSource(), testDigest(module), "release", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = writeArchive(manifestBytes, tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey)); err == nil ||
+		!strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("tampered package must fail the digest check, got %v", err)
+	}
+}
+
+func TestVerifyPackageRefusesFutureFloor(t *testing.T) {
+	key := testKey(t)
+	raw, name := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "999.0.0", key)
+	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey)); err == nil ||
+		!strings.Contains(err.Error(), "requires millivolt 999.0.0") {
+		t.Fatalf("a future version floor must be refused, got %v", err)
+	}
+}
+
+func TestVerifyPackageRefusesFailingGuest(t *testing.T) {
+	key := testKey(t)
+	trapping := wasmfixture.ModuleWith([]string{"mv_write_output"}, wasmfixture.TrapHandleBody(), nil)
+	raw, name := fixturePackage(t, trapping, []string{"declare_ui_panel"}, "", key)
+	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey)); err == nil ||
+		!strings.Contains(err.Error(), "failed") {
+		t.Fatalf("a trapping guest must refuse the package, got %v", err)
+	}
+}
+
+func TestVerifyPackageRefusesMismatchedArchiveName(t *testing.T) {
+	key := testKey(t)
+	raw, _ := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)
+	if _, err := verifyPackage(raw, "other-name.mvplugin", "release", key.Public().(ed25519.PublicKey)); err == nil {
+		t.Fatal("an archive name that does not match the manifest id must be refused")
+	}
+}
+
+// marshalManifest re-encodes a mutated manifest for the floor test.
+func marshalManifest(t *testing.T, manifest *plugins.PluginManifest) []byte {
+	t.Helper()
+	raw, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(raw, '\n')
+}

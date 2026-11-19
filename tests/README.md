@@ -7,6 +7,7 @@ remain in `cmd/` and `scripts/`. Run commands below from the repository root.
 
 ```sh
 scripts/check.sh core
+scripts/check.sh demos
 scripts/check.sh go test -mod=readonly ./internal/config -count=1
 scripts/check.sh go test -mod=readonly -race ./... -count=1
 scripts/check.sh go vet ./...
@@ -53,6 +54,17 @@ No global `go env -w` setting or persistent machine-specific manifest is needed.
 The runner owns `-overlay`, the working directory and the module file, and
 disables an inherited Go workspace. Use `gofmt` on the physical files under
 `tests/_go`, not the nonexistent virtual paths.
+
+Nested Go modules under `sdk/` and `demo-plugins/` are the one exception to
+the centralized layout: they compile their own native `*_test.go` files, and
+the layout guard accepts a test suffix only when a `go.mod` declares the
+module at or below the ecosystem tree root. The root overlay rule is
+unchanged everywhere else. `scripts/check.sh demos` is their gate: the SDK
+generation byte-check, format/build/vet/tests for every nested module
+(including the wasip1/wasm cross-vet of the guest adapters), the core ABI
+mirror parity test, and the producer reproducibility proof that builds each
+demo package twice under one key and compares digests. The CI unit job runs
+it after the core suite.
 
 These behaviors are verified against the Go version in the root module. See
 the official [Go command documentation](https://pkg.go.dev/cmd/go) for overlay
