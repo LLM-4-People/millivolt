@@ -182,7 +182,11 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	if err := CheckMinMillivolt(manifest.MinMillivolt); err != nil {
 		return report, err
 	}
-	if err := trust.Verify(manifest); err != nil {
+	// One classification owner verifies the fetched release and names the
+	// report label; Update requires configured trust, so the unsigned arms
+	// are unreachable here (B1).
+	signature, err := installSignature(manifest, trust, false)
+	if err != nil {
 		return report, err
 	}
 
@@ -254,8 +258,8 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 		ToVersion:         manifest.Version,
 		Archive:           state.Archive,
 		ArchiveSHA256:     fetched.Package.ArchiveSHA256,
-		Signature:         "verified",
-		Pin:               "updated",
+		Signature:         signature,
+		Pin:               pinUpdated,
 		CapabilityChanges: changes,
 		RestartRequired:   true,
 	}, nil
@@ -351,7 +355,7 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 		Version:         state.Previous.Version,
 		ArchiveSHA256:   prevPkg.ArchiveSHA256,
 		Signature:       signature,
-		Pin:             "updated",
+		Pin:             pinUpdated,
 		RestartRequired: true,
 	}, nil
 }

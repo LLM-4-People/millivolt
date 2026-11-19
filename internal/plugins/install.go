@@ -139,7 +139,7 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 		Archive:         archiveName,
 		ArchiveSHA256:   pkg.ArchiveSHA256,
 		Signature:       signature,
-		Pin:             "updated",
+		Pin:             pinUpdated,
 		RestartRequired: true,
 	}, nil
 }
@@ -230,20 +230,30 @@ func Uninstall(pluginDir, lockPath, id string) error {
 	return nil
 }
 
+// Report label vocabulary. installSignature owns the signature
+// classification, and every install/update/rollback report reads these
+// constants, so the operator-facing labels have one owner (B1).
+const (
+	signatureVerified   = "verified"
+	signatureUnverified = "unverified"
+	signatureUnsigned   = "unsigned"
+	pinUpdated          = "updated"
+)
+
 func installSignature(manifest *PluginManifest, trust *Trust, allowUnsigned bool) (string, error) {
 	if trust.Configured() {
 		if err := trust.Verify(manifest); err != nil {
 			return "", err
 		}
-		return "verified", nil
+		return signatureVerified, nil
 	}
 	if !allowUnsigned {
 		return "", fmt.Errorf("unsigned plugin packages are not allowed by this source")
 	}
 	if manifest.Signer != "" {
-		return "unverified", nil
+		return signatureUnverified, nil
 	}
-	return "unsigned", nil
+	return signatureUnsigned, nil
 }
 
 func loadLocksForInstall(path string) (*Locks, error) {
