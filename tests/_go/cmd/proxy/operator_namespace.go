@@ -59,7 +59,7 @@ func TestOperatorGateRefusesEncodedNamespaceSeparators(t *testing.T) {
 		followed = append(followed, r.URL.Path)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	h := protectOperatorRequests(next, newOperatorGate(mcpEndpointToken))
+	h := protectOperatorRequests(next, newOperatorGate(mcpEndpointToken, nil))
 	for _, target := range []string{
 		"/mcp%2fxyz", "/mcp%2Fxyz", "/mcp%5cxyz", "/mcp/a%5Cb",
 		"/admin%2fpause", "/session%2fxyz", "/session%5cxyz",
@@ -113,7 +113,7 @@ func TestOperatorGateRefusesEncodedNamespaceSeparators(t *testing.T) {
 // answer 404 and the catch-all must see nothing, while an encoded character
 // outside the namespaces still reaches inference.
 func TestOperatorNamespaceLookAlikesNeverReachInference(t *testing.T) {
-	gate := newOperatorGate(mcpEndpointToken)
+	gate := newOperatorGate(mcpEndpointToken, nil)
 	var mu sync.Mutex
 	var upstreamHits []string
 	mux, handler := newOperatorMux(gate, config.Default())
@@ -225,7 +225,7 @@ func TestMetricsPprofRoutesServeOnlyThroughTheOperatorGate(t *testing.T) {
 	}
 
 	t.Run("unarmed plane denies the subtree", func(t *testing.T) {
-		endpoint := server(newOperatorGate(""))
+		endpoint := server(newOperatorGate("", nil))
 		for _, target := range []string{"/metrics/pprof/", "/metrics/pprof/heap"} {
 			for _, credential := range []string{"", "some-bearer-fixture-credential"} {
 				status, header, _ := get(t, endpoint.URL+target, credential)
@@ -239,7 +239,7 @@ func TestMetricsPprofRoutesServeOnlyThroughTheOperatorGate(t *testing.T) {
 		}
 	})
 
-	armed := server(newOperatorGate(mcpEndpointToken))
+	armed := server(newOperatorGate(mcpEndpointToken, nil))
 
 	t.Run("wrong credential is challenged", func(t *testing.T) {
 		status, header, body := get(t, armed.URL+"/metrics/pprof/", "wrong-fixture-credential-value")
@@ -338,10 +338,10 @@ func TestMetricsPprofRoutesServeOnlyThroughTheOperatorGate(t *testing.T) {
 func TestOperatorNonCanonicalSpellingsDenied(t *testing.T) {
 	const token = "operator-fixture-credential"
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	gated := protectOperatorRequests(next, newOperatorGate(token))
-	open := protectOperatorRequests(next, newOperatorGate(token))
+	gated := protectOperatorRequests(next, newOperatorGate(token, nil))
+	open := protectOperatorRequests(next, newOperatorGate(token, nil))
 	openHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	open = protectOperatorRequests(openHandler, newOperatorGate(token))
+	open = protectOperatorRequests(openHandler, newOperatorGate(token, nil))
 
 	for _, spelling := range []string{
 		"//admin/pause",

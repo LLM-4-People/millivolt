@@ -15,7 +15,7 @@ import (
 // table as the operator plane, and their subtrees answer the reserved 404, so
 // every spelling stays on the owned surface.
 func TestProbeNamespaceReservesItsSubtree(t *testing.T) {
-	gate := newOperatorGate("probe-credential")
+	gate := newOperatorGate("probe-credential", nil)
 	mux, handler := newOperatorMux(gate, config.Default())
 	var upstream []string
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

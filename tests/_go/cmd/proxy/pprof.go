@@ -77,7 +77,7 @@ func pprofFixture(t *testing.T) (*httptest.Server, string) {
 	const token = "pprof-fixture-credential"
 	mux := http.NewServeMux()
 	registerPprofRoutes(mux, func() time.Duration { return 2 * time.Minute })
-	srv := httptest.NewServer(protectOperatorRequests(mux, newOperatorGate(token)))
+	srv := httptest.NewServer(protectOperatorRequests(mux, newOperatorGate(token, nil)))
 	t.Cleanup(srv.Close)
 	return srv, token
 }

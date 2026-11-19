@@ -41,7 +41,7 @@ func TestMCPRouteIsRegisteredOnTheOperatorMux(t *testing.T) {
 	}
 
 	// Enabled boot: the endpoint is registered and answers initialize.
-	gate := newOperatorGate(mcpEndpointToken)
+	gate := newOperatorGate(mcpEndpointToken, nil)
 	patterns, mux, handler := namespacePatterns(t, gate, config.Default())
 	for i, pattern := range patterns {
 		if pattern != want[i] {
@@ -93,7 +93,7 @@ func TestMCPRouteIsRegisteredOnTheOperatorMux(t *testing.T) {
 	// reserving it is the only disabled shape that can never reach inference.
 	off := config.Default()
 	off.MCPEnabled = false
-	offGate := newOperatorGate(mcpEndpointToken)
+	offGate := newOperatorGate(mcpEndpointToken, nil)
 	offPatterns, offMux, offHandler := namespacePatterns(t, offGate, off)
 	for i, pattern := range offPatterns {
 		if pattern != want[i] {
