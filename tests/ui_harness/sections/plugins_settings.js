@@ -7,8 +7,8 @@ module.exports = async function pluginsSettings(H) {
   const { cfgDoc, check, d, w } = H;
 
   const fields = [
-    { key: 'plugins_enabled', label: 'Load rule packs', kind: 'bool' },
-    { key: 'plugin_dir', label: 'Rule pack directory', kind: 'string' },
+    { key: 'plugins_enabled', label: 'Enable plugins', kind: 'bool' },
+    { key: 'plugin_dir', label: 'Plugin directory', kind: 'string' },
     { key: 'plugin_credentials_file', label: 'Scoped plugin credentials', kind: 'string' },
     { key: 'plugin_trust_file', label: 'Trusted plugin signers', kind: 'string' },
     { key: 'plugin_lock_file', label: 'Plugin digest pins', kind: 'string' },
