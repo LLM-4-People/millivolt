@@ -630,6 +630,11 @@ type Config struct {
 	// the allowlist is not a credential guarantee. Restart required: the host
 	// gate is built at boot.
 	PluginHTTPAllowHosts []string `yaml:"plugin_http_allow_hosts" json:"plugin_http_allow_hosts"`
+	// PluginBootRecovery lets boot heal an invalid active plugin archive from
+	// its fully verified previous archive, logged prominently and surfaced in
+	// the plugin status. False fails boot closed so the operator can inspect
+	// the invalid file. Restart required: the runtime is built at boot.
+	PluginBootRecovery bool `yaml:"plugin_boot_recovery" json:"plugin_boot_recovery"`
 	// RulePackOrigins records which pack contributed which keys. It is
 	// runtime metadata, not a user-tunable: yaml:"-" keeps it out of the
 	// schema registry, the written config and the config revision. Clone

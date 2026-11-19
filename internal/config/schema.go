@@ -477,6 +477,9 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 		{Key: "plugin_http_allow_hosts", Category: "plugins", Label: "Plugin HTTP fetch hosts",
 			Help: fmt.Sprintf("Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest chooses the destination within the allowlist and reads the response body, so list only hosts a plugin should reach; the allowlist is not a credential guarantee. At most %d entries, each at most %d bytes, with no scheme, userinfo, path, query, fragment or whitespace. Restart required.", PluginHTTPAllowHostsMax, PluginHTTPAllowHostMaxLen),
 			Kind: KindStrings, HotReload: false, Max: num(PluginHTTPAllowHostsMax)},
+		{Key: "plugin_boot_recovery", Category: "plugins", Label: "Plugin boot recovery",
+			Help: "Heal an invalid active plugin archive at boot from its fully verified previous archive: the previous package must pass signature, pin-state and version-floor checks before it replaces the active file, and the recovery is logged and surfaced in the plugin status. False fails boot closed so the invalid archive can be inspected. Restart required.",
+			Kind: KindBool, HotReload: false},
 	})
 })
 

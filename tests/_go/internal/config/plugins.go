@@ -130,7 +130,9 @@ func TestPluginHTTPAllowHostsValidation(t *testing.T) {
 // TestPluginDefaultsDenyByDefault pins the shipped posture from the one
 // defaults owner: the platform is off, every path is empty, the fetch
 // allowlist is an empty list (never nil, so it exports as a JSON array), and
-// no rule-pack metadata is present.
+// no rule-pack metadata is present. Boot recovery is the one default-true
+// plugin key: it heals an invalid archive from a verified previous one and
+// grants nothing by itself.
 func TestPluginDefaultsDenyByDefault(t *testing.T) {
 	c := Default()
 	if c.PluginsEnabled {
@@ -138,6 +140,9 @@ func TestPluginDefaultsDenyByDefault(t *testing.T) {
 	}
 	if c.PluginDownloadsEnabled {
 		t.Error("Default().PluginDownloadsEnabled = true, want false")
+	}
+	if !c.PluginBootRecovery {
+		t.Error("Default().PluginBootRecovery = false, want the healing switch on")
 	}
 	for _, f := range pluginPathFields {
 		if v := c.fieldValue(f.key).(string); v != "" {
@@ -159,7 +164,7 @@ func TestPluginDefaultsDenyByDefault(t *testing.T) {
 	}
 }
 
-// TestPluginSchemaMetadata pins the plugins category and the eight boot-bound
+// TestPluginSchemaMetadata pins the plugins category and the nine boot-bound
 // fields: the numeric caps are schema metadata owned by the same constants
 // Validate reads, and the help describes the fetch boundary honestly (no
 // credential guarantee, no runtime facts owned by another package).
@@ -184,6 +189,7 @@ func TestPluginSchemaMetadata(t *testing.T) {
 		"plugin_inbox_dir":         KindString,
 		"plugin_downloads_enabled": KindBool,
 		"plugin_http_allow_hosts":  KindStrings,
+		"plugin_boot_recovery":     KindBool,
 	}
 	for key, kind := range wantKind {
 		f := FieldByKey(key)
@@ -552,4 +558,36 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestPluginBootRecoveryToggle pins the recovery switch through the config
+// owners: default true, boot-bound (a persisted change badges restart), and
+// writable through the one Apply boundary as a real boolean.
+func TestPluginBootRecoveryToggle(t *testing.T) {
+	if !Default().PluginBootRecovery {
+		t.Fatal("Default().PluginBootRecovery = false, want true")
+	}
+	field := FieldByKey("plugin_boot_recovery")
+	if field == nil || field.Kind != KindBool || field.Category != "plugins" || field.HotReload {
+		t.Fatalf("plugin_boot_recovery schema = %+v, want a boot-bound bool in plugins", field)
+	}
+	boot := Default()
+	changed := Default()
+	changed.PluginBootRecovery = false
+	if changes := StartupBoundChanges(boot, changed); !slices.Contains(changes, "plugin_boot_recovery") {
+		t.Fatalf("StartupBoundChanges = %v, want the plugin_boot_recovery badge", changes)
+	}
+	applied := Default()
+	if err := applied.Apply(map[string]any{"plugin_boot_recovery": false}); err != nil {
+		t.Fatalf("Apply plugin_boot_recovery: %v", err)
+	}
+	if applied.PluginBootRecovery {
+		t.Fatal("Apply did not persist the false toggle")
+	}
+	if err := applied.Validate(); err != nil {
+		t.Fatalf("Validate after the toggle: %v", err)
+	}
+	if err := applied.Apply(map[string]any{"plugin_boot_recovery": "not-a-bool"}); err == nil {
+		t.Fatal("Apply accepted a non-boolean value for the bool toggle")
+	}
 }

@@ -360,6 +360,10 @@ func Default() *Config {
 		PluginInboxDir:         "",
 		PluginDownloadsEnabled: false,
 		PluginHTTPAllowHosts:   []string{},
+		// Boot recovery defaults on: an invalid active archive heals from a
+		// fully verified previous archive instead of failing boot. It grants
+		// nothing by itself; the platform stays off until plugins_enabled.
+		PluginBootRecovery: true,
 	}
 }
 

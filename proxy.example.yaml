@@ -1051,3 +1051,11 @@ plugin_downloads_enabled: false
 # Hot-reload: NO (restart required).
 #   type: list of string · range <= 64
 plugin_http_allow_hosts: []
+
+# Heal an invalid active plugin archive at boot from its fully verified previous archive:
+# the previous package must pass signature, pin-state and version-floor checks before it
+# replaces the active file, and the recovery is logged and surfaced in the plugin status.
+# False fails boot closed so the invalid archive can be inspected. Restart required.
+# Hot-reload: NO (restart required).
+#   type: bool · default true
+plugin_boot_recovery: true
