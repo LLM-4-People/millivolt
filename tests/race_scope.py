@@ -118,6 +118,12 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         "*RestoreHolds*",
         "*RestoreUploadRefuses*",
         "*PurgeRingRemoval*",
+        # The plugin event delivery owns a bounded queue, one dispatcher
+        # goroutine, atomic drop/stopping state and a drain-cancel shutdown;
+        # these tests drive the enqueue beside a blocked fan-out and the
+        # shutdown choreography, and the end-to-end case races the request
+        # finalize against the in-flight slot release.
+        "*PluginDelivery*",
     ),
     # The stress client owns worker goroutines and atomics; the whole package
     # is small and is serialized by the fixed-port lock.
@@ -178,10 +184,12 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # atomics and per-subscriber goroutines. Small enough to race completely.
     f"{MODULE}/internal/metrics": ("*",),
     # The WASM runtime serializes guest calls per instance (callMu) beside
-    # the instances snapshot mutex and atomic failure/denial counters. The
-    # concurrent publish regression and the Close-versus-publish choreography
-    # exercise those primitives; manifest, trust, fetch-boundary and status
-    # tables are single-goroutine and run plain.
+    # the instances snapshot mutex and atomic failure/denial counters, and
+    # the mutation fence serializes install/update/pin check-and-commit. The
+    # concurrent publish, mutation-race and presence regressions and the
+    # Close-versus-publish choreography exercise those primitives; manifest,
+    # trust, fetch-boundary and status tables are single-goroutine and run
+    # plain.
     f"{MODULE}/internal/plugins": (
         "*Concurrent*",
         "*Serializ*",

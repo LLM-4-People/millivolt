@@ -205,25 +205,29 @@ func TestFetchParamRejection(t *testing.T) {
 		name string
 		req  httpFetchRequest
 		want string
+		// tolerateTimeout marks the 1ms floor case: its point is that the
+		// value is ACCEPTED (never "out of range"), not that a 1ms
+		// wall-clock round trip always wins under parallel suite load.
+		tolerateTimeout bool
 	}{
-		{"zero timeout", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(0)}, "fetch timeout out of range"},
-		{"negative timeout", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(-1)}, "fetch timeout out of range"},
-		{"oversized timeout", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(5001)}, "fetch timeout out of range"},
-		{"zero response cap", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(0)}, "fetch response cap out of range"},
-		{"negative response cap", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(-5)}, "fetch response cap out of range"},
-		{"oversized response cap", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(maxFetchResponseBytes + 1)}, "fetch response cap out of range"},
-		{"timeout at the cap", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(5000)}, ""},
-		{"timeout at the floor", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(1)}, ""},
-		{"response cap at the cap", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(maxFetchResponseBytes)}, ""},
-		{"response cap at the floor", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(1)}, "fetch body exceeds host cap"},
-		{"defaults when omitted", httpFetchRequest{URL: server.URL}, ""},
+		{"zero timeout", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(0)}, "fetch timeout out of range", false},
+		{"negative timeout", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(-1)}, "fetch timeout out of range", false},
+		{"oversized timeout", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(5001)}, "fetch timeout out of range", false},
+		{"zero response cap", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(0)}, "fetch response cap out of range", false},
+		{"negative response cap", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(-5)}, "fetch response cap out of range", false},
+		{"oversized response cap", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(maxFetchResponseBytes + 1)}, "fetch response cap out of range", false},
+		{"timeout at the cap", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(5000)}, "", false},
+		{"timeout at the floor", httpFetchRequest{URL: server.URL, TimeoutMs: intPtr(1)}, "", true},
+		{"response cap at the cap", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(maxFetchResponseBytes)}, "", false},
+		{"response cap at the floor", httpFetchRequest{URL: server.URL, MaxResponseBytes: intPtr(1)}, "fetch body exceeds host cap", false},
+		{"defaults when omitted", httpFetchRequest{URL: server.URL}, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := fetchHTTPWithEnv(context.Background(), fetchRequestJSON(t, tc.req), allowed, os.LookupEnv, nil, client)
-			if got.Error != tc.want {
+			if got.Error != tc.want && !(tc.tolerateTimeout && got.Error == "fetch timed out") {
 				t.Fatalf("fetch = %+v, want error %q", got, tc.want)
 			}
-			if tc.want == "" && got.Status != http.StatusOK {
+			if tc.want == "" && got.Error == "" && got.Status != http.StatusOK {
 				t.Fatalf("in-range fetch = %+v, want 200", got)
 			}
 		})

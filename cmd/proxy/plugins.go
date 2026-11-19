@@ -45,8 +45,34 @@ type inboxInstallReport struct {
 // pluginStatusDoc is the management view. It carries no credential material:
 // the credential file path is configuration, never a token.
 type pluginStatusDoc struct {
-	Status plugins.Status `json:"status"`
-	Config pluginConfig   `json:"config"`
+	Status   plugins.Status        `json:"status"`
+	Config   pluginConfig          `json:"config"`
+	Delivery *pluginDeliveryStatus `json:"delivery,omitempty"`
+}
+
+// pluginDeliveryStatus surfaces the async fan-out's bounded queue and its
+// exact drop total, so queue-full loss is visible to the operator instead of
+// silent (R1-4).
+type pluginDeliveryStatus struct {
+	QueueCapacity int    `json:"queue_capacity"`
+	Dropped       uint64 `json:"dropped"`
+}
+
+// pluginStatusDocument builds the one plugin management document shared by
+// GET /admin/plugins and the bootstrap Plugins section. A nil runtime answers
+// the disabled, empty status; a nil delivery omits the delivery section.
+func pluginStatusDocument(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery) pluginStatusDoc {
+	doc := pluginStatusDoc{
+		Status: runtime.Status(),
+		Config: pluginConfigFrom(cfg),
+	}
+	if delivery != nil {
+		doc.Delivery = &pluginDeliveryStatus{
+			QueueCapacity: pluginEventQueueCap,
+			Dropped:       delivery.dropped(),
+		}
+	}
+	return doc
 }
 
 type pluginConfig struct {
@@ -65,16 +91,13 @@ type pluginConfig struct {
 // response reports every module, never one row. Enabling and disabling remain
 // boot-time config changes; there is no route that pretends to hot-swap a
 // WASM module.
-func handlePlugins(runtime *plugins.Runtime, cfg *config.Config) http.Handler {
+func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		switch r.Method {
 		case http.MethodGet:
-			writePluginsJSON(w, pluginStatusDoc{
-				Status: runtime.Status(),
-				Config: pluginConfigFrom(cfg),
-			})
+			writePluginsJSON(w, pluginStatusDocument(runtime, cfg, delivery))
 		case http.MethodPost:
 			r.Body = http.MaxBytesReader(w, r.Body, pluginActionBodyCap)
 			var request struct {

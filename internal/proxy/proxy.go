@@ -18,6 +18,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
+	"github.com/LLM-4-People/millivolt/internal/plugincred"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
 
@@ -123,7 +124,11 @@ type target struct {
 	baseURL    string
 	authHeader string
 	authPrefix string
-	path       string
+	// host is the exact host[:port] of the provider target URL, captured once
+	// at routing. The plugin credential binding reads it so a request-scoped
+	// provider credential attaches only to its own provider's destination.
+	host string
+	path string
 	// pathSet records that the client supplied X-Proxy-Path. The translator
 	// also fills path with the outbound inference endpoint, which is not a
 	// discovery endpoint, so discovery must honor path only when it is set.
@@ -245,6 +250,16 @@ type Server struct {
 	// ModelObserver is wired before serving. Debug state uses the same Go
 	// canonical-name metadata provider as all other dashboard observers.
 	ModelObserver func([]string) any
+	// PluginHook is wired once at boot when a plugin runtime was loaded. It
+	// is a NONBLOCKING enqueue onto the wiring's bounded event queue: the
+	// guest fan-out runs on the wiring's dispatcher goroutine, never inside
+	// ServeHTTP, so a slow or blocking guest cannot hold the request
+	// finalize, the in-flight admission slot or the debug-capture save
+	// (R1-4). A full queue drops the event and counts the drop. The context
+	// carries only the request-scoped provider credential bound to the
+	// request's own provider host; the dispatcher derives its own
+	// drain-aware call context.
+	PluginHook func(context.Context, *metrics.Record)
 	// inflight bounds buffered inference requests process-wide (see
 	// MaxInflightRequests). Lock-free so reload can change the bound live.
 	inflight inflightLimiter
@@ -897,6 +912,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The live recorder finalizes pending state and emits end atomically
 		// with this record, under the same boundary used by log deletion.
 		s.rec.Record(rec)
+		if s.PluginHook != nil {
+			// Nonblocking enqueue: the guest fan-out runs on the wiring's
+			// dispatcher goroutine, off the request path (R1-4). The
+			// credential rides the event as transient bounded queue memory,
+			// never persisted or logged, bound to this request's own provider
+			// host. The carrier outlives the request's cancellation; the
+			// dispatcher derives its own drain-aware call context.
+			s.PluginHook(plugincred.With(context.WithoutCancel(r.Context()), t.authHeader, t.authPrefix+key, t.host), rec)
+		}
 		if saveCapture != nil {
 			saveCapture()
 		}

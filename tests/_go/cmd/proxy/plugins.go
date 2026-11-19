@@ -164,7 +164,7 @@ func pluginJSONRequest(method, target, body string) *http.Request {
 
 func TestAdminPluginsGetWithoutRuntime(t *testing.T) {
 	rec := httptest.NewRecorder()
-	handlePlugins(nil, pluginHandlerConfig()).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+	handlePlugins(nil, pluginHandlerConfig(), nil).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -189,7 +189,7 @@ func TestAdminPluginsVerifyAndPinAreGlobal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
-	h := handlePlugins(runtime, cfg)
+	h := handlePlugins(runtime, cfg, nil)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
@@ -229,7 +229,7 @@ func TestAdminPluginsVerifyAndPinAreGlobal(t *testing.T) {
 }
 
 func TestAdminPluginsRejectsUnknownActionAndMethod(t *testing.T) {
-	h := handlePlugins(nil, pluginHandlerConfig())
+	h := handlePlugins(nil, pluginHandlerConfig(), nil)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"enable"}`))
@@ -248,7 +248,7 @@ func TestAdminPluginsRejectsUnknownActionAndMethod(t *testing.T) {
 }
 
 func TestAdminPluginsRejectsMalformedAndOversizedAction(t *testing.T) {
-	h := handlePlugins(nil, pluginHandlerConfig())
+	h := handlePlugins(nil, pluginHandlerConfig(), nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":`))
 	if rec.Code != http.StatusBadRequest {
@@ -265,7 +265,7 @@ func TestAdminPluginsPinRequiresLockFile(t *testing.T) {
 	cfg := pluginHandlerConfig()
 	cfg.PluginDir = t.TempDir()
 	rec := httptest.NewRecorder()
-	handlePlugins(nil, cfg).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+	handlePlugins(nil, cfg, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "plugin_lock_file") {
 		t.Fatalf("pin without lock file: %d %s", rec.Code, rec.Body.String())
 	}
@@ -822,12 +822,12 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
 	rec = httptest.NewRecorder()
-	handlePlugins(runtime, cfg).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+	handlePlugins(runtime, cfg, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pin: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	handlePlugins(runtime, cfg).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
+	handlePlugins(runtime, cfg, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", rec.Code, rec.Body.String())
 	}

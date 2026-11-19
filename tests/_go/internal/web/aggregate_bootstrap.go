@@ -127,6 +127,30 @@ func TestBootstrapCarriesRestartEligibility(t *testing.T) {
 	}
 }
 
+// TestBootstrapCarriesPluginsSection mirrors the Restart provider contract
+// for the plugin status view: the wired document rides the bootstrap, and an
+// unwired provider omits the section.
+func TestBootstrapCarriesPluginsSection(t *testing.T) {
+	agg := NewAggAPI(metrics.NewBuffer(4), nil, time.Second)
+	agg.Plugins = func() any {
+		return map[string]any{"status": map[string]any{"enabled": false}, "config": map[string]any{"enabled": false}}
+	}
+	p := get(t, http.HandlerFunc(agg.HandleBootstrap), "/metrics/bootstrap")
+	section, ok := p["plugins"].(map[string]any)
+	if !ok {
+		t.Fatalf("plugins section = %v, want the status document", p["plugins"])
+	}
+	if status := section["status"].(map[string]any); status["enabled"] != false {
+		t.Errorf("plugins status = %v, want the disabled answer", status)
+	}
+
+	agg2 := NewAggAPI(metrics.NewBuffer(4), nil, time.Second)
+	p2 := get(t, http.HandlerFunc(agg2.HandleBootstrap), "/metrics/bootstrap")
+	if _, ok := p2["plugins"]; ok {
+		t.Errorf("bootstrap carried a plugins section with no provider: %v", p2["plugins"])
+	}
+}
+
 // TestCanonicalModelScopeAppliesEverywhere: the canonical model name is
 // applied at the LOWEST server read choke point - contrib construction
 // (fromRecord/fromPending/scanContrib all run the modelCanonizer) - so

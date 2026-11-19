@@ -1,0 +1,258 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/metrics"
+	"github.com/LLM-4-People/millivolt/internal/plugins"
+	"github.com/LLM-4-People/millivolt/internal/proxy"
+)
+
+// newDeliveryTestRuntime builds a real runtime with an empty plugin dir: the
+// delivery mechanics are tested with an injected fan-out boundary, and the
+// runtime's Close still runs through the real shutdown path. The delivery
+// owns the Close (no separate cleanup close).
+func newDeliveryTestRuntime(t *testing.T) *plugins.Runtime {
+	t.Helper()
+	runtime, err := plugins.NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.LoadDir(context.Background(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	return runtime
+}
+
+func deliveryRecord() *metrics.Record {
+	now := time.Now()
+	return &metrics.Record{
+		ID:         "req-delivery",
+		Provider:   "example.test",
+		Model:      "model-a",
+		StatusCode: 200,
+		Start:      now,
+		End:        now.Add(time.Millisecond),
+	}
+}
+
+// TestPluginDeliveryPublishNeverBlocks is the R1-4 regression: the enqueue
+// returns immediately even while the fan-out is blocked in a guest call. The
+// PR wired runtime.PublishRecord synchronously into the finalize defer, so a
+// slow guest held the request path (failing-first evidence captured with a
+// synchronous publish).
+func TestPluginDeliveryPublishNeverBlocks(t *testing.T) {
+	d := newPluginDelivery(newDeliveryTestRuntime(t))
+	t.Cleanup(d.shutdown)
+	started := make(chan struct{}, 1)
+	d.fanOut = func(ctx context.Context, rec *metrics.Record) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		// A guest call bound to the call context: it terminates when the
+		// drain context cancels, exactly like WithCloseOnContextDone.
+		<-ctx.Done()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 10; i++ {
+			d.publish(context.Background(), deliveryRecord())
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("publish did not return promptly: a synchronous fan-out holds the request path")
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the dispatcher never picked up the event")
+	}
+	// The nine events behind the blocked dispatch stay queued; shutdown
+	// accounts them as drops.
+	d.shutdown()
+	if drops := d.dropped(); drops < 9 {
+		t.Fatalf("queued events not accounted on shutdown: drops = %d, want >= 9", drops)
+	}
+}
+
+// TestPluginDeliveryQueueFullDropsAccounted proves the bounded queue drops
+// the newest events when full, counts every drop exactly, and logs the
+// condition rate-limited through the logging owner.
+func TestPluginDeliveryQueueFullDropsAccounted(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	d := newPluginDelivery(newDeliveryTestRuntime(t))
+	t.Cleanup(d.shutdown)
+	started := make(chan struct{}, 1)
+	d.fanOut = func(ctx context.Context, rec *metrics.Record) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+	}
+	// One event occupies the dispatcher; wait for the pickup so the queue
+	// count below is exact, then fill the queue and overflow it.
+	d.publish(context.Background(), deliveryRecord())
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("dispatch never started")
+	}
+	const overflow = 50
+	for i := 0; i < pluginEventQueueCap+overflow; i++ {
+		d.publish(context.Background(), deliveryRecord())
+	}
+	if drops := d.dropped(); drops != overflow {
+		t.Fatalf("queue-full drops = %d, want %d", drops, overflow)
+	}
+	if !strings.Contains(logs.String(), "record event queue full") {
+		t.Fatalf("queue-full condition not logged: %q", logs.String())
+	}
+	d.shutdown()
+	if drops := d.dropped(); drops != overflow+pluginEventQueueCap {
+		t.Fatalf("shutdown drops = %d, want %d (overflow + queued)", drops, overflow+pluginEventQueueCap)
+	}
+	if !strings.Contains(logs.String(), "queued record events on shutdown") {
+		t.Fatalf("shutdown drop line missing: %q", logs.String())
+	}
+}
+
+// TestPluginDeliveryShutdownCancelsAndCloses proves the shutdown choreography:
+// the drain cancel terminates the in-flight fan-out, the dispatcher exits,
+// Close completes inside the drain budget, shutdown is idempotent, and a
+// late enqueue is refused and counted.
+func TestPluginDeliveryShutdownCancelsAndCloses(t *testing.T) {
+	d := newPluginDelivery(newDeliveryTestRuntime(t))
+	started := make(chan struct{}, 1)
+	var fanCtxErr error
+	fanDone := make(chan struct{})
+	d.fanOut = func(ctx context.Context, rec *metrics.Record) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		fanCtxErr = ctx.Err()
+		close(fanDone)
+	}
+	d.publish(context.Background(), deliveryRecord())
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("dispatch never started")
+	}
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		d.shutdown()
+		close(shutdownDone)
+	}()
+	select {
+	case <-shutdownDone:
+	case <-time.After(pluginCloseBudget + 2*time.Second):
+		t.Fatal("shutdown did not complete inside the drain budget")
+	}
+	select {
+	case <-fanDone:
+	default:
+		t.Fatal("the drain cancel did not terminate the in-flight fan-out")
+	}
+	if fanCtxErr == nil {
+		t.Fatal("the fan-out context was not canceled by the drain")
+	}
+	// Idempotent: a second shutdown returns without touching the runtime.
+	d.shutdown()
+	// A late enqueue refuses and counts.
+	before := d.dropped()
+	d.publish(context.Background(), deliveryRecord())
+	if d.dropped() != before+1 {
+		t.Fatal("post-shutdown enqueue was not refused and counted")
+	}
+}
+
+// TestPluginDeliveryFinalizeDoesNotHoldTheInflightSlot is the end-to-end
+// availability regression: with a blocking guest fan-out and one in-flight
+// slot, the next request is still admitted because the finalize only
+// enqueues. The PR's synchronous hook held the slot for the whole guest call
+// (failing-first evidence: the second request answers 503 while the fan-out
+// blocks).
+func TestPluginDeliveryFinalizeDoesNotHoldTheInflightSlot(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"1","choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+	}))
+	defer upstream.Close()
+
+	d := newPluginDelivery(newDeliveryTestRuntime(t))
+	t.Cleanup(d.shutdown)
+	started := make(chan struct{}, 1)
+	d.fanOut = func(ctx context.Context, rec *metrics.Record) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+	}
+
+	cfg := config.Default()
+	cfg.MaxInflightRequests = 1
+	buf := metrics.NewBuffer(100)
+	srv := proxy.New(cfg, buf)
+	srv.PluginHook = d.publish
+	proxySrv := httptest.NewServer(srv)
+	defer proxySrv.Close()
+
+	send := func() int {
+		req, _ := http.NewRequest(http.MethodPost, proxySrv.URL+"/v1/chat/completions",
+			strings.NewReader(`{"model":"model-a","messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer sk-delivery-fixture")
+		req.Header.Set("X-Proxy-Base-URL", upstream.URL)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+
+	if status := send(); status != http.StatusOK {
+		t.Fatalf("first request status = %d", status)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the guest fan-out never started")
+	}
+	// The fan-out is still blocked; the slot must already be free. Retry
+	// briefly to absorb the finalize-to-release window, never the guest call.
+	deadline := time.Now().Add(3 * time.Second)
+	status := http.StatusServiceUnavailable
+	for time.Now().Before(deadline) {
+		if status = send(); status == http.StatusOK {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status != http.StatusOK {
+		t.Fatalf("second request status = %d while the guest fan-out blocks: the finalize held the in-flight slot", status)
+	}
+}

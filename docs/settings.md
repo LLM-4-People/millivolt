@@ -1143,6 +1143,14 @@ Default `""`
 
 override storage DB path ("" = config value; "none" = disable durable storage)
 
+#### `-plugin-dir`
+
+`string`
+
+Default `""`
+
+override plugin dir (rule packs and modules; empty = config value)
+
 #### `-pid-file`
 
 `string`

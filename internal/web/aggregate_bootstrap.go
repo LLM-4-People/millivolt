@@ -27,6 +27,7 @@ type bootstrapPayload struct {
 	Debug      any           `json:"debug,omitempty"`
 	Storm      any           `json:"storm,omitempty"`
 	Restart    any           `json:"restart,omitempty"`
+	Plugins    any           `json:"plugins,omitempty"`
 	Storage    storageSignal `json:"storage"`
 	// RateLimitClasses carries the EFFECTIVE rate-limit vocabulary (built-ins
 	// plus the operator's rate_limit_error_classes extensions) when extensions
@@ -156,6 +157,9 @@ func (a *AggAPI) bootstrap(ctx context.Context, snapshot metrics.Snapshot) boots
 	}
 	if a.Restart != nil {
 		payload.Restart = a.Restart()
+	}
+	if a.Plugins != nil {
+		payload.Plugins = a.Plugins()
 	}
 	return payload
 }

@@ -708,11 +708,11 @@ func TestConcurrentRollbackAndUpdateSerialize(t *testing.T) {
 	}
 }
 
-// TestUpdateActiveArchiveNeverMissing pins the atomic-write invariant: the
+// TestConcurrentUpdateActiveArchivePresence pins the atomic-write invariant: the
 // active archive is replaced by rename-over, so a concurrent reader never
 // observes a missing-file window (the PR removed the live archive before
 // renaming its replacement, R1-13).
-func TestUpdateActiveArchiveNeverMissing(t *testing.T) {
+func TestConcurrentUpdateActiveArchivePresence(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
