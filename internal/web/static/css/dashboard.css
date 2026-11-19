@@ -464,7 +464,7 @@
      .btn. Every guest string is escaped and bounded (vt), and quota meters use
      the shared rail language - no new palette. */
   .plugin-card { margin-bottom: 16px; }
-  .plugin-note { margin: 0 0 10px; color: var(--muted); font: 11px/1.5 var(--mono); }
+  .plugin-note { margin: 0 0 10px; color: var(--muted); font: 11px/1.5 var(--sans); }
   .plugin-status { min-height: 16px; margin: 0 0 10px; font: 11px var(--mono); color: var(--muted); }
   .plugin-status[data-tone="ok"] { color: var(--ok); }
   .plugin-status[data-tone="warn"] { color: var(--warn); }

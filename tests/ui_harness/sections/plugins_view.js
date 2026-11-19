@@ -194,4 +194,17 @@ module.exports = async function pluginsView(H) {
         /\.plug-file-input, \.plug-source-input \{[^}]*min-height:\s*var\(--tap\)/.test(match[2]) &&
         /\.plug-actions \.btn, \.plug-global \.btn, \.plug-install \.btn, \.plug-candidate \.btn \{[^}]*min-height:\s*var\(--tap\)/.test(match[2])));
   }
+
+  // ---- named typography rule: the boot-bound note is explanatory prose,
+  // so it stays in the sans while the status readout beside it keeps the
+  // mono instrument voice (DESIGN.md "The Readout Is Mono Rule", R2-C27). ----
+  {
+    const css = H.fs.readFileSync(H.path.join(H.STATIC, 'css', 'dashboard.css'), 'utf8');
+    const note = /\.plugin-note\s*\{([^}]*)\}/.exec(css);
+    const status = /\.plugin-status\s*\{([^}]*)\}/.exec(css);
+    check('the plugin note is sans prose while the status readout stays mono',
+      !!note && /font:\s*11px\/1\.5\s+var\(--sans\)/.test(note[1]) &&
+      note[1].includes('color: var(--muted)') &&
+      !!status && /font:\s*11px\s+var\(--mono\)/.test(status[1]));
+  }
 };
