@@ -103,7 +103,7 @@ func writeRuntimeArchive(t *testing.T, dir, id, version string, code []byte, cap
 		ABI:          "v1",
 		MinMillivolt: fixtureMinMillivolt,
 		Capabilities: capabilities,
-		Module:       packageModuleName,
+		Module:       PackageModuleName,
 		ModuleSHA256: pluginHash(code),
 		License:      "MIT",
 	}
@@ -111,8 +111,8 @@ func writeRuntimeArchive(t *testing.T, dir, id, version string, code []byte, cap
 		signManifest(manifest, signer, key)
 	}
 	raw := makePackageZip(t,
-		packageZipEntry{name: packageManifestName, data: []byte(mustManifestJSON(t, manifest))},
-		packageZipEntry{name: packageModuleName, data: code},
+		packageZipEntry{name: PackageManifestName, data: []byte(mustManifestJSON(t, manifest))},
+		packageZipEntry{name: PackageModuleName, data: code},
 	)
 	if err := os.WriteFile(filepath.Join(dir, id+".mvplugin"), raw, 0o600); err != nil {
 		t.Fatal(err)

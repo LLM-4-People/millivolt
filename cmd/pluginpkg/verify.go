@@ -30,8 +30,8 @@ func verifyPackage(raw []byte, archiveName, signer string, pub ed25519.PublicKey
 	if err != nil {
 		return nil, err
 	}
-	if archiveName != pkg.Manifest.ID+".mvplugin" {
-		return nil, fmt.Errorf("archive name %q does not match manifest id %q", archiveName, pkg.Manifest.ID)
+	if err := plugins.CheckArchiveName(archiveName, pkg.Manifest); err != nil {
+		return nil, err
 	}
 	if err := plugins.CheckMinMillivolt(pkg.Manifest.MinMillivolt); err != nil {
 		return nil, err

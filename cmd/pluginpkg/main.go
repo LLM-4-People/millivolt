@@ -83,7 +83,7 @@ func run(dir, out, keyPath, saveKey, signer string) error {
 		return err
 	}
 	defer os.RemoveAll(staging)
-	wasmPath := filepath.Join(staging, "module.wasm")
+	wasmPath := filepath.Join(staging, plugins.PackageModuleName)
 	if err := buildGuest(dir, src.Main, wasmPath, modulePath, src.Version); err != nil {
 		return err
 	}
@@ -98,14 +98,14 @@ func run(dir, out, keyPath, saveKey, signer string) error {
 	if err != nil {
 		return err
 	}
-	raw, err := writeArchive(manifestBytes, module)
+	raw, err := plugins.WritePackage(manifestBytes, module)
 	if err != nil {
 		return err
 	}
 	if len(raw) > plugins.MaxPackageArchiveBytes {
 		return fmt.Errorf("package exceeds the %d byte archive cap", plugins.MaxPackageArchiveBytes)
 	}
-	archiveName := manifest.ID + ".mvplugin"
+	archiveName := plugins.PackageArchiveName(manifest.ID)
 	report, err := verifyPackage(raw, archiveName, signer, key.Public().(ed25519.PublicKey), src.VerifyProvider)
 	if err != nil {
 		return fmt.Errorf("package verification refused: %w", err)

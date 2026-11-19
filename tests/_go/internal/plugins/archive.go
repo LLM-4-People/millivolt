@@ -17,6 +17,51 @@ type packageZipEntry struct {
 	mode os.FileMode
 }
 
+// TestWritePackageIsDeterministicAndReadable pins the producer owner beside
+// the reader (A6): two runs over identical inputs are byte-identical, the
+// produced bytes pass ReadPackage with exactly the closed entry names, and
+// the archive-name rule accepts the id's name and refuses any other.
+func TestWritePackageIsDeterministicAndReadable(t *testing.T) {
+	module := fixtureModule()
+	manifest := &PluginManifest{
+		ID:           "fixture",
+		Version:      "0.1.0",
+		ABI:          "v1",
+		MinMillivolt: fixtureMinMillivolt,
+		Capabilities: []string{capLog},
+		Module:       PackageModuleName,
+		ModuleSHA256: pluginHash(module),
+		License:      "MIT",
+	}
+	raw1, err := WritePackage([]byte(mustManifestJSON(t, manifest)), module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, err := WritePackage([]byte(mustManifestJSON(t, manifest)), module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw1, raw2) {
+		t.Fatal("WritePackage is not deterministic over identical inputs")
+	}
+	pkg, err := ReadPackage(raw1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Manifest.ID != "fixture" || string(pkg.Module) != string(module) {
+		t.Fatalf("produced package = %+v", pkg)
+	}
+	if strings.Join(pkg.Entries, ",") != PackageManifestName+","+PackageModuleName {
+		t.Fatalf("entries = %v, want the closed producer names", pkg.Entries)
+	}
+	if err := CheckArchiveName(PackageArchiveName("fixture"), pkg.Manifest); err != nil {
+		t.Fatalf("the id's archive name refused: %v", err)
+	}
+	if err := CheckArchiveName("other.mvplugin", pkg.Manifest); err == nil {
+		t.Fatal("a mismatched archive name accepted")
+	}
+}
+
 func makePackageZip(t *testing.T, entries ...packageZipEntry) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -57,8 +102,8 @@ func standardPackageEntries(t *testing.T) []packageZipEntry {
 	t.Helper()
 	module := packageTestModule()
 	return []packageZipEntry{
-		{name: packageManifestName, data: packageTestManifest(t, module)},
-		{name: packageModuleName, data: module},
+		{name: PackageManifestName, data: packageTestManifest(t, module)},
+		{name: PackageModuleName, data: module},
 		{name: packageLicenseName, data: []byte("MIT")},
 		{name: packageReadmeName, data: []byte("fixture")},
 	}
@@ -79,7 +124,7 @@ func TestReadPackageValid(t *testing.T) {
 	if !bytes.Equal(pkg.Module, packageTestModule()) {
 		t.Fatalf("module = %q", pkg.Module)
 	}
-	wantEntries := []string{packageManifestName, packageModuleName, packageLicenseName, packageReadmeName}
+	wantEntries := []string{PackageManifestName, PackageModuleName, packageLicenseName, packageReadmeName}
 	if strings.Join(pkg.Entries, ",") != strings.Join(wantEntries, ",") {
 		t.Fatalf("entries = %q", pkg.Entries)
 	}
@@ -129,9 +174,9 @@ func TestReadPackageRejectsInvalidArchives(t *testing.T) {
 		{"oversized archive", make([]byte, MaxPackageArchiveBytes+1), "archive exceeds"},
 		{"too many entries", makePackageZip(t, tooMany...), "more than 8 entries"},
 		{"duplicate entry", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: manifest},
-			packageZipEntry{name: packageManifestName, data: manifest},
-			packageZipEntry{name: packageModuleName, data: module}), "duplicate"},
+			packageZipEntry{name: PackageManifestName, data: manifest},
+			packageZipEntry{name: PackageManifestName, data: manifest},
+			packageZipEntry{name: PackageModuleName, data: module}), "duplicate"},
 		{"directory entry", makePackageZip(t, append(standardPackageEntries(t),
 			packageZipEntry{name: "dir/", data: nil})...), "directory"},
 		{"symlink entry", makePackageZip(t, append(standardPackageEntries(t)[:3],
@@ -145,36 +190,36 @@ func TestReadPackageRejectsInvalidArchives(t *testing.T) {
 		{"unknown entry", makePackageZip(t, append(standardPackageEntries(t),
 			packageZipEntry{name: "extra.txt", data: []byte("x")})...), "unknown name"},
 		{"missing manifest", makePackageZip(t,
-			packageZipEntry{name: packageModuleName, data: module}), "missing manifest.json"},
+			packageZipEntry{name: PackageModuleName, data: module}), "missing manifest.json"},
 		{"missing module", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: manifest}), "missing module.wasm"},
+			packageZipEntry{name: PackageManifestName, data: manifest}), "missing module.wasm"},
 		{"manifest unknown field", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: manifestWith(`"license":"MIT"`, `"license":"MIT","extra":true`)},
-			packageZipEntry{name: packageModuleName, data: module}), "unknown field"},
+			packageZipEntry{name: PackageManifestName, data: manifestWith(`"license":"MIT"`, `"license":"MIT","extra":true`)},
+			packageZipEntry{name: PackageModuleName, data: module}), "unknown field"},
 		{"manifest trailing json", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: append(append([]byte(nil), manifest...), []byte("{}")...)},
-			packageZipEntry{name: packageModuleName, data: module}), "exactly one JSON object"},
+			packageZipEntry{name: PackageManifestName, data: append(append([]byte(nil), manifest...), []byte("{}")...)},
+			packageZipEntry{name: PackageModuleName, data: module}), "exactly one JSON object"},
 		{"manifest duplicate key", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: manifestWith(`"version":"0.1.0"`, `"version":"0.1.0","version":"9.9.9"`)},
-			packageZipEntry{name: packageModuleName, data: module}), "duplicate JSON key"},
+			packageZipEntry{name: PackageManifestName, data: manifestWith(`"version":"0.1.0"`, `"version":"0.1.0","version":"9.9.9"`)},
+			packageZipEntry{name: PackageModuleName, data: module}), "duplicate JSON key"},
 		{"manifest case alias duplicate", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: manifestWith(`"version":"0.1.0"`, `"version":"0.1.0","Version":"9.9.9"`)},
-			packageZipEntry{name: packageModuleName, data: module}), "duplicate JSON key"},
+			packageZipEntry{name: PackageManifestName, data: manifestWith(`"version":"0.1.0"`, `"version":"0.1.0","Version":"9.9.9"`)},
+			packageZipEntry{name: PackageModuleName, data: module}), "duplicate JSON key"},
 		{"manifest empty", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: nil},
-			packageZipEntry{name: packageModuleName, data: module}), "EOF"},
+			packageZipEntry{name: PackageManifestName, data: nil},
+			packageZipEntry{name: PackageModuleName, data: module}), "EOF"},
 		{"manifest names other module", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: manifestWith(`"module":"module.wasm"`, `"module":"other.wasm"`)},
-			packageZipEntry{name: packageModuleName, data: module}), "manifest names module"},
+			packageZipEntry{name: PackageManifestName, data: manifestWith(`"module":"module.wasm"`, `"module":"other.wasm"`)},
+			packageZipEntry{name: PackageModuleName, data: module}), "manifest names module"},
 		{"manifest digest mismatch", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: manifestWith(moduleDigest, wrongDigest)},
-			packageZipEntry{name: packageModuleName, data: module}), "digest mismatch"},
+			packageZipEntry{name: PackageManifestName, data: manifestWith(moduleDigest, wrongDigest)},
+			packageZipEntry{name: PackageModuleName, data: module}), "digest mismatch"},
 		{"oversized manifest", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: oversizedManifest},
-			packageZipEntry{name: packageModuleName, data: module}), "manifest: uncompressed size exceeds"},
+			packageZipEntry{name: PackageManifestName, data: oversizedManifest},
+			packageZipEntry{name: PackageModuleName, data: module}), "manifest: uncompressed size exceeds"},
 		{"oversized module", makePackageZip(t,
-			packageZipEntry{name: packageManifestName, data: oversizedModuleManifest},
-			packageZipEntry{name: packageModuleName, data: oversizedModule}), "module: uncompressed size exceeds"},
+			packageZipEntry{name: PackageManifestName, data: oversizedModuleManifest},
+			packageZipEntry{name: PackageModuleName, data: oversizedModule}), "module: uncompressed size exceeds"},
 	}
 
 	for _, test := range tests {

@@ -27,7 +27,7 @@ func signedArchiveBytes(t *testing.T, id, version string, key ed25519.PrivateKey
 		ABI:          "v1",
 		MinMillivolt: fixtureMinMillivolt,
 		Capabilities: append([]string(nil), capabilities...),
-		Module:       packageModuleName,
+		Module:       PackageModuleName,
 		ModuleSHA256: pluginHash(module),
 		License:      "MIT",
 	}
@@ -35,8 +35,8 @@ func signedArchiveBytes(t *testing.T, id, version string, key ed25519.PrivateKey
 		signManifest(manifest, signer, key)
 	}
 	return makePackageZip(t,
-		packageZipEntry{name: packageManifestName, data: []byte(mustManifestJSON(t, manifest))},
-		packageZipEntry{name: packageModuleName, data: module},
+		packageZipEntry{name: PackageManifestName, data: []byte(mustManifestJSON(t, manifest))},
+		packageZipEntry{name: PackageModuleName, data: module},
 	)
 }
 
@@ -175,13 +175,13 @@ func TestInstallFileEnforcesMinMillivolt(t *testing.T) {
 		ABI:          "v1",
 		MinMillivolt: "99.0.0",
 		Capabilities: []string{"log"},
-		Module:       packageModuleName,
+		Module:       PackageModuleName,
 		ModuleSHA256: pluginHash(module),
 		License:      "MIT",
 	}
 	raw := makePackageZip(t,
-		packageZipEntry{name: packageManifestName, data: []byte(mustManifestJSON(t, manifest))},
-		packageZipEntry{name: packageModuleName, data: module},
+		packageZipEntry{name: PackageManifestName, data: []byte(mustManifestJSON(t, manifest))},
+		packageZipEntry{name: PackageModuleName, data: module},
 	)
 	src := writeSourceArchive(t, "fixture", raw)
 	lockPath := filepath.Join(dir, "plugins.lock.json")

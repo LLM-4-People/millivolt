@@ -232,7 +232,7 @@ func (s InstallState) Validate(id string) error {
 	if !pluginIDPattern.MatchString(id) {
 		return fmt.Errorf("invalid id")
 	}
-	if want := id + ".mvplugin"; s.Archive != want {
+	if want := PackageArchiveName(id); s.Archive != want {
 		return fmt.Errorf("archive must be %q", want)
 	}
 	if err := millivolt.ValidateVersion(s.Version); err != nil {
@@ -281,7 +281,7 @@ func (s *PreviousInstallState) Validate(id string) error {
 	return nil
 }
 
-func previousArchiveName(id string) string { return id + ".mvplugin.prev" }
+func previousArchiveName(id string) string { return PackageArchiveName(id) + ".prev" }
 
 func validPinName(name string) bool {
 	return pluginModulePattern.MatchString(name) || packagePinPattern.MatchString(name)

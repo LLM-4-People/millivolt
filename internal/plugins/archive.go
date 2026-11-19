@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 const (
@@ -21,11 +22,30 @@ const (
 	// are multi-megabyte; the runtime loader reads the same owner.
 	maxModuleBytes = 16 << 20
 
-	packageManifestName = "manifest.json"
-	packageModuleName   = "module.wasm"
+	// PackageManifestName and PackageModuleName are the closed entry names
+	// the archive format owns. The producer writes them through WritePackage
+	// and the manifest's Module field reads the same constant, so the format
+	// fact has one owner (A6).
+	PackageManifestName = "manifest.json"
+	PackageModuleName   = "module.wasm"
 	packageLicenseName  = "LICENSE"
 	packageReadmeName   = "README.md"
 )
+
+// PackageArchiveName is the one archive filename for a plugin id: the
+// package-format fact every load, pin, verify, install and producer path
+// reads (A1/A6).
+func PackageArchiveName(id string) string { return id + ".mvplugin" }
+
+// CheckArchiveName enforces the archive-name-matches-id rule beside the
+// package reader, so every boundary that accepts a named archive shares one
+// refusal (A1).
+func CheckArchiveName(name string, manifest *PluginManifest) error {
+	if name != PackageArchiveName(manifest.ID) {
+		return fmt.Errorf("archive name %q does not match manifest id %q", name, manifest.ID)
+	}
+	return nil
+}
 
 // Package is the validated in-memory form of one .mvplugin archive. The
 // manifest and module slices belong to the returned value; the archive bytes
@@ -76,13 +96,13 @@ func ReadPackage(raw []byte) (*Package, error) {
 		entries = append(entries, file.Name)
 	}
 
-	manifestFile, ok := files[packageManifestName]
+	manifestFile, ok := files[PackageManifestName]
 	if !ok {
-		return nil, fmt.Errorf("plugin package: missing %s", packageManifestName)
+		return nil, fmt.Errorf("plugin package: missing %s", PackageManifestName)
 	}
-	moduleFile, ok := files[packageModuleName]
+	moduleFile, ok := files[PackageModuleName]
 	if !ok {
-		return nil, fmt.Errorf("plugin package: missing %s", packageModuleName)
+		return nil, fmt.Errorf("plugin package: missing %s", PackageModuleName)
 	}
 
 	manifestBytes, err := readPackageEntry(manifestFile, MaxManifestBytes, "manifest")
@@ -93,9 +113,9 @@ func ReadPackage(raw []byte) (*Package, error) {
 	if err != nil {
 		return nil, fmt.Errorf("plugin package manifest: %w", err)
 	}
-	if manifest.Module != packageModuleName {
+	if manifest.Module != PackageModuleName {
 		return nil, fmt.Errorf("plugin package: manifest names module %q, want %q",
-			packageEntryLabel(manifest.Module), packageModuleName)
+			packageEntryLabel(manifest.Module), PackageModuleName)
 	}
 
 	module, err := readPackageEntry(moduleFile, maxModuleBytes, "module")
@@ -118,6 +138,39 @@ func ReadPackage(raw []byte) (*Package, error) {
 	}, nil
 }
 
+// WritePackage is the producer owner beside ReadPackage: it packages exactly
+// the manifest and module entries under the closed entry names, with the
+// deterministic-zip rules (fixed entry order, the ZIP epoch timestamp and
+// fixed modes) that make two runs over identical inputs byte-identical, which
+// the reproducibility gate compares. ReadPackage revalidates every shape rule
+// on the produced bytes (A6).
+func WritePackage(manifestBytes, module []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	for _, entry := range []struct {
+		name string
+		data []byte
+	}{
+		{PackageManifestName, manifestBytes},
+		{PackageModuleName, module},
+	} {
+		header := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
+		header.SetModTime(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC))
+		header.SetMode(0o644)
+		part, err := writer.CreateHeader(header)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := part.Write(entry.data); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func validatePackageEntry(name string) error {
 	switch {
 	case strings.HasPrefix(name, "/"):
@@ -133,7 +186,7 @@ func validatePackageEntry(name string) error {
 		}
 	}
 	switch name {
-	case packageManifestName, packageModuleName, packageLicenseName, packageReadmeName:
+	case PackageManifestName, PackageModuleName, packageLicenseName, packageReadmeName:
 		return nil
 	default:
 		return fmt.Errorf("plugin package entry %q: unknown name", packageEntryLabel(name))

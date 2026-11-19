@@ -77,7 +77,7 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 	}
 
 	id := pkg.Manifest.ID
-	archiveName := id + ".mvplugin"
+	archiveName := PackageArchiveName(id)
 	if !packagePinPattern.MatchString(archiveName) {
 		return InstallReport{}, fmt.Errorf("plugin id %q is not a valid archive name", id)
 	}

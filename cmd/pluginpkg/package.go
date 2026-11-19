@@ -1,8 +1,6 @@
 package main
 
 import (
-	"archive/zip"
-	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
@@ -10,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/LLM-4-People/millivolt"
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
@@ -73,7 +70,7 @@ func assembleManifest(src *sourceDecl, moduleDigest, signer string, key ed25519.
 		ABI:          "v1",
 		MinMillivolt: millivolt.Version(),
 		Capabilities: src.Capabilities,
-		Module:       "module.wasm",
+		Module:       plugins.PackageModuleName,
 		ModuleSHA256: moduleDigest,
 		License:      src.License,
 	}
@@ -92,38 +89,6 @@ func assembleManifest(src *sourceDecl, moduleDigest, signer string, key ed25519.
 		return nil, nil, err
 	}
 	return manifest, append(raw, '\n'), nil
-}
-
-// writeArchive packages exactly manifest.json and module.wasm, the entry
-// names internal/plugins/archive.go accepts. Determinism is deliberate:
-// fixed entry order, the ZIP epoch timestamp and fixed modes make two runs
-// over identical inputs byte-identical, which the reproducibility gate
-// compares. ReadPackage revalidates every shape rule on the produced bytes.
-func writeArchive(manifestBytes, module []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	writer := zip.NewWriter(&buf)
-	for _, entry := range []struct {
-		name string
-		data []byte
-	}{
-		{"manifest.json", manifestBytes},
-		{"module.wasm", module},
-	} {
-		header := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
-		header.SetModTime(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC))
-		header.SetMode(0o644)
-		part, err := writer.CreateHeader(header)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := part.Write(entry.data); err != nil {
-			return nil, err
-		}
-	}
-	if err := writer.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 // loadKey accepts a raw 32-byte seed or a raw 64-byte ed25519 private key.

@@ -276,8 +276,8 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 		var digest, archive string
 		if isArchive {
 			pkg, err := ReadPackage(raw)
-			if err == nil && name != pkg.Manifest.ID+".mvplugin" {
-				err = fmt.Errorf("manifest id is %q", pkg.Manifest.ID)
+			if err == nil {
+				err = CheckArchiveName(name, pkg.Manifest)
 			}
 			if err == nil {
 				err = trust.Verify(pkg.Manifest)
@@ -468,8 +468,8 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			if name != pkg.Manifest.ID+".mvplugin" {
-				return nil, fmt.Errorf("plugin archive %q: manifest id is %q", name, pkg.Manifest.ID)
+			if err := CheckArchiveName(name, pkg.Manifest); err != nil {
+				return nil, fmt.Errorf("plugin archive %q: %w", name, err)
 			}
 			if err := r.trust.Verify(pkg.Manifest); err != nil {
 				return nil, fmt.Errorf("plugin archive %q: %w", name, err)

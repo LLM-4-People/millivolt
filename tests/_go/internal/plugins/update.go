@@ -244,14 +244,14 @@ func TestUpdateDowngradeGuardAndFloor(t *testing.T) {
 		ABI:          "v1",
 		MinMillivolt: "99.0.0",
 		Capabilities: []string{"emit_metric"},
-		Module:       packageModuleName,
+		Module:       PackageModuleName,
 		ModuleSHA256: pluginHash(module),
 		License:      "MIT",
 	}
 	signManifest(manifest, "release", key)
 	raw := makePackageZip(t,
-		packageZipEntry{name: packageManifestName, data: []byte(mustManifestJSON(t, manifest))},
-		packageZipEntry{name: packageModuleName, data: module},
+		packageZipEntry{name: PackageManifestName, data: []byte(mustManifestJSON(t, manifest))},
+		packageZipEntry{name: PackageModuleName, data: module},
 	)
 	pkg, err := ReadPackage(raw)
 	if err != nil {

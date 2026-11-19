@@ -259,11 +259,12 @@ func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 				item.Detail = readErr.Error()
 			} else if isArchive {
 				pkg, pkgErr := ReadPackage(raw)
+				if pkgErr == nil {
+					pkgErr = CheckArchiveName(name, pkg.Manifest)
+				}
 				switch {
 				case pkgErr != nil:
 					item.Detail = pkgErr.Error()
-				case name != pkg.Manifest.ID+".mvplugin":
-					item.Detail = "archive name does not match manifest id"
 				default:
 					item.ID = pkg.Manifest.ID
 					item.OK = true
