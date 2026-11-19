@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -177,5 +178,100 @@ func TestMCPHTTPEndpointScopedCredentials(t *testing.T) {
 	directResponse.Body.Close()
 	if directResponse.StatusCode != http.StatusForbidden {
 		t.Fatalf("scoped direct /admin/config: status = %d, want 403", directResponse.StatusCode)
+	}
+}
+
+// TestMCPHTTPEndpointScopedToolExecution drives the four proven-failure
+// tools and the two derivation-exposed ones (GAP1, R1-10) end to end through
+// the real operator mux and gate: each credential holds exactly its tool's
+// derived union, read from the capability owner, and every internal call the
+// tool makes passes the gate's route enforcement with the caller's own
+// credential. Before the derived boundary these tools hard-failed under
+// their own grants; a regression in the derivation, the registration or the
+// gate reddens here instead of shipping green.
+func TestMCPHTTPEndpointScopedToolExecution(t *testing.T) {
+	tools := []struct {
+		name    string
+		args    map[string]any
+		wantKey string
+	}{
+		{"describe", map[string]any{}, "schema"},
+		{"operator_state", map[string]any{}, "pause"},
+		{"audit_captures_list", map[string]any{}, "records"},
+		{"set_config", map[string]any{"values": map[string]any{"history_size": 100}}, "saved"},
+		{"set_throttle", map[string]any{"provider": "local", "request_window": "1m"}, "state"},
+		{"values", map[string]any{"dim": "model"}, "values"},
+	}
+	requirements := mcp.ToolRequirements()
+	entries := make([]string, 0, len(tools))
+	tokens := make(map[string]string, len(tools))
+	for i, tc := range tools {
+		token := fmt.Sprintf("scoped-execution-fixture-credential-%d", i)
+		tokens[tc.name] = token
+		sum := sha256.Sum256([]byte(token))
+		scopes, err := json.Marshal(requirements[tc.name].Strings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, fmt.Sprintf(`{"id":"exec-%d","hash":%q,"scopes":%s}`,
+			i, hex.EncodeToString(sum[:]), scopes))
+	}
+	store := scopeTestStoreFromJSON(t, `{"credentials":[`+strings.Join(entries, ",")+`]}`)
+	gate := newOperatorGateWithCredentials(mcpEndpointToken, store)
+	mux, handler := newOperatorMux(gate, config.Default())
+
+	var escaped atomic.Bool
+	answer := func(path, body string) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, body)
+		})
+	}
+	// Storage reads enabled so describe's schema probe, the capture listing
+	// and the model fold all exercise their query routes.
+	answer("/metrics/bootstrap", `{"seq":1,"feed_id":"f","counters":{"in_flight":0,"total_requests":0,"total_errors":0},`+
+		`"storage":{"enabled":true,"dropped":0},"records":[]}`)
+	answer("/metrics/query", `[{"value":"dev","requests":2}]`)
+	answer("/admin/debug", `{"ok":true,"enabled":false,"sessions":[],"known_clients":["dev"],`+
+		`"known_providers":["local"],"known_models":[],"ttl":"168h","max_bytes":"1MiB"}`)
+	answer("/admin/pause", `{"ok":true,"paused":false}`)
+	answer("/admin/quota", `{"ok":true}`)
+	answer("/admin/restart", `{"ok":true,"available":true}`)
+	mux.HandleFunc("/admin/throttle", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			io.WriteString(w, `{"ok":true,"throttles":[],"known_providers":["local"]}`)
+			return
+		}
+		io.WriteString(w, `{"ok":true,"throttles":[{"provider":"local","requests":10,"tokens":0}],"known_providers":["local"]}`)
+	})
+	mux.HandleFunc("/admin/config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			io.WriteString(w, `{"saved":true,"values":{},"restart_required":[]}`)
+			return
+		}
+		io.WriteString(w, `{"revision":"rev","values":{},"effective":{},"defaults":{},`+
+			`"fields":[],"restart_required":[],"writable":true,"path":"/etc/millivolt/proxy.yaml"}`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		escaped.Store(true)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	endpoint := httptest.NewServer(handler)
+	t.Cleanup(endpoint.Close)
+
+	for _, tc := range tools {
+		t.Run(tc.name, func(t *testing.T) {
+			session := connectMCPHTTP(t, endpoint.URL+"/mcp", tokens[tc.name])
+			document := mcpStructured(t, mcpCall(t, session, tc.name, tc.args))
+			if _, ok := document[tc.wantKey]; !ok {
+				t.Fatalf("%s under its derived grant %v: output has no %q key: %v",
+					tc.name, requirements[tc.name].Strings(), tc.wantKey, document)
+			}
+		})
+	}
+	if escaped.Load() {
+		t.Fatal("a scoped internal call escaped to the inference catch-all")
 	}
 }

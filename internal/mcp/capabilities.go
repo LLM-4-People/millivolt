@@ -286,6 +286,22 @@ var toolRoutes = map[string][]RouteCall{
 	},
 }
 
+// ToolRequirements returns the derived tool-level capability boundary as a
+// private copy. It is the derivation API the gate-chain execution tests read
+// to grant exactly one tool's derived union, so an end-to-end test never
+// hand-maintains a second scope list beside the owner.
+func ToolRequirements() map[string]CapabilitySet {
+	out := make(map[string]CapabilitySet, len(toolCapabilities))
+	for tool, set := range toolCapabilities {
+		copied := make(CapabilitySet, len(set))
+		for capability := range set {
+			copied[capability] = true
+		}
+		out[tool] = copied
+	}
+	return out
+}
+
 // toolCapabilities is the derived tool-level boundary: each tool's required
 // set is the union of its declared routes' requirements. It is computed once
 // from the two owners above, so a route requirement change reaches every
