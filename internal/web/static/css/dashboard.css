@@ -537,10 +537,12 @@
   @media (max-width: 800px) {
     .plug-file-input, .plug-source-input { min-height: var(--tap); flex-basis: 100%; }
     .plug-actions .btn, .plug-global .btn, .plug-install .btn, .plug-candidate .btn { min-height: var(--tap); }
+    .plug-allow-label { min-height: var(--tap); }
   }
   @media (hover: none), (pointer: coarse) {
     .plug-file-input, .plug-source-input { min-height: var(--tap); }
     .plug-actions .btn, .plug-global .btn, .plug-install .btn, .plug-candidate .btn { min-height: var(--tap); }
+    .plug-allow-label { min-height: var(--tap); }
   }
 
   .hold-edit { color: inherit; font: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }

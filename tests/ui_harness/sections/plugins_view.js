@@ -175,4 +175,23 @@ module.exports = async function pluginsView(H) {
       sd.getElementById('plugin-descriptors').textContent.includes('No plugin panels'));
     sw.close();
   }
+
+  // ---- tap targets: the allowance label wraps the checkbox, so the label
+  // is the tap target and both plugin media blocks must raise it to the
+  // shared --tap rung like every sibling control (R2-C26). jsdom applies
+  // neither media query, so the parsed declarations are the contract. ----
+  {
+    const css = H.fs.readFileSync(H.path.join(H.STATIC, 'css', 'dashboard.css'), 'utf8');
+    const blocks = [...css.matchAll(/@media ([^{]+)\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}/g)]
+      .filter(match => match[2].includes('.plug-file-input'));
+    check('the capability-allowance label takes the tap rung in both plugin media blocks',
+      blocks.length === 2 &&
+      blocks.some(match => match[1].includes('max-width: 800px')) &&
+      blocks.some(match => match[1].includes('pointer: coarse')) &&
+      blocks.every(match => /\.plug-allow-label\s*\{[^}]*min-height:\s*var\(--tap\)/.test(match[2])));
+    check('the existing plugin touch rows keep their tap rung',
+      blocks.length === 2 && blocks.every(match =>
+        /\.plug-file-input, \.plug-source-input \{[^}]*min-height:\s*var\(--tap\)/.test(match[2]) &&
+        /\.plug-actions \.btn, \.plug-global \.btn, \.plug-install \.btn, \.plug-candidate \.btn \{[^}]*min-height:\s*var\(--tap\)/.test(match[2])));
+  }
 };
