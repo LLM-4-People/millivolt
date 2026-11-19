@@ -209,6 +209,26 @@ const (
 	boundValueMaxBytes
 )
 
+// String names the JSON-Schema spelling so a refusal points at the exact
+// declaration the operator must pair with a limits-owner row.
+func (k boundKind) String() string {
+	switch k {
+	case boundMaxItems:
+		return "maxItems"
+	case boundMaxLength:
+		return "maxLength"
+	case boundMaximum:
+		return "maximum"
+	case boundMaxEntries:
+		return "x-max-entries"
+	case boundKeyMaxBytes:
+		return "x-key-max-bytes"
+	case boundValueMaxBytes:
+		return "x-value-max-bytes"
+	}
+	return "unknown bound"
+}
+
 func (p Property) bound(kind boundKind) (int64, bool) {
 	switch kind {
 	case boundMaxItems:
@@ -241,8 +261,10 @@ func (p Property) bound(kind boundKind) (int64, bool) {
 
 // definitionBounds is the completeness table: every numeric bound the message
 // definitions declare, paired with the limits-map key that owns its value.
-// Each row must exist on both sides and agree, so removing a bound, removing
-// a limit or editing one side alone fails Load before any byte is generated.
+// Each row must exist on both sides and agree, and the reverse walk in
+// validateDefinitionBounds requires every present max bound to have a row, so
+// removing a bound, removing a limit, editing one side alone or adding a new
+// max bound without a row fails Load before any byte is generated.
 var definitionBounds = []struct {
 	definition string
 	property   string
@@ -288,6 +310,58 @@ func (s *Schema) validateDefinitionBounds() error {
 		if got != want {
 			return fmt.Errorf("definition %s field %s: bound %d disagrees with limit %s (%d); the limits map is the one owner",
 				pair.definition, pair.property, got, pair.limit, want)
+		}
+	}
+	// Reverse completeness: every max-kind bound the definitions carry must
+	// have a table row, so a new bound cannot slip past the limits owner
+	// unnoticed (R2-C13). Min kinds are not limits-owned. Nested item and
+	// additional-property bounds are walked too; the table names top-level
+	// fields, so a nested bound fails closed until the gate grows a row.
+	type boundSite struct {
+		definition string
+		property   string
+		kind       boundKind
+	}
+	covered := make(map[boundSite]bool, len(definitionBounds))
+	for _, pair := range definitionBounds {
+		covered[boundSite{pair.definition, pair.property, pair.kind}] = true
+	}
+	var walk func(definition, path string, property Property) error
+	walk = func(definition, path string, property Property) error {
+		for kind := boundMaxItems; kind <= boundValueMaxBytes; kind++ {
+			if _, present := property.bound(kind); present && !covered[boundSite{definition, path, kind}] {
+				return fmt.Errorf("definition %s field %s declares %s with no definitionBounds row; the limits map must own every max bound",
+					definition, path, kind)
+			}
+		}
+		if property.Items != nil {
+			if err := walk(definition, path+".items", *property.Items); err != nil {
+				return err
+			}
+		}
+		if property.AdditionalProperties != nil {
+			if err := walk(definition, path+".additionalProperties", *property.AdditionalProperties); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	names := make([]string, 0, len(s.Definitions))
+	for name := range s.Definitions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		definition := s.Definitions[name]
+		fields := make([]string, 0, len(definition.Properties))
+		for field := range definition.Properties {
+			fields = append(fields, field)
+		}
+		sort.Strings(fields)
+		for _, field := range fields {
+			if err := walk(name, field, definition.Properties[field]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
