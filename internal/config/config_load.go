@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LLM-4-People/millivolt/internal/boundedread"
 	"gopkg.in/yaml.v3"
 )
 
@@ -348,44 +349,16 @@ func topLevelYAMLKey(line []byte) (string, bool) {
 // matching the rendered-document bound that Config.validateDocumentSize
 // enforces through Validate after parsing.
 //
-// The pre-open stat rejects a FIFO, device or directory before os.Open, which
-// would block indefinitely on a FIFO with no writer. The post-open stat repeats
-// the regular-file and size checks for the stat-to-open race, and the bounded
-// LimitReader keeps the size guarantee even if the file grows after the check.
+// The read sequence is the shared bounded-read contract
+// (internal/boundedread): the pre-open stat rejects a FIFO, device or
+// directory before os.Open, which would block indefinitely on a FIFO with no
+// writer; the post-open stat repeats the regular-file and size checks for the
+// stat-to-open race, and the capped read keeps the size guarantee even if the
+// file grows after the check.
 func ReadDocument(path string) ([]byte, error) {
-	pre, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !pre.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
-	}
-	if pre.Size() > int64(ConfigDocumentMaxBytes) {
-		return nil, configFileTooLarge(path, pre.Size())
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
-	}
-	if info.Size() > int64(ConfigDocumentMaxBytes) {
-		return nil, configFileTooLarge(path, info.Size())
-	}
-	b, err := io.ReadAll(io.LimitReader(f, int64(ConfigDocumentMaxBytes)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > ConfigDocumentMaxBytes {
-		return nil, configFileTooLarge(path, int64(len(b)))
-	}
-	return b, nil
+	return boundedread.Read(path, ConfigDocumentMaxBytes,
+		func() error { return fmt.Errorf("%s: not a regular file", path) },
+		func(size int64) error { return configFileTooLarge(path, size) })
 }
 
 func configFileTooLarge(path string, size int64) error {

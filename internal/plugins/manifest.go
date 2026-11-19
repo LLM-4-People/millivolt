@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/LLM-4-People/millivolt"
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
+	"github.com/LLM-4-People/millivolt/internal/boundedread"
 )
 
 // Plugin manifests are data-only install declarations. The field names and
@@ -232,44 +232,21 @@ func IsRegularFileInfo(info os.FileInfo) bool {
 	return info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0
 }
 
-// ReadBoundedFile reads one regular file under an explicit byte cap. The
-// pre-open stat rejects a FIFO, device or directory before os.Open, which
-// would block indefinitely on a FIFO with no writer; the post-open stat
-// repeats the check for the stat-to-open race, and the LimitReader keeps the
-// cap even if the file grows after the check. The manifest, trust, lock,
-// package and producer readers share this one exported owner (B12).
+// ReadBoundedFile reads one regular file under an explicit byte cap through
+// the shared bounded-read contract (internal/boundedread): the pre-open stat
+// rejects a FIFO, device or directory before os.Open, which would block
+// indefinitely on a FIFO with no writer; the post-open stat repeats the check
+// for the stat-to-open race, and the capped read keeps the limit even if the
+// file grows after the check. The manifest, trust, lock, package and producer
+// readers share this one exported owner (B12).
 //
-// Trust context: this owner uses Stat, which follows symlinks, because its
-// callers read operator-configured paths (trust, lock and manifest files)
+// Trust context: the shared owner uses Stat, which follows symlinks, because
+// its callers read operator-configured paths (trust, lock and manifest files)
 // where a deployment symlink is legitimate. Untrusted plugin-directory
 // entries are validated with Lstat through IsRegularFileInfo instead, so a
 // planted symlink is refused before anything reads it (B4).
 func ReadBoundedFile(path string, limit int) ([]byte, error) {
-	pre, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !pre.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
-	}
-	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > limit {
-		return nil, fmt.Errorf("file exceeds the %d byte cap", limit)
-	}
-	return b, nil
+	return boundedread.Read(path, limit,
+		func() error { return fmt.Errorf("%s: not a regular file", path) },
+		func(int64) error { return fmt.Errorf("file exceeds the %d byte cap", limit) })
 }

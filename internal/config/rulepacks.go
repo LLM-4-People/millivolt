@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/LLM-4-People/millivolt/internal/boundedread"
 	"gopkg.in/yaml.v3"
 )
 
@@ -166,31 +167,16 @@ func ApplyRulePacks(base *Config, verify PackVerifier) (*Config, []RulePackOrigi
 	return out, origins, nil
 }
 
-// readRulePack bounds the read independently of the stat check: a file that
-// grows between the two cannot make us allocate past the cap. The post-open
-// regular-file check repeats the directory-entry gate for the stat-to-open
-// race, so a pack swapped for a FIFO cannot hang the merge.
+// readRulePack reads one pack through the shared bounded-read contract
+// (internal/boundedread), the same pre-open gate ReadDocument and
+// ReadBoundedFile use: a pack swapped for a FIFO before the open is refused,
+// never opened, so the merge fails closed instead of hanging. The residual
+// stat-to-open race stays documented at the shared owner; the capped read
+// keeps the limit even if the file grows between the stat and the read.
 func readRulePack(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a regular file")
-	}
-	body, err := io.ReadAll(io.LimitReader(f, RulePackMaxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > RulePackMaxBytes {
-		return nil, fmt.Errorf("file exceeds the %d byte cap", RulePackMaxBytes)
-	}
-	return body, nil
+	return boundedread.Read(path, RulePackMaxBytes,
+		func() error { return fmt.Errorf("not a regular file") },
+		func(int64) error { return fmt.Errorf("file exceeds the %d byte cap", RulePackMaxBytes) })
 }
 
 func rulePackPresentKeys(path string, body []byte) ([]string, error) {
