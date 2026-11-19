@@ -124,10 +124,12 @@ case "$mode" in
   demos)
     (( $# <= 1 )) || die "$usage"
     for tool in go gofmt jq python3; do need "$tool"; done
-    # The plugin ecosystem gate: SDK generation byte-check, every nested
-    # module's format/build/vet/tests, the core ABI mirror parity, and the
-    # producer reproducibility proof. The CI unit job runs this after core.
+    # The plugin ecosystem gate: SDK generation byte-check, the generated skill
+    # references byte-check, every nested module's format/build/vet/tests, the
+    # core ABI mirror parity, and the producer reproducibility proof. The CI
+    # unit job runs this after core.
     (cd sdk && go run -mod=readonly ./cmd/gen -check) || die "sdk generation drift"
+    (cd sdk && go run -mod=readonly ./cmd/gen -skill -check) || die "skill reference drift"
     # Module discovery is mechanical: a new demo module cannot hide from the
     # gate, and the layout guard's nested-module exception matches it.
     modules=(sdk)
