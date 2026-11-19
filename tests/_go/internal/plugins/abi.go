@@ -28,6 +28,7 @@ type abiSchema struct {
 	Imports      []struct {
 		Name         string   `json:"name"`
 		Capabilities []string `json:"capabilities"`
+		Match        string   `json:"match"`
 		Result       string   `json:"result"`
 	} `json:"imports"`
 	Limits      map[string]int64         `json:"limits"`

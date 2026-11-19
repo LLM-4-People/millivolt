@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -387,27 +388,41 @@ func TestRuntimeMinMillivoltEnforcedAtBoot(t *testing.T) {
 	}
 }
 
+// capsMinus returns the vocabulary without the removed spellings, preserving
+// the contract order. The denial grants derive from it so the table never
+// hand-copies the schema's capability mapping (A5).
+func capsMinus(remove ...string) []string {
+	var out []string
+	for _, capability := range PluginCapabilities {
+		if !slices.Contains(remove, capability) {
+			out = append(out, capability)
+		}
+	}
+	return out
+}
+
 // TestRuntimeCapabilityDenials drives every gated import without its
-// capability: the refusal is counted and the effect never happens. Deleting
-// the allow() gate reddens both the denial counts and the effect assertions.
+// capability: the refusal is counted and the effect never happens. The grant
+// sets are DERIVED from schema.Imports (capabilities + match), never
+// hand-written, and the table must cover exactly the schema import surface:
+// editing a gate in the schema or in the host alone reddens the derived
+// denial or allowance arm (A5). Deleting the allow() gate reddens both the
+// denial counts and the effect assertions.
 func TestRuntimeCapabilityDenials(t *testing.T) {
+	schema := loadABISchema(t)
 	metricDoc := []byte(`{"name":"fixture.metric","value":1}`)
 	fetchDoc := []byte(`{"url":"https://example.test/usage"}`)
-	for _, tc := range []struct {
-		name         string
-		imports      []string
-		capabilities []string
-		chunks       []dataChunk
-		calls        [][]byte
-		wantDenials  uint64
-		checkEffect  func(t *testing.T, r *Runtime, logs *syncLogBuffer)
+	rows := []struct {
+		name        string
+		imports     []string
+		chunks      []dataChunk
+		calls       [][]byte
+		checkEffect func(t *testing.T, r *Runtime, logs *syncLogBuffer)
 	}{
 		{
-			name:         "mv_read_input without read:records",
-			imports:      []string{"mv_read_input"},
-			capabilities: []string{"log"},
-			calls:        [][]byte{callImport(0, guestBufferOffset, 8192)},
-			wantDenials:  1,
+			name:    "mv_read_input without read:records",
+			imports: []string{"mv_read_input"},
+			calls:   [][]byte{callImport(0, guestBufferOffset, 8192)},
 			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 64)
 				if !ok {
@@ -421,12 +436,10 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			},
 		},
 		{
-			name:         "mv_log without log",
-			imports:      []string{"mv_log"},
-			capabilities: []string{"emit_metric"},
-			chunks:       []dataChunk{{Offset: 0, Bytes: []byte("denied log line")}},
-			calls:        [][]byte{callImport(0, 0, len("denied log line"))},
-			wantDenials:  1,
+			name:    "mv_log without log",
+			imports: []string{"mv_log"},
+			chunks:  []dataChunk{{Offset: 0, Bytes: []byte("denied log line")}},
+			calls:   [][]byte{callImport(0, 0, len("denied log line"))},
 			checkEffect: func(t *testing.T, _ *Runtime, logs *syncLogBuffer) {
 				if strings.Contains(logs.String(), "denied log line") {
 					t.Fatal("a guest without log emitted a log line")
@@ -434,12 +447,10 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			},
 		},
 		{
-			name:         "mv_emit_metric without emit_metric",
-			imports:      []string{"mv_emit_metric"},
-			capabilities: []string{"log"},
-			chunks:       []dataChunk{{Offset: 0, Bytes: metricDoc}},
-			calls:        [][]byte{callImport(0, 0, len(metricDoc))},
-			wantDenials:  1,
+			name:    "mv_emit_metric without emit_metric",
+			imports: []string{"mv_emit_metric"},
+			chunks:  []dataChunk{{Offset: 0, Bytes: metricDoc}},
+			calls:   [][]byte{callImport(0, 0, len(metricDoc))},
 			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				if metrics := r.Status().Modules[0].Metrics; len(metrics) != 0 {
 					t.Fatalf("a guest without emit_metric recorded %v", metrics)
@@ -447,15 +458,13 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			},
 		},
 		{
-			name:         "fetch pair without http:fetch",
-			imports:      []string{"mv_http_fetch_request", "mv_http_fetch_response"},
-			capabilities: []string{"log"},
-			chunks:       []dataChunk{{Offset: 0, Bytes: fetchDoc}},
+			name:    "fetch pair without http:fetch",
+			imports: []string{"mv_http_fetch_request", "mv_http_fetch_response"},
+			chunks:  []dataChunk{{Offset: 0, Bytes: fetchDoc}},
 			calls: [][]byte{
 				callImport(0, 0, len(fetchDoc)),
 				callImport(1, guestBufferOffset, 8192),
 			},
-			wantDenials: 2,
 			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 64)
 				if !ok {
@@ -469,12 +478,10 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 			},
 		},
 		{
-			name:         "mv_write_output without declare capabilities",
-			imports:      []string{"mv_write_output"},
-			capabilities: []string{"log"},
-			chunks:       []dataChunk{{Offset: 0, Bytes: fixtureResponse}},
-			calls:        [][]byte{callImport(0, 0, len(fixtureResponse))},
-			wantDenials:  1,
+			name:    "mv_write_output without declare capabilities",
+			imports: []string{"mv_write_output"},
+			chunks:  []dataChunk{{Offset: 0, Bytes: fixtureResponse}},
+			calls:   [][]byte{callImport(0, 0, len(fixtureResponse))},
 			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
 				if r.LastOutput() != nil {
 					t.Fatal("a log-only guest published output")
@@ -484,55 +491,144 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 				}
 			},
 		},
-		{
-			name:         "tools without declare_tool",
-			imports:      []string{"mv_write_output"},
-			capabilities: []string{"declare_ui_panel"},
-			chunks:       []dataChunk{{Offset: 0, Bytes: []byte(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`)}},
-			calls:        [][]byte{callImport(0, 0, len(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`))},
-			wantDenials:  1,
-			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
-				if r.LastOutput() != nil {
-					t.Fatal("tools published without declare_tool")
+	}
+
+	// Completeness: the table covers exactly the schema import surface, so a
+	// new or renamed import cannot hide from the denial proof.
+	covered := map[string]bool{}
+	for _, row := range rows {
+		for _, name := range row.imports {
+			covered[name] = true
+		}
+	}
+	if len(covered) != len(schema.Imports) {
+		t.Fatalf("the denial table covers %d imports, the schema declares %d", len(covered), len(schema.Imports))
+	}
+	for _, imp := range schema.Imports {
+		if !covered[imp.Name] {
+			t.Errorf("schema import %q has no denial row", imp.Name)
+		}
+	}
+
+	for _, row := range rows {
+		// Derive the gate from the schema rows the imports name. Every import
+		// in one row must share the same gate, or the row is stale.
+		var gate []string
+		match := ""
+		for _, name := range row.imports {
+			idx := -1
+			for i := range schema.Imports {
+				if schema.Imports[i].Name == name {
+					idx = i
+					break
 				}
-			},
-		},
-		{
-			name:         "panels without declare_ui_panel",
-			imports:      []string{"mv_write_output"},
-			capabilities: []string{"declare_tool"},
-			chunks:       []dataChunk{{Offset: 0, Bytes: fixtureResponse}},
-			calls:        [][]byte{callImport(0, 0, len(fixtureResponse))},
-			wantDenials:  1,
-			checkEffect: func(t *testing.T, r *Runtime, _ *syncLogBuffer) {
-				if r.LastOutput() != nil {
-					t.Fatal("panels published without declare_ui_panel")
+			}
+			if idx < 0 {
+				t.Fatalf("row %q names import %q absent from the schema", row.name, name)
+			}
+			imp := schema.Imports[idx]
+			if gate == nil {
+				gate, match = imp.Capabilities, imp.Match
+			} else if strings.Join(gate, ",") != strings.Join(imp.Capabilities, ",") || match != imp.Match {
+				t.Fatalf("row %q spans imports with different gates: %v/%s vs %v/%s", row.name, gate, match, imp.Capabilities, imp.Match)
+			}
+		}
+
+		// Denial arms: an all-of gate must refuse when ANY required capability
+		// is missing (one arm per required spelling); an any-of gate must
+		// refuse when every listed capability is missing.
+		var denialGrants [][]string
+		if match == "all" {
+			for _, capability := range gate {
+				denialGrants = append(denialGrants, capsMinus(capability))
+			}
+		} else {
+			denialGrants = [][]string{capsMinus(gate...)}
+		}
+		for _, grant := range denialGrants {
+			t.Run(row.name+"/denied/"+strings.Join(grant, ","), func(t *testing.T) {
+				logs := capturePluginLog(t)
+				dir := t.TempDir()
+				code := fixtureModuleWith(row.imports, handleBody(row.calls...), row.chunks)
+				writePlugin(t, dir, "fixture", code, grant)
+				r := newTestRuntime(t)
+				if err := r.LoadDir(context.Background(), dir); err != nil {
+					t.Fatal(err)
 				}
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			logs := capturePluginLog(t)
+				r.PublishRecord(context.Background(), recordForTest())
+				if denials := r.Denials(); denials != uint64(len(row.calls)) {
+					t.Fatalf("Denials() = %d, want %d", denials, len(row.calls))
+				}
+				if failures := r.Failures(); failures != 0 {
+					t.Fatalf("Failures() = %d, want 0 (denials are not call failures)", failures)
+				}
+				row.checkEffect(t, r, logs)
+				if !strings.Contains(logs.String(), "denied") {
+					t.Fatalf("denials were not logged: %q", logs.String())
+				}
+				if !strings.Contains(logs.String(), "request req-1:") {
+					t.Fatalf("denial line lacks the record correlation: %q", logs.String())
+				}
+			})
+		}
+
+		// Allowance arm: granting exactly the schema gate opens every import
+		// in the row. A host gate stricter than the schema reddens here.
+		t.Run(row.name+"/allowed", func(t *testing.T) {
 			dir := t.TempDir()
-			code := fixtureModuleWith(tc.imports, handleBody(tc.calls...), tc.chunks)
-			writePlugin(t, dir, "fixture", code, tc.capabilities)
+			code := fixtureModuleWith(row.imports, handleBody(row.calls...), row.chunks)
+			writePlugin(t, dir, "fixture", code, gate)
 			r := newTestRuntime(t)
 			if err := r.LoadDir(context.Background(), dir); err != nil {
 				t.Fatal(err)
 			}
 			r.PublishRecord(context.Background(), recordForTest())
-			if denials := r.Denials(); denials != tc.wantDenials {
-				t.Fatalf("Denials() = %d, want %d", denials, tc.wantDenials)
+			if denials := r.Denials(); denials != 0 {
+				t.Fatalf("Denials() = %d with the schema grant %v, want 0", denials, gate)
 			}
 			if failures := r.Failures(); failures != 0 {
-				t.Fatalf("Failures() = %d, want 0 (denials are not call failures)", failures)
+				t.Fatalf("Failures() = %d with the schema grant %v, want 0", failures, gate)
 			}
-			tc.checkEffect(t, r, logs)
-			if !strings.Contains(logs.String(), "denied") {
-				t.Fatalf("denials were not logged: %q", logs.String())
+		})
+	}
+
+	// The declaration-layer refinement inside mv_write_output: the any-of
+	// import gate passes, but tools still require declare_tool and panels
+	// declare_ui_panel. The grants derive from the schema gate minus the one
+	// spelling under test, so this layer stays tied to the same owner.
+	var writeGate []string
+	for _, imp := range schema.Imports {
+		if imp.Name == "mv_write_output" {
+			writeGate = imp.Capabilities
+		}
+	}
+	toolsDoc := []byte(`{"tools":[{"name":"t","description":"d","capability":"read:metrics"}]}`)
+	for _, tc := range []struct {
+		name  string
+		grant []string
+		doc   []byte
+	}{
+		{"tools without declare_tool", capsMinus(capDeclareTool), toolsDoc},
+		{"panels without declare_ui_panel", capsMinus(capDeclareUIPanel), fixtureResponse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !slices.Contains(writeGate, capDeclareTool) || !slices.Contains(writeGate, capDeclareUIPanel) {
+				t.Fatalf("schema write gate %v no longer names both declaration capabilities", writeGate)
 			}
-			if !strings.Contains(logs.String(), "request req-1:") {
-				t.Fatalf("denial line lacks the record correlation: %q", logs.String())
+			dir := t.TempDir()
+			code := fixtureModuleWith([]string{"mv_write_output"},
+				handleBody(callImport(0, 0, len(tc.doc))), []dataChunk{{Offset: 0, Bytes: tc.doc}})
+			writePlugin(t, dir, "fixture", code, tc.grant)
+			r := newTestRuntime(t)
+			if err := r.LoadDir(context.Background(), dir); err != nil {
+				t.Fatal(err)
+			}
+			r.PublishRecord(context.Background(), recordForTest())
+			if denials := r.Denials(); denials != 1 {
+				t.Fatalf("Denials() = %d, want the declaration-layer refusal", denials)
+			}
+			if r.LastOutput() != nil {
+				t.Fatal("a refused declaration was published")
 			}
 		})
 	}
