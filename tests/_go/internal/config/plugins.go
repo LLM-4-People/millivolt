@@ -125,6 +125,28 @@ func TestPluginHTTPAllowHostsValidation(t *testing.T) {
 			}
 		})
 	}
+	// The clone copies the slice (no aliasing of the source): the same
+	// fully-independent-snapshot contract every other top-level list
+	// carries (R3-C6). A nil allowlist stays nil, so absent and empty never
+	// merge into one value.
+	src := Default()
+	src.PluginHTTPAllowHosts = []string{"a.example"}
+	clone := src.Clone()
+	clone.PluginHTTPAllowHosts[0] = "mutated.example"
+	if src.PluginHTTPAllowHosts[0] != "a.example" {
+		t.Fatal("Clone aliases the plugin_http_allow_hosts slice")
+	}
+	nilSrc := Default()
+	nilSrc.PluginHTTPAllowHosts = nil
+	if nilClone := nilSrc.Clone(); nilClone.PluginHTTPAllowHosts != nil {
+		t.Fatal("Clone turned a nil allowlist into an empty slice")
+	}
+	// The default allowlist is empty but never nil (it exports as a JSON
+	// array); the clone keeps that distinction instead of merging empty
+	// into absent.
+	if emptyClone := Default().Clone(); emptyClone.PluginHTTPAllowHosts == nil {
+		t.Fatal("Clone turned the empty default allowlist into nil")
+	}
 }
 
 // TestPluginDefaultsDenyByDefault pins the shipped posture from the one
