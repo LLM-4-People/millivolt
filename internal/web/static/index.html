@@ -265,7 +265,37 @@
       <div class="card-hd"><h2>Plugins</h2><span class="htext" id="plugin-summary"></span></div>
       <p class="plugin-note" id="plugin-note"></p>
       <div class="plugin-status" id="plugin-status" role="status" aria-live="polite"></div>
+      <!-- Global trust actions: they act on the whole plugin directory, never one
+           row, and are labelled accordingly. plugins.js wires them through the
+           shared operator gates. -->
+      <div class="plug-global">
+        <button type="button" class="btn" data-operator="plugin-verify">Verify all modules</button>
+        <button type="button" class="btn" data-operator="plugin-pin">Pin all modules</button>
+      </div>
       <div id="plugin-modules"></div>
+    </div>
+    <div class="card plugin-card">
+      <div class="card-hd"><h2>Install and update</h2></div>
+      <div class="plug-install">
+        <div class="plug-install-row">
+          <label class="plug-install-label" for="plugin-file">Upload a .mvplugin package</label>
+          <input type="file" id="plugin-file" class="plug-file-input" accept=".mvplugin">
+          <button type="button" class="btn" data-operator="plugin-upload">Upload</button>
+        </div>
+        <div class="plug-install-row">
+          <label class="plug-install-label" for="plugin-source">Install from a GitHub release source</label>
+          <input type="text" id="plugin-source" class="plug-source-input" placeholder="github:owner/repo@v1.0.0" autocomplete="off" spellcheck="false">
+          <button type="button" class="btn" data-operator="plugin-install-source">Install</button>
+        </div>
+        <div class="plug-install-row">
+          <button type="button" class="btn" data-operator="plugin-inbox">Scan inbox</button>
+          <span class="htext">installs .mvplugin files from the configured inbox directory</span>
+        </div>
+        <div class="plug-update-allow">
+          <label class="plug-allow-label"><input type="checkbox" id="plugin-allow-cap"> Allow added capabilities on update</label>
+        </div>
+        <div id="plugin-candidates"></div>
+      </div>
     </div>
     <div class="card plugin-card">
       <div class="card-hd"><h2>Plugin panels</h2></div>

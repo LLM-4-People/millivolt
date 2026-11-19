@@ -511,6 +511,32 @@
     .plug-kv-row { grid-template-columns: minmax(0, 1fr); gap: 1px; }
   }
 
+  /* Plugin management controls: global trust actions, per-module actions and the
+     install/update form. Buttons reuse .btn; the form fields keep their draft
+     values across every tick because the form is static, never rebuilt. */
+  .plug-global { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+  .plug-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .plug-install { display: flex; flex-direction: column; gap: 10px; }
+  .plug-install-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .plug-install-label { color: var(--muted); font: 10.5px var(--mono); flex-basis: 100%; }
+  .plug-file-input, .plug-source-input {
+    min-height: 30px; padding: 4px 8px; border: 1px solid var(--border2); border-radius: 7px;
+    background: var(--panel2); color: var(--text); font: 11px var(--mono);
+  }
+  .plug-source-input, .plug-file-input { flex: 1; min-width: 180px; }
+  .plug-file-input:focus-visible, .plug-source-input:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
+  .plug-update-allow { margin-top: 2px; }
+  .plug-allow-label { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font: 10.5px var(--mono); cursor: pointer; }
+  .plug-candidate { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 7px; background: var(--panel2); padding: 7px 10px; margin-top: 6px; }
+  @media (max-width: 800px) {
+    .plug-file-input, .plug-source-input { min-height: var(--tap); flex-basis: 100%; }
+    .plug-actions .btn, .plug-global .btn, .plug-install .btn, .plug-candidate .btn { min-height: var(--tap); }
+  }
+  @media (hover: none), (pointer: coarse) {
+    .plug-file-input, .plug-source-input { min-height: var(--tap); }
+    .plug-actions .btn, .plug-global .btn, .plug-install .btn, .plug-candidate .btn { min-height: var(--tap); }
+  }
+
   .hold-edit { color: inherit; font: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
   .hold-edit:disabled { cursor: default; opacity: .7; }
   .hold-edit:focus-visible { outline: var(--focus-outline); outline-offset: 3px; }

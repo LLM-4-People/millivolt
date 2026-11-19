@@ -283,13 +283,22 @@ const operatorState = {
   // its siblings so the registry mirror reads only the kind key.
   plugins: { revision: 0, busy: false, valid: st => !!st && !!st.status && typeof st.status.enabled === 'boolean' && Array.isArray(st.status.modules), apply: (st, revision) => applyPluginState(st, revision) },
 };
+// OPERATOR_ACTIONS is the one [data-operator] registry. The shell's storm and
+// quota actions are authored here; a surface module registers its own through
+// registerOperatorAction so every operator mutation shares this single delegated
+// click path and, via mutateOperator, the same busy/revision/confirmation gates.
+// A handler receives the control's data-value and the control itself.
+const OPERATOR_ACTIONS = {
+  'storm-open': openStormDetails,
+  'storm-close': closeStormDetails,
+  'quota-resume': resumeQuotaProvider,
+};
+function registerOperatorAction(name, handler) { OPERATOR_ACTIONS[name] = handler; }
 document.addEventListener('click', e => {
   const button = e.target.closest('[data-operator]');
   if (!button || button.disabled) return;
-  const actions = { 'storm-open': openStormDetails, 'storm-close': closeStormDetails,
-    'quota-resume': resumeQuotaProvider };
-  const action = actions[button.dataset.operator];
-  if (action) { e.stopPropagation(); action(button.dataset.value); }
+  const action = OPERATOR_ACTIONS[button.dataset.operator];
+  if (action) { e.stopPropagation(); action(button.dataset.value, button); }
 });
 function captureOperatorRevisions() {
   return Object.fromEntries(Object.entries(operatorState).map(([key, st]) => [key, st.revision]));
@@ -330,7 +339,14 @@ function resyncOperatorSurfaces(kind) {
 const OPERATOR_NOUNS = { throttle: 'limit', pause: 'hold', debug: 'capture', plugins: 'plugin' };
 function operatorNoun(kind) { return OPERATOR_NOUNS[kind] || kind; }
 
-async function mutateOperator(kind, body, after) {
+// mutateOperator is the one operator-write path: every mutation shares the
+// busy gate (a second click while one is in flight is refused), the issue-order
+// revision gate, the confirmed-document apply and the rejection surface. The
+// optional request overrides let a surface whose route, method, payload or
+// response shape differs from the default '/admin/<kind>' JSON POST (the plugin
+// management plane: multipart install, GET update check, per-action reports)
+// ride the same gates instead of opening a parallel write path.
+async function mutateOperator(kind, body, after, request = {}) {
   const gate = operatorState[kind];
   const noun = operatorNoun(kind);
   // A second action while the first is in flight is a real double click, not
@@ -344,12 +360,15 @@ async function mutateOperator(kind, body, after) {
   operatorClearError();
   if (typeof operatorConsoleSync === 'function') operatorConsoleSync(kind);
   let confirmed;
-  const fail = 'could not change the ' + noun;
+  const fail = request.fail || 'could not change the ' + noun;
+  const accepts = request.valid || gate.valid;
   try {
-    const st = await operatorJsonBody('/admin/' + kind, {
-      method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body),
+    const st = await operatorJsonBody(request.route || '/admin/' + kind, {
+      method: request.method || 'POST',
+      headers: request.headers || JSON_HEADERS,
+      body: request.body !== undefined ? request.body : JSON.stringify(body),
     }, fail);
-    if (!gate.valid(st)) throw new Error(st?.error || fail);
+    if (!accepts(st)) throw new Error(st?.error || fail);
     confirmed = st;
   } catch (err) {
     // A transport failure surfaces the browser's own "Failed to fetch"; the

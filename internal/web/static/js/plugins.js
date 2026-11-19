@@ -71,6 +71,7 @@ function renderPluginSurface() {
   renderPluginModules();
   renderPluginDescriptors();
   renderPluginStatus();
+  syncPluginControls();
   if (pane) pane.scrollTop = top;
   restoreFocus(token);
 }
@@ -120,7 +121,11 @@ function plugModuleHTML(m) {
     `<div class="plug-counts"><span class="${failures ? 'plug-bad' : ''}">${countPhrase(failures, 'failure')}</span>` +
     `<span class="${denials ? 'plug-warn' : ''}">${countPhrase(denials, 'denial')}</span></div>` +
     (metrics ? `<div class="plug-metrics">${metrics}</div>` : '') +
-    `</div>`;
+    `<div class="plug-actions">` +
+    `<button type="button" class="btn" data-operator="plugin-check" data-value="${id}" data-focus-key="check-${id}">Check updates</button>` +
+    `<button type="button" class="btn" data-operator="plugin-rollback" data-value="${id}" data-focus-key="rollback-${id}">Roll back</button>` +
+    `<button type="button" class="btn btn-danger" data-operator="plugin-uninstall" data-value="${id}" data-focus-key="uninstall-${id}">Uninstall</button>` +
+    `</div></div>`;
 }
 
 // plugDeliveryHTML surfaces the async fan-out's bounded queue and its exact drop
@@ -280,3 +285,222 @@ function renderPluginDescriptors() {
   box.innerHTML = descriptors.length ? descriptors.map(plugDescriptorHTML).join('')
     : '<p class="plug-empty">No plugin panels have been declared.</p>';
 }
+
+// ---------- management mutations ----------
+// Every action below rides mutateOperator('plugins', ...) through the shared
+// busy/revision/confirmation gates and the one [data-operator] registry. There
+// is no parallel write path and no per-row global action: verify and pin act on
+// the whole directory and are labelled accordingly. Destructive actions
+// (rollback, uninstall) and the update's capability allowance are confirmed
+// through ocConfirm, the shared destructive-action dialog.
+
+// pluginCandidates holds the last update check's verified newer releases. The
+// candidate area rebuilds only when this changes, never on a status tick, so
+// the capability allowance checkbox beside it keeps its state.
+let pluginCandidates = [];
+
+// Per-report validators: deny by default, each accepts only its own report's
+// key fields. mutateOperator uses these (request.valid) instead of the status
+// gate, because a mutation report is not a status document.
+const pluginInstallValid = st => !!st && typeof st.id === 'string' && st.id !== '' && typeof st.version === 'string';
+const pluginInboxValid = st => !!st && isCount(st.scanned) && Array.isArray(st.installed);
+const pluginUninstallValid = st => !!st && typeof st.id === 'string' && st.id !== '' && st.restart_required === true;
+const pluginUpdateValid = st => !!st && typeof st.id === 'string' && typeof st.to_version === 'string';
+const pluginRollbackValid = st => !!st && typeof st.id === 'string' && typeof st.version === 'string';
+const pluginVerifyValid = st => !!st && typeof st.ok === 'boolean' && Array.isArray(st.modules);
+const pluginPinValid = st => !!st && Array.isArray(st.pinned);
+const pluginCheckValid = st => !!st && Array.isArray(st.candidates);
+
+// syncPluginControls reflects the shared busy gate and the config-driven
+// availability on every management control without rebuilding the pane, so a
+// mutation in flight disables the controls and a draft form keeps its values.
+function syncPluginControls() {
+  const busy = operatorState.plugins.busy;
+  const cfg = (pluginDoc && pluginDoc.config) || {};
+  const pane = $('view-plugins');
+  if (pane) pane.setAttribute('aria-busy', String(busy));
+  document.querySelectorAll('#view-plugins [data-operator]').forEach(btn => {
+    const action = btn.dataset.operator;
+    let unavailable = false;
+    if (action === 'plugin-check' || action === 'plugin-install-source' || action === 'plugin-update') unavailable = !cfg.downloads_enabled;
+    else if (action === 'plugin-inbox') unavailable = !cfg.inbox_dir;
+    else if (action === 'plugin-upload' || action === 'plugin-uninstall' || action === 'plugin-rollback') unavailable = !cfg.dir || !cfg.lock_file;
+    else if (action === 'plugin-pin') unavailable = !cfg.lock_file;
+    btn.disabled = busy || unavailable;
+  });
+}
+
+// pluginReceipt renders the last mutation result and its restart truth on the
+// live status line. pluginClearNotice drops it once a restart has loaded the
+// staged changes (the notice would otherwise claim a restart still pending).
+function pluginReceipt(message, restart) {
+  pluginNotice = { message, restart: !!restart };
+  renderPluginStatus();
+}
+function pluginClearNotice() {
+  pluginNotice = null;
+  renderPluginStatus();
+}
+
+// pluginResync re-reads the management document after a mutation so the module
+// list reflects the change immediately instead of waiting for the next tick. It
+// captures the gate revision at issue time, so a newer mutation supersedes it.
+function pluginResync() {
+  const revision = operatorState.plugins.revision;
+  operatorJsonBody('/admin/plugins', {}, 'could not load the plugin status')
+    .then(doc => applyPluginState(doc, revision))
+    .catch(err => operatorError('plugins', String((err && err.message) || 'could not refresh the plugin status')));
+}
+
+// pluginMutate wraps the shared write path with the pane's busy sync: the
+// controls disable the moment the gate goes busy and re-enable when it settles.
+async function pluginMutate(body, after, request) {
+  const pending = mutateOperator('plugins', body, after, request);
+  syncPluginControls();
+  const ok = await pending;
+  syncPluginControls();
+  return ok;
+}
+
+function renderPluginCandidates() {
+  const box = $('plugin-candidates');
+  if (!box) return;
+  if (!pluginCandidates.length) { box.innerHTML = ''; syncPluginControls(); return; }
+  box.innerHTML = pluginCandidates.map(c => {
+    const id = escapeHtml(String(c.id));
+    const from = escapeHtml(String(c.current_version || ''));
+    const to = escapeHtml(String(c.version || ''));
+    return `<div class="plug-candidate" data-plugin-id="${id}"><span class="plug-id">${id}</span>` +
+      `<span class="plug-ver">${from} → ${to}</span>` +
+      `<button type="button" class="btn btn-accent" data-operator="plugin-update" data-value="${id}"` +
+      ` data-source="${escapeHtml(String(c.source || ''))}" data-from="${from}" data-to="${to}"` +
+      ` data-focus-key="update-${id}">Update</button></div>`;
+  }).join('');
+  syncPluginControls();
+}
+
+async function pluginUpload() {
+  const input = $('plugin-file');
+  const file = input && input.files && input.files[0];
+  if (!file) { operatorError('plugins', 'choose a .mvplugin file first'); return; }
+  const form = new FormData();
+  form.append('file', file, file.name || 'plugin.mvplugin');
+  await pluginMutate(null, report => {
+    pluginReceipt('Installed ' + report.id + ' v' + report.version, report.restart_required);
+    if (input) input.value = '';
+    pluginResync();
+  }, { route: '/admin/plugins/install', headers: {}, body: form, valid: pluginInstallValid, fail: 'could not upload the plugin' });
+}
+
+async function pluginInstallSource() {
+  const input = $('plugin-source');
+  const source = ((input && input.value) || '').trim();
+  if (!source) { operatorError('plugins', 'enter a source reference first'); return; }
+  await pluginMutate({ source }, report => {
+    pluginReceipt('Installed ' + report.id + ' v' + report.version, report.restart_required);
+    pluginResync();
+  }, { route: '/admin/plugins/install', valid: pluginInstallValid, fail: 'could not install the plugin' });
+}
+
+async function pluginInbox() {
+  await pluginMutate({ action: 'install_inbox' }, report => {
+    const failed = Array.isArray(report.failed) ? report.failed : [];
+    let message = 'Inbox scan: ' + report.installed.length + ' installed, ' + failed.length + ' failed of ' + report.scanned + ' scanned';
+    if (failed.length) message += ' (' + failed.map(f => String(f.file) + ': ' + String(f.error)).join('; ') + ')';
+    pluginReceipt(message, report.restart_required);
+    pluginResync();
+  }, { route: '/admin/plugins/install', valid: pluginInboxValid, fail: 'could not scan the plugin inbox' });
+}
+
+async function pluginVerify() {
+  await pluginMutate({ action: 'verify' }, report => {
+    const failed = report.modules.filter(m => !m.ok);
+    const message = report.ok
+      ? 'Verified ' + report.modules.length + ' ' + agree(report.modules.length, 'module') + ': all ok'
+      : 'Verified ' + report.modules.length + ' ' + agree(report.modules.length, 'module') + ': ' + failed.length + ' failed (' + failed.map(m => String(m.file)).join(', ') + ')';
+    pluginReceipt(message, false);
+  }, { valid: pluginVerifyValid, fail: 'could not verify the plugins' });
+}
+
+async function pluginPin() {
+  const ok = await ocConfirm({
+    title: 'Pin all modules',
+    body: "Record every module's current digest in the pin file? A pinned module whose digest changes fails boot until the pins are refreshed. Restart to load new pins.",
+    confirm: 'Pin all',
+  });
+  if (!ok) return;
+  await pluginMutate({ action: 'pin' }, report => {
+    pluginReceipt('Pinned ' + report.pinned.length + ' ' + agree(report.pinned.length, 'module'), true);
+  }, { valid: pluginPinValid, fail: 'could not pin the plugins' });
+}
+
+async function pluginCheck(id) {
+  await pluginMutate(null, report => {
+    pluginCandidates = report.candidates;
+    renderPluginCandidates();
+    if (!pluginCandidates.length) pluginReceipt('No newer verified release for ' + id, false);
+  }, { route: '/admin/plugins/updates/check?id=' + encodeURIComponent(id), method: 'GET', body: null, valid: pluginCheckValid, fail: 'could not check for plugin updates' });
+}
+
+async function pluginUpdate(button) {
+  const id = button.dataset.value;
+  const source = button.dataset.source || '';
+  const from = button.dataset.from || '';
+  const to = button.dataset.to || '';
+  const allowInput = $('plugin-allow-cap');
+  const allowCap = !!(allowInput && allowInput.checked);
+  const ok = await ocConfirm({
+    title: 'Update plugin',
+    body: 'Update ' + id + ' from ' + from + ' to ' + to + '? The new archive loads after a process restart. Added capabilities: ' +
+      (allowCap ? 'allowed.' : 'not allowed - the update is refused if the new version adds any.'),
+    confirm: 'Update',
+  });
+  if (!ok) return;
+  await pluginMutate({ id, source, confirm_capability_change: allowCap }, report => {
+    let message = 'Updated ' + id + ' ' + report.from_version + ' → ' + report.to_version;
+    const added = report.capability_changes && Array.isArray(report.capability_changes.added) ? report.capability_changes.added : [];
+    if (added.length) message += ' (capabilities added: ' + added.join(', ') + ')';
+    pluginReceipt(message, report.restart_required);
+    pluginCandidates = [];
+    renderPluginCandidates();
+    pluginResync();
+  }, { route: '/admin/plugins/update', valid: pluginUpdateValid, fail: 'could not update the plugin' });
+}
+
+async function pluginRollback(id) {
+  const ok = await ocConfirm({
+    title: 'Roll back plugin',
+    body: 'Roll back ' + id + ' to its previous archived version? The restored archive loads after a process restart.',
+    confirm: 'Roll back',
+    danger: true,
+  });
+  if (!ok) return;
+  await pluginMutate({ id }, report => {
+    pluginReceipt('Rolled back ' + id + ' to v' + report.version, report.restart_required);
+    pluginResync();
+  }, { route: '/admin/plugins/rollback', valid: pluginRollbackValid, fail: 'could not roll back the plugin' });
+}
+
+async function pluginUninstall(id) {
+  const ok = await ocConfirm({
+    title: 'Uninstall plugin',
+    body: 'Uninstall ' + id + '? Its archive and install state are removed. The running module stays loaded until a process restart.',
+    confirm: 'Uninstall',
+    danger: true,
+  });
+  if (!ok) return;
+  await pluginMutate({ id }, report => {
+    pluginReceipt('Uninstalled ' + id, report.restart_required);
+    pluginResync();
+  }, { route: '/admin/plugins/uninstall', valid: pluginUninstallValid, fail: 'could not uninstall the plugin' });
+}
+
+registerOperatorAction('plugin-upload', () => pluginUpload());
+registerOperatorAction('plugin-install-source', () => pluginInstallSource());
+registerOperatorAction('plugin-inbox', () => pluginInbox());
+registerOperatorAction('plugin-verify', () => pluginVerify());
+registerOperatorAction('plugin-pin', () => pluginPin());
+registerOperatorAction('plugin-check', id => pluginCheck(id));
+registerOperatorAction('plugin-update', (value, button) => pluginUpdate(button));
+registerOperatorAction('plugin-rollback', id => pluginRollback(id));
+registerOperatorAction('plugin-uninstall', id => pluginUninstall(id));
