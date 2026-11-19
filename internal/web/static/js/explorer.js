@@ -24,6 +24,10 @@ const EXPLORER_DIMS = {
   // 'by' is the breakdown-dimension marker (view state, not a filter): a
   // trailing `by/<dim>` hash segment sets which dimension the gallery groups by.
   by:           { field: null },
+  // 'view' is the dashboard-view marker (view state, not a filter): a
+  // `view/<id>` hash segment selects the operator-controlled view (DASH_VIEWS).
+  // It scopes nothing; views.js owns the tab strip and persistence.
+  view:         { field: null },
 };
 
 // parseHash reads location.hash → ordered [{dim, id}, …]. Segments alternate
@@ -135,29 +139,33 @@ const XP_RAIL_DIMS = ['provider', 'model', 'client', 'conversation', 'tool', 'ti
 const XP_LANDING_DIM = 'provider'; // gallery breakdown on the empty (global) path
 
 // The explorer is a cross-filter (faceted) model, not a linear drill path.
-// The URL hash encodes two independent things:
+// The URL hash encodes three independent things:
 //   - a filter set: order-independent {dim: value} selections (and across dims),
 //     encoded as dim/value path segments. Selecting a value in one dimension
 //     never clears another dimension's selection - they stack.
 //   - a breakdown dimension: which dimension the gallery groups by, encoded as a
 //     trailing `by/<dim>` segment (view state, not a filter).
+//   - a dashboard view: which operator view is shown, encoded as a `view/<id>`
+//     segment (view state, not a filter; DASH_VIEWS). Absent means the default.
 // explorerState derives the full state from the hash. Pure and cheap -
 // record-set scoping lives in the one fused derive() pass (live.js);
 // gallery counts are the server's.
 function explorerState() {
   const segments = parseHash();
-  // Split segments into the breakdown marker (trailing by/<dim>) and the filter
-  // set (everything else). Dedup filters by dim (last one wins). Only the nine
-  // Rail dims may scope (XP_RAIL_DIMS) - parity with the server's validDims:
-  // the by marker is view state, never a filter.
+  // Split segments into the view-state markers (by/<dim> breakdown, view/<id>
+  // dashboard view) and the filter set (everything else). Dedup filters by dim
+  // (last one wins). Only the nine Rail dims may scope (XP_RAIL_DIMS) - parity
+  // with the server's validDims: the markers are view state, never a filter.
   let breakdown = XP_LANDING_DIM;
+  let view = '';
   const filterMap = new Map();
   for (const s of segments) {
     if (s.dim === 'by' && XP_RAIL_DIMS.includes(s.id)) { breakdown = s.id; continue; }
+    if (s.dim === 'view' && DASH_VIEWS.includes(s.id)) { view = s.id; continue; }
     if (XP_RAIL_DIMS.includes(s.dim)) filterMap.set(s.dim, s.id);
   }
   const filters = [...filterMap.entries()].map(([dim, id]) => ({ dim, id }));
-  return { segments, filters, activeDim: breakdown };
+  return { segments, filters, activeDim: breakdown, view };
 }
 
 // explorerFilterKey canonicalizes a filter set to its order-independent
@@ -722,9 +730,13 @@ $('explorer').addEventListener('click', e => {
 });
 
 // buildExplorerHash encodes the cross-filter state: filter set (dim/value
-// pairs, order-independent) + the breakdown dimension (trailing by/<dim>).
-function buildExplorerHash(filters, breakdown) {
+// pairs, order-independent) + the breakdown dimension (trailing by/<dim>) +
+// the dashboard view (view/<id>, omitted for the default). Explorer navigations
+// pass no view (they happen in the default traffic view); views.js passes the
+// operator's selection so the URL carries it for deep links and back/forward.
+function buildExplorerHash(filters, breakdown, view) {
   const segs = (filters || []).map(f => ({ dim: f.dim, id: f.id }));
   if (breakdown && breakdown !== XP_LANDING_DIM) segs.push({ dim: 'by', id: breakdown });
+  if (view && view !== DASH_VIEWS[0]) segs.push({ dim: 'view', id: view });
   return segs;
 }

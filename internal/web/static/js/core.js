@@ -149,6 +149,14 @@ const storage = {
   set(k, v) { try { localStorage.setItem(k, v); } catch(e) {} },
 };
 
+// DASH_VIEWS is the one closed vocabulary of operator-controlled dashboard
+// views, in tab order. The first entry is the default (its hash marker is
+// omitted). explorer.js parses a trailing view/<id> marker as view state (never
+// a filter, exactly like the by/<dim> breakdown marker) and views.js owns the
+// tab strip, persistence and hash integration. A guest descriptor can never
+// switch the view: only the operator's tab press or a routed hash does.
+const DASH_VIEWS = ['traffic', 'plugins'];
+
 // streamLive is the SSE/poll connection; pauseState owns the operator holds
 // (in-flight finish, new requests queue). They are independent - pausing
 // the proxy must not freeze the dashboard (you'd miss in-flight completing).

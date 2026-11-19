@@ -1075,6 +1075,9 @@ if (!_wasHidden) armDashboardTicks();
 // A by-only hash change is view state: repaint the explorer and fetch just the
 // new breakdown, leaving the log window, chart, drawer and footer intact.
 onNavigate(() => {
+  // The routed hash also carries the operator's dashboard view (view/<id>);
+  // apply it on every navigation, including a scope change that returns early.
+  if (typeof syncDashView === 'function') syncDashView();
   const st = explorerState();
   const scopeKey = explorerScopeKey(st.filters);
   _routedHash = location.hash;

@@ -431,6 +431,31 @@
      fixed rail, request table next to the traffic chart). */
   main { padding: 20px 28px; width: 100%; }
 
+  /* Operator view switcher: a thin instrument strip above the panels. Tabs are
+     flat ledger labels - muted ink, the active one carries the accent baseline
+     and full ink. The strip is persistent chrome; the panels below it swap. */
+  .view-tabs {
+    display: flex; align-items: stretch; gap: 2px;
+    margin: 0 0 16px; border-bottom: 1px solid var(--border2);
+  }
+  .view-tab {
+    appearance: none; background: none; border: 0; border-bottom: 2px solid transparent;
+    margin-bottom: -1px; padding: 6px 14px; min-height: 30px;
+    color: var(--muted); font: 600 12px var(--mono); letter-spacing: .02em;
+    cursor: pointer; border-radius: 6px 6px 0 0;
+  }
+  .view-tab:hover { color: var(--text); background: color-mix(in srgb, var(--text) 4%, transparent); }
+  .view-tab.active { color: var(--text); border-bottom-color: var(--accent); }
+  .view-tab:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
+  .view-panel { min-width: 0; }
+  @media (max-width: 800px) {
+    .view-tabs { margin-bottom: 12px; }
+    .view-tab { min-height: var(--tap); flex: 1; }
+  }
+  @media (hover: none), (pointer: coarse) {
+    .view-tab { min-height: var(--tap); }
+  }
+
   .hold-edit { color: inherit; font: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
   .hold-edit:disabled { cursor: default; opacity: .7; }
   .hold-edit:focus-visible { outline: var(--focus-outline); outline-offset: 3px; }
@@ -543,6 +568,13 @@
        by exactly the header height. */
     body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
     main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+    /* The view strip is fixed chrome; the active panel takes the remaining
+       height. The traffic panel becomes the flex column main used to be, so the
+       KPI band, explorer and pair keep their locked sizing below; the plugins
+       panel scrolls inside its own region instead of stretching the page. */
+    .view-tabs { flex-shrink: 0; }
+    #view-traffic { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+    #view-plugins { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
     /* The status-line footer is a slim fixed-height rail in the locked column -
        it never shrinks and never grows, so it barely touches the log's space. */
     footer { flex-shrink: 0; }

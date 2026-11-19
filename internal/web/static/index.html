@@ -69,6 +69,9 @@
 <script defer src="/dash/js/log_drawer.js?v=__DASHBOARD_VERSION__"></script>
 <script defer src="/dash/js/log.js?v=__DASHBOARD_VERSION__"></script>
 <script defer src="/dash/js/explorer.js?v=__DASHBOARD_VERSION__"></script>
+<!-- The view switcher reads the explorer hash owners and restores the operator's
+     persisted view before live.js boots the first payload. -->
+<script defer src="/dash/js/views.js?v=__DASHBOARD_VERSION__"></script>
 <script defer src="/dash/js/live.js?v=__DASHBOARD_VERSION__"></script>
 <script defer src="/dash/js/theme_state.js?v=__DASHBOARD_VERSION__"></script>
 <script defer src="/dash/js/theme.js?v=__DASHBOARD_VERSION__"></script>
@@ -176,6 +179,16 @@
 <section id="storm-banner" class="storm-banner" hidden role="status" aria-live="polite" aria-label="Error storm protection" tabindex="0"></section>
 
 <main id="main" tabindex="-1">
+  <!-- Operator-controlled view switcher. A real tablist inside <main>: the
+       tabs own aria-selected and a roving tabindex, each panel is a tabpanel
+       labelled by its tab. views.js owns selection, arrow keys, persistence
+       and the hash view/<id> marker; a guest descriptor never switches views. -->
+  <div class="view-tabs" id="view-tabs" role="tablist" aria-label="Dashboard views">
+    <button type="button" class="view-tab active" role="tab" id="view-tab-traffic" data-view="traffic" aria-controls="view-traffic" aria-selected="true" tabindex="0">Traffic</button>
+    <button type="button" class="view-tab" role="tab" id="view-tab-plugins" data-view="plugins" aria-controls="view-plugins" aria-selected="false" tabindex="-1">Plugins</button>
+  </div>
+
+  <div class="view-panel" id="view-traffic" role="tabpanel" aria-labelledby="view-tab-traffic" tabindex="0">
   <!-- Static KPI skeleton: full-height placeholders from the first paint,
        so the first payload only swaps text and nothing below the band
        moves. The live renderer replaces this innerHTML wholesale. -->
@@ -237,6 +250,25 @@
       <div class="scroll" id="tbl-requests" role="region" aria-label="Request log" tabindex="0"></div>
     </div>
   </div>
+  </div>
+
+  <!-- The Plugins view: the operator's plugin management surface. plugins.js
+       renders the boot-loaded status document here (modules, descriptors,
+       delivery, recoveries) and drives every mutation through the shared
+       operator gates. The pane is signature-gated so an unchanged bootstrap
+       tick never rebuilds it under the operator's focus or selection. -->
+  <section class="view-panel" id="view-plugins" role="tabpanel" aria-labelledby="view-tab-plugins" tabindex="0" hidden>
+    <div class="card plugin-card">
+      <div class="card-hd"><h2>Plugins</h2><span class="htext" id="plugin-summary"></span></div>
+      <p class="plugin-note" id="plugin-note"></p>
+      <div class="plugin-status" id="plugin-status" role="status" aria-live="polite"></div>
+      <div id="plugin-modules"></div>
+    </div>
+    <div class="card plugin-card">
+      <div class="card-hd"><h2>Plugin panels</h2></div>
+      <div id="plugin-descriptors"></div>
+    </div>
+  </section>
 </main>
 
 <div class="mn oc" id="operator-console" hidden role="dialog" aria-modal="false" aria-labelledby="oc-title">
