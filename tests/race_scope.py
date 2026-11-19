@@ -124,6 +124,11 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         # shutdown choreography, and the end-to-end case races the request
         # finalize against the in-flight slot release.
         "*PluginDelivery*",
+        # The oversized-upload refusal streams the multipart body from a
+        # pipe-writer goroutine while the handler reads, refuses and cleans
+        # up the staged temp file, so that concurrent staging path runs
+        # under the race detector.
+        "TestAdminPluginUploadOversizedRefused",
     ),
     # The stress client owns worker goroutines and atomics; the whole package
     # is small and is serialized by the fixed-port lock.
