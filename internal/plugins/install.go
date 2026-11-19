@@ -23,6 +23,20 @@ import (
 // its replacement is renamed into place.
 var mutationMu sync.Mutex
 
+// Core refusal vocabulary: one named owner per refusal fact shared by the
+// install, uninstall, update, rollback and source boundaries, so a wording
+// cannot drift between call sites (B11, the domain layer of the transport
+// guards in cmd/proxy/plugins.go). The package suite's drift detector pins
+// each literal to its single owner.
+var (
+	errPluginStorageUnconfigured = errors.New("plugin dir and lock file are required")
+	errPluginSourceUnconfigured  = errors.New("plugin source fetcher is not configured")
+)
+
+func errInvalidPluginID(id string) error { return fmt.Errorf("invalid plugin id %q", id) }
+
+func errPluginNotInstalled(id string) error { return fmt.Errorf("plugin %q is not installed", id) }
+
 // InstallReport is the non-secret result of one install operation.
 type InstallReport struct {
 	ID              string `json:"id"`
@@ -55,7 +69,7 @@ func InstallFile(src, pluginDir, lockPath string, trust *Trust, allowUnsigned bo
 // is one atomic rename-over through the atomicfile owner.
 func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Trust, allowUnsigned bool) (InstallReport, error) {
 	if pluginDir == "" || lockPath == "" {
-		return InstallReport{}, fmt.Errorf("plugin dir and lock file are required")
+		return InstallReport{}, errPluginStorageUnconfigured
 	}
 	if err := RequirePlainDir(pluginDir); err != nil {
 		return InstallReport{}, err
@@ -149,10 +163,10 @@ func Uninstall(pluginDir, lockPath, id string) error {
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
 	if !pluginIDPattern.MatchString(id) {
-		return fmt.Errorf("invalid plugin id %q", id)
+		return errInvalidPluginID(id)
 	}
 	if pluginDir == "" || lockPath == "" {
-		return fmt.Errorf("plugin dir and lock file are required")
+		return errPluginStorageUnconfigured
 	}
 	if err := RequirePlainDir(pluginDir); err != nil {
 		return err
@@ -167,7 +181,7 @@ func Uninstall(pluginDir, lockPath, id string) error {
 	}
 	state, ok := locks.Install(id)
 	if !ok {
-		return fmt.Errorf("plugin %q is not installed", id)
+		return errPluginNotInstalled(id)
 	}
 	active := filepath.Join(pluginDir, state.Archive)
 	previous := filepath.Join(pluginDir, previousArchiveName(id))

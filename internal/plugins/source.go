@@ -327,7 +327,7 @@ func InstallSource(ctx context.Context, source, pluginDir, lockPath string, trus
 		return InstallReport{}, fmt.Errorf("remote plugin installs require plugin_trust_file")
 	}
 	if fetcher == nil {
-		return InstallReport{}, fmt.Errorf("plugin source fetcher is not configured")
+		return InstallReport{}, errPluginSourceUnconfigured
 	}
 	fetched, err := fetcher.Fetch(ctx, source)
 	if err != nil {

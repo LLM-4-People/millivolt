@@ -65,10 +65,10 @@ type RollbackReport struct {
 // or wrong-key release is never shown as an available update (R1-36).
 func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetcher SourceFetcher) ([]UpdateCandidate, error) {
 	if fetcher == nil {
-		return nil, fmt.Errorf("plugin source fetcher is not configured")
+		return nil, errPluginSourceUnconfigured
 	}
 	if !pluginIDPattern.MatchString(id) {
-		return nil, fmt.Errorf("invalid plugin id %q", id)
+		return nil, errInvalidPluginID(id)
 	}
 	locks, err := loadLocksForInstall(lockPath)
 	if err != nil {
@@ -76,7 +76,7 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 	}
 	state, ok := locks.Install(id)
 	if !ok {
-		return nil, fmt.Errorf("plugin %q is not installed", id)
+		return nil, errPluginNotInstalled(id)
 	}
 	if !strings.HasPrefix(state.Source, "github:") {
 		return []UpdateCandidate{}, nil
@@ -124,16 +124,16 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, trust *Trust, fetcher SourceFetcher) (UpdateReport, error) {
 	var report UpdateReport
 	if pluginDir == "" || lockPath == "" {
-		return report, fmt.Errorf("plugin dir and lock file are required")
+		return report, errPluginStorageUnconfigured
 	}
 	if fetcher == nil {
-		return report, fmt.Errorf("plugin source fetcher is not configured")
+		return report, errPluginSourceUnconfigured
 	}
 	if trust == nil || !trust.Configured() {
 		return report, fmt.Errorf("remote plugin updates require plugin_trust_file")
 	}
 	if !pluginIDPattern.MatchString(req.ID) {
-		return report, fmt.Errorf("invalid plugin id %q", req.ID)
+		return report, errInvalidPluginID(req.ID)
 	}
 	// Resolve the default source from the committed state before the fetch.
 	// The fence re-reads the state below, so this read only chooses the URL.
@@ -143,7 +143,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	}
 	state, ok := locks.Install(req.ID)
 	if !ok {
-		return report, fmt.Errorf("plugin %q is not installed", req.ID)
+		return report, errPluginNotInstalled(req.ID)
 	}
 	source := req.Source
 	if source == "" {
@@ -166,7 +166,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	}
 	state, ok = locks.Install(req.ID)
 	if !ok {
-		return report, fmt.Errorf("plugin %q is not installed", req.ID)
+		return report, errPluginNotInstalled(req.ID)
 	}
 	manifest := fetched.Package.Manifest
 	if manifest.ID != req.ID {
@@ -275,10 +275,10 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
 	if pluginDir == "" || lockPath == "" {
-		return report, fmt.Errorf("plugin dir and lock file are required")
+		return report, errPluginStorageUnconfigured
 	}
 	if !pluginIDPattern.MatchString(id) {
-		return report, fmt.Errorf("invalid plugin id %q", id)
+		return report, errInvalidPluginID(id)
 	}
 	locks, err := loadLocksForInstall(lockPath)
 	if err != nil {
@@ -286,7 +286,7 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	}
 	state, ok := locks.Install(id)
 	if !ok {
-		return report, fmt.Errorf("plugin %q is not installed", id)
+		return report, errPluginNotInstalled(id)
 	}
 	if state.Previous == nil {
 		return report, fmt.Errorf("plugin %q has no previous version", id)

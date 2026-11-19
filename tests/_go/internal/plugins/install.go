@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -307,6 +308,56 @@ func TestUninstallRejectsInvalidAndUnknownID(t *testing.T) {
 	if err := Uninstall(dir, lockPath, "absent"); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("unknown id accepted: %v", err)
 	}
+	if err := Uninstall("", "", "absent"); !errors.Is(err, errPluginStorageUnconfigured) {
+		t.Fatalf("unconfigured storage = %v, want the named owner", err)
+	}
+}
+
+// TestCoreRefusalVocabularyHasOneOwner is the B11 drift detector (R2-C17):
+// each shared core refusal wording lives exactly once in the package's
+// production sources, on its named owner's declaration, so a re-spelled
+// literal at any call site reddens this pin. The physical package directory
+// holds only production sources (the tests live in tests/_go), so the scan
+// sees exactly the code the gate compiles.
+func TestCoreRefusalVocabularyHasOneOwner(t *testing.T) {
+	owners := map[string]string{
+		"plugin dir and lock file are required":   "errPluginStorageUnconfigured",
+		"plugin source fetcher is not configured": "errPluginSourceUnconfigured",
+		"invalid plugin id %q":                    "errInvalidPluginID",
+		"plugin %q is not installed":              "errPluginNotInstalled",
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	ownerLine := map[string]bool{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			for literal, owner := range owners {
+				if strings.Contains(line, `"`+literal+`"`) {
+					counts[literal]++
+					if strings.Contains(line, owner) {
+						ownerLine[literal] = true
+					}
+				}
+			}
+		}
+	}
+	for literal, owner := range owners {
+		if counts[literal] != 1 || !ownerLine[literal] {
+			t.Errorf("refusal %q appears %d times (owner line present: %v), want exactly once on %s",
+				literal, counts[literal], ownerLine[literal], owner)
+		}
+	}
 }
 
 // TestConcurrentInstallSameID is the R1-13 regression: parallel installs of
@@ -413,9 +464,8 @@ func TestInstallSourceRequiresTrustAndFetcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	trust := trustedTestTrust(t, key)
-	if _, err := InstallSource(context.Background(), "github:owner/repo@0.1.0", dir, lockPath, trust, nil); err == nil ||
-		!strings.Contains(err.Error(), "fetcher") {
-		t.Fatalf("missing fetcher accepted: %v", err)
+	if _, err := InstallSource(context.Background(), "github:owner/repo@0.1.0", dir, lockPath, trust, nil); !errors.Is(err, errPluginSourceUnconfigured) {
+		t.Fatalf("missing fetcher = %v, want the named owner", err)
 	}
 }
 
