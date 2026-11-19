@@ -91,19 +91,54 @@ set_real_ip_from 127.0.0.1;
 real_ip_header X-Forwarded-For;
 ```
 
-Without it, millivolt sees this hop's address as `RemoteAddr` for every request
-and the per-source authentication throttle gets one bucket, so a single wrong
-guess locks out every operator. `set_real_ip_from` lists the addresses allowed
-to send a replacement address: this host's own loopback.
+`set_real_ip_from` lists the addresses allowed to send a replacement address:
+this host's own loopback. `real_ip` walks `X-Forwarded-For` from the right and
+keeps the last untrusted address, so a client that prepends a forged entry
+cannot displace the real one; NGINX's default `$proxy_add_x_forwarded_for`
+then appends the resolved address on the way inbound.
+
+The millivolt side needs its own matching trust setting:
+`operator_trusted_proxies` in `proxy.yaml` (or Settings). By default the
+operator gate's brute-force throttle trusts no proxy at all: it keys on the
+socket peer and never reads `X-Forwarded-For`. Behind this example the socket
+peer is NGINX's loopback address, so configure:
+
+```yaml
+operator_trusted_proxies:
+  - "127.0.0.1/32"
+  - "::1/128"
+```
+
+With the hop listed, the gate merges every `X-Forwarded-For` line, walks right
+to left skipping trusted addresses, and keys the throttle on the first
+untrusted one - the real client behind a correctly appending ingress. An
+unparseable element stops the walk (the key is the last valid address to its
+right, else the socket peer); an all-trusted chain keys on the socket peer, a
+deliberate conservative deviation from nginx's leftmost fallback. The list
+hot-reloads; no restart is required.
+
+> [!WARNING]
+> Migration: a proxy deployment that does not configure
+> `operator_trusted_proxies` keys ALL clients on the proxy's address - one
+> shared lockout bucket, so a single wrong guess can lock out every operator.
+> List every ingress hop that correctly appends the client address. Direct
+> exposure needs no configuration and is secure by default: the header is
+> never read without a configured trust list.
 
 If another load balancer, tunnel or proxy fronts NGINX, add its address range
-there and set `real_ip_recursive on` once every hop in the chain is listed.
+to `set_real_ip_from` and set `real_ip_recursive on` once every hop in the
+chain is listed, and list the same hops in `operator_trusted_proxies`: the
+gate skips only the addresses it is configured to trust, so every hop whose
+appended address should be skipped must be listed on both sides.
 
-`real_ip` walks `X-Forwarded-For` from the right and keeps the last untrusted
-address, so a client that prepends a forged entry cannot displace the real one;
-NGINX's default `$proxy_add_x_forwarded_for` then appends the resolved address
-on the way inbound, and the per-source authentication throttle reads that last
-element.
+Trust must match reality on both sides: a listed hop that forwards a
+client-supplied `X-Forwarded-For` without appending or overwriting lets the
+caller choose its throttle key. The safest edge form overwrites the header
+with the resolved peer instead of appending to whatever the client sent:
+
+```nginx
+proxy_set_header X-Forwarded-For $remote_addr;
+```
 
 The record field is separate: `client_ip` records the first `X-Forwarded-For`
 element when that header is present and the socket peer otherwise; the value is
@@ -136,7 +171,8 @@ plane.
 If another load balancer is in front of NGINX, list its addresses in
 `set_real_ip_from` and switch `real_ip_recursive` on, so the trusted chain
 matches reality; a hop that appends to `X-Forwarded-For` without being listed
-is ignored on the left of the real client.
+is ignored on the left of the real client. Mirror the same chain in
+millivolt's `operator_trusted_proxies`, which owns the application-side walk.
 
 TLS encrypts traffic but does not authorize callers. A secure presentation also
 makes millivolt answer `Strict-Transport-Security: max-age=15552000` (180 days,
