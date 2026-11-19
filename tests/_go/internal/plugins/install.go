@@ -225,6 +225,20 @@ func TestInstallFileRejectsSymlinkSourceAndStalePrevious(t *testing.T) {
 	}
 }
 
+// TestUninstallRemovesArchiveAndMetadata pins the happy-path removal.
+//
+// Cleanup-failure exemption (R2-C11, GAP9): the post-commit cleanup arm (a
+// failed removal of a staged file is a warning, never a mutation error) has
+// no deterministic non-root failure injection at this call site. Staging
+// (os.CreateTemp plus os.Rename) and cleanup (os.Remove) both need write
+// permission on the same pluginDir, so no permission setup can let staging
+// succeed while cleanup fails, and no deterministic step between them flips
+// that permission. installFilePresent Lstat-refuses symlinks, so the
+// read-only-dir plus symlink trick TestBootRecoveryCleanupFailureIsAWarning
+// uses does not transfer; ENOTEMPTY/EBUSY shapes need a mid-call race or
+// root. The policy itself is regression-covered through the shared
+// cleanupAfterCommit owner by TestBootRecoveryCleanupFailureIsAWarning, and
+// TestPostCommitCleanupHasOneOwner pins both cleanup sites to that owner.
 func TestUninstallRemovesArchiveAndMetadata(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourceArchive(t, "fixture", signedArchiveBytes(t, "fixture", "0.1.0", nil, ""))
@@ -313,19 +327,14 @@ func TestUninstallRejectsInvalidAndUnknownID(t *testing.T) {
 	}
 }
 
-// TestCoreRefusalVocabularyHasOneOwner is the B11 drift detector (R2-C17):
-// each shared core refusal wording lives exactly once in the package's
-// production sources, on its named owner's declaration, so a re-spelled
-// literal at any call site reddens this pin. The physical package directory
-// holds only production sources (the tests live in tests/_go), so the scan
-// sees exactly the code the gate compiles.
-func TestCoreRefusalVocabularyHasOneOwner(t *testing.T) {
-	owners := map[string]string{
-		"plugin dir and lock file are required":   "errPluginStorageUnconfigured",
-		"plugin source fetcher is not configured": "errPluginSourceUnconfigured",
-		"invalid plugin id %q":                    "errInvalidPluginID",
-		"plugin %q is not installed":              "errPluginNotInstalled",
-	}
+// requireSingleOwnerLine scans the package's production sources and requires
+// each phrase to appear exactly once, on a line naming its owner. The
+// physical package directory holds only production sources (the tests live
+// in tests/_go), so the scan sees exactly the code the gate compiles. Include
+// the surrounding quotes in a phrase to pin an exact string literal rather
+// than prose.
+func requireSingleOwnerLine(t *testing.T, owners map[string]string) {
+	t.Helper()
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -342,22 +351,46 @@ func TestCoreRefusalVocabularyHasOneOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, line := range strings.Split(string(raw), "\n") {
-			for literal, owner := range owners {
-				if strings.Contains(line, `"`+literal+`"`) {
-					counts[literal]++
+			for phrase, owner := range owners {
+				if strings.Contains(line, phrase) {
+					counts[phrase]++
 					if strings.Contains(line, owner) {
-						ownerLine[literal] = true
+						ownerLine[phrase] = true
 					}
 				}
 			}
 		}
 	}
-	for literal, owner := range owners {
-		if counts[literal] != 1 || !ownerLine[literal] {
-			t.Errorf("refusal %q appears %d times (owner line present: %v), want exactly once on %s",
-				literal, counts[literal], ownerLine[literal], owner)
+	for phrase, owner := range owners {
+		if counts[phrase] != 1 || !ownerLine[phrase] {
+			t.Errorf("phrase %q appears %d times (owner line present: %v), want exactly once on %s",
+				phrase, counts[phrase], ownerLine[phrase], owner)
 		}
 	}
+}
+
+// TestCoreRefusalVocabularyHasOneOwner is the B11 drift detector (R2-C17):
+// each shared core refusal wording lives exactly once in the package's
+// production sources, on its named owner's declaration, so a re-spelled
+// literal at any call site reddens this pin.
+func TestCoreRefusalVocabularyHasOneOwner(t *testing.T) {
+	requireSingleOwnerLine(t, map[string]string{
+		`"plugin dir and lock file are required"`:   "errPluginStorageUnconfigured",
+		`"plugin source fetcher is not configured"`: "errPluginSourceUnconfigured",
+		`"invalid plugin id %q"`:                    "errInvalidPluginID",
+		`"plugin %q is not installed"`:              "errPluginNotInstalled",
+	})
+}
+
+// TestPostCommitCleanupHasOneOwner is the R2-C11 grep pin: both post-commit
+// cleanup sites (Uninstall and recoverArchive) call the one cleanup policy
+// owner, so the recovery failure-injection regression covers the shared
+// mechanism. A re-inlined cleanup loop reddens the pin.
+func TestPostCommitCleanupHasOneOwner(t *testing.T) {
+	requireSingleOwnerLine(t, map[string]string{
+		"removing staged file":                 "cleanupAfterCommit",
+		"removing the previous archive failed": "cleanupAfterCommit",
+	})
 }
 
 // TestConcurrentInstallSameID is the R1-13 regression: parallel installs of

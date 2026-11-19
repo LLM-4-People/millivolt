@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -351,9 +350,7 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 	}
 	// Post-commit cleanup: a failed removal is a warning, never an error for
 	// a mutation that already committed (R1-35).
-	if err := os.Remove(filepath.Join(dir, state.Previous.Archive)); err != nil {
-		logging.Printf("", "plugins: recovered %s but removing the previous archive failed: %v", name, err)
-	}
+	cleanupAfterCommit(filepath.Join(dir, state.Previous.Archive), fmt.Sprintf("plugins: recovered %s but removing the previous archive failed", name))
 	*locks = *next
 	logging.Printf("", "plugins: recovered %s from verified previous archive %s (version %s); the active archive was invalid",
 		name, state.Previous.Archive, pkg.Manifest.Version)

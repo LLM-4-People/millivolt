@@ -232,10 +232,7 @@ func Uninstall(pluginDir, lockPath, id string) error {
 	// Post-commit cleanup: the uninstall already committed, so a failed
 	// removal is a warning, never a mutation error (R1-35).
 	for _, file := range staged {
-		if err := os.Remove(file.staged); err != nil && !errors.Is(err, os.ErrNotExist) {
-			logging.Printf("", "plugins: uninstalled %s but removing staged file %s failed: %v",
-				id, filepath.Base(file.staged), err)
-		}
+		cleanupAfterCommit(file.staged, fmt.Sprintf("plugins: uninstalled %s but removing staged file %s failed", id, filepath.Base(file.staged)))
 	}
 	return nil
 }
@@ -317,6 +314,18 @@ func installFilePresent(path string) (bool, error) {
 		return false, fmt.Errorf("%q is not a regular file", path)
 	}
 	return true, nil
+}
+
+// cleanupAfterCommit owns the post-commit cleanup policy: removing a
+// leftover after the mutation already committed is best effort, and a
+// failed removal is a logged warning, never a mutation error (R1-35). A
+// missing file is already clean. The caller supplies the warning text
+// naming its mutation and leftover; Uninstall and recoverArchive share
+// this one owner, so the recovery failure-injection regression covers both.
+func cleanupAfterCommit(path, warning string) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		logging.Printf("", "%s: %v", warning, err)
+	}
 }
 
 // restoreArchive puts the pre-mutation bytes back after a failed commit, or
