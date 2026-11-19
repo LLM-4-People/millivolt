@@ -932,6 +932,50 @@ class RepositoryChecks(unittest.TestCase):
         self.assertRegex(source[start:end], r"\braw_log_capture_errors\s*\(",
                          "check() no longer runs the raw-capture detector")
 
+    @unittest.skipUnless(shutil.which("git"), "git is required for the tracked-binary probe")
+    def test_tracked_plugin_binary_detector(self):
+        # GAP8: .gitignore prevents normal adds only; a force-add tracks a
+        # producer binary silently. The fixture proves the mechanism (the
+        # force-add succeeds despite the ignore rule) and the detector
+        # reddens on it.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = check.git_environment()
+            subprocess.run(["git", "-c", "init.defaultBranch=check", "init", "--quiet", str(root)],
+                           env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(check.tracked_plugin_binary_errors(root), [])
+            (root / ".gitignore").write_text("*.wasm\n*.mvplugin\n", encoding="utf-8")
+            (root / "module.wasm").write_bytes(b"\0asm")
+            (root / "demo.mvplugin").write_bytes(b"PK")
+            subprocess.run(["git", "-C", str(root), "add", ".gitignore"],
+                           env=env, capture_output=True, check=True)
+            forced = subprocess.run(["git", "-C", str(root), "add", "-f", "module.wasm"],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(forced.returncode, 0, "the force-add mechanism changed")
+            self.assertEqual(check.tracked_plugin_binary_errors(root),
+                             ["module.wasm: tracked plugin binary - producer output is never source"])
+        # Outside a checkout there is no index: the probe answers clean.
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertEqual(check.tracked_plugin_binary_errors(Path(temp)), [])
+
+    def test_plugin_binary_ignore_probes_cover_every_demo(self):
+        # GAP8: the ignore probes were asymmetric (one demo listed). Derive
+        # the expected probes from every tracked declaration so a new demo
+        # module cannot hide its binaries from the publication check.
+        declarations = sorted((check.ROOT / "demo-plugins").glob("*/plugin.json"))
+        self.assertTrue(declarations, "no demo declarations discovered")
+        for declaration in declarations:
+            demo = declaration.parent.name
+            document = json.loads(declaration.read_text(encoding="utf-8"))
+            for name in (f"demo-plugins/{demo}/module.wasm",
+                         f"demo-plugins/{demo}/{document['id']}.mvplugin"):
+                with self.subTest(name=name):
+                    self.assertIn(name, check.IGNORED_PATHS)
+
+    @unittest.skipUnless(shutil.which("git"), "git is required for the tracked listing")
+    def test_real_tree_tracks_no_plugin_binary(self):
+        self.assertEqual(check.tracked_plugin_binary_errors(check.ROOT), [])
+
 
 class PublishedContracts(unittest.TestCase):
     """Pin hand-written publication and access summaries to their owners."""

@@ -14,7 +14,7 @@ from .support import (ROOT,
                        palette_mirror_errors, raw_log_capture_errors,
                        removed_vocabulary_errors, site_palette_errors, source_inventory,
                        spark_height_mirror_errors, static_pairs, tap_target_errors,
-                       test_layout_errors, vendor_notice_errors)
+                       test_layout_errors, tracked_plugin_binary_errors, vendor_notice_errors)
 
 IGNORED_PATHS = (
     "AGENTS.md", "agents.md", "internal/AGENTS.md",
@@ -30,6 +30,8 @@ IGNORED_PATHS = (
     # Plugin binaries are producer output (cmd/pluginpkg), never source.
     "demo-plugins/dashboard-focus/module.wasm",
     "demo-plugins/dashboard-focus/dashboard-focus.mvplugin",
+    "demo-plugins/opencode-usage-limits/module.wasm",
+    "demo-plugins/opencode-usage-limits/opencode-usage-limits.mvplugin",
 )
 PUBLIC_PATHS = (
     "proxy.example.yaml", "cmd/proxy/main.go", "cmd/stress/main.go",
@@ -237,7 +239,8 @@ def check(root):
             + palette_mirror_errors(pairs)
             + site_palette_errors(pairs)
             + artifact_gzip_choke_point_errors(gzip_pairs)
-            + raw_log_capture_errors(log_pairs))
+            + raw_log_capture_errors(log_pairs)
+            + tracked_plugin_binary_errors(root))
 
 
 def main():
@@ -251,7 +254,8 @@ def main():
           "typography, dead stylesheet classes, coarse-pointer tap targets, "
           "duplicated helpers, retired vocabulary, vendored-notice versions, "
           "template comments, spark height mirror, static palette mirror, site palette "
-          "ownership, artifact gzip choke point, test log capture ownership")
+          "ownership, artifact gzip choke point, test log capture ownership, "
+          "tracked plugin binaries")
 
 
 if __name__ == "__main__":

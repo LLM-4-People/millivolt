@@ -1013,3 +1013,24 @@ def raw_log_capture_errors(pairs):
             errors.append(f"{name}:{line}: raw log.SetOutput - test log capture must cross "
                           f"{LOG_CAPTURE_OWNER}.Capture, the one synchronized sink owner")
     return sorted(set(errors))
+
+
+PLUGIN_BINARY_SUFFIXES = ('.wasm', '.mvplugin')
+
+
+def tracked_plugin_binary_errors(root):
+    """Plugin binaries are producer output (cmd/pluginpkg), never source.
+    .gitignore keeps them out of normal adds, but a force-add tracks one
+    silently; the tracked listing is the only place a force-added binary
+    shows. Outside a Git checkout there is no index and nothing tracked, so
+    the probe answers clean."""
+    env = git_environment()
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"],
+        env=env, capture_output=True, text=True,
+    )
+    if result.returncode:
+        return []
+    return [f"{name}: tracked plugin binary - producer output is never source"
+            for name in sorted(filter(None, result.stdout.split("\0")))
+            if name.endswith(PLUGIN_BINARY_SUFFIXES)]
