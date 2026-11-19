@@ -195,6 +195,40 @@ module.exports = async function pluginsMutations(H) {
     sw.close();
   }
 
+  // ---- verify/pin receipts agree the module count (n=1 and n=2, never undefined) ----
+  {
+    const okModule = { file: 'example-plugin.mvplugin', id: 'example-plugin', ok: true };
+    const badModule = { file: 'second-plugin.mvplugin', id: 'second-plugin', ok: false };
+    let verifyReport = { ok: true, modules: [okModule, { ...okModule, file: 'second-plugin.mvplugin', id: 'second-plugin' }] };
+    let pinReport = { pinned: ['example-plugin.mvplugin', 'second-plugin.mvplugin'] };
+    const state = { reports: { '/admin/plugins': body => body.action === 'verify' ? verifyReport : pinReport } };
+    const { sw, sd } = await ready(H, state);
+    const status = () => sd.getElementById('plugin-status').textContent;
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-operator="plugin-verify"]').click();
+      await settleUntil(() => status().includes('Verified 2'));
+      check('the verify receipt names two modules, never undefined',
+        status().includes('Verified 2 modules: all ok') && !status().includes('undefined'));
+      verifyReport = { ok: false, modules: [okModule, badModule] };
+      sd.querySelector('[data-operator="plugin-verify"]').click();
+      await settleUntil(() => status().includes('failed'));
+      check('the failed verify receipt names two modules and the failure, never undefined',
+        status().includes('Verified 2 modules: 1 failed (second-plugin.mvplugin)') && !status().includes('undefined'));
+      verifyReport = { ok: false, modules: [badModule] };
+      sd.querySelector('[data-operator="plugin-verify"]').click();
+      await settleUntil(() => status().includes('Verified 1'));
+      check('the single-module failed verify receipt stays singular, never undefined',
+        status().includes('Verified 1 module: 1 failed (second-plugin.mvplugin)') && !status().includes('undefined'));
+      sd.querySelector('[data-operator="plugin-pin"]').click();
+      await settleUntil(() => status().includes('Pinned 2'));
+      check('the pin receipt names two modules, never undefined',
+        status().includes('Pinned 2 modules') && !status().includes('undefined'));
+    } finally { sw.ocConfirm = originalConfirm; }
+    sw.close();
+  }
+
   // ---- revision gating: a stale document is rejected, a current one applies ----
   {
     const { sw, sd, state } = await ready(H, {});

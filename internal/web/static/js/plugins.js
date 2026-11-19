@@ -421,8 +421,8 @@ async function pluginVerify() {
   await pluginMutate({ action: 'verify' }, report => {
     const failed = report.modules.filter(m => !m.ok);
     const message = report.ok
-      ? 'Verified ' + report.modules.length + ' ' + agree(report.modules.length, 'module') + ': all ok'
-      : 'Verified ' + report.modules.length + ' ' + agree(report.modules.length, 'module') + ': ' + failed.length + ' failed (' + failed.map(m => String(m.file)).join(', ') + ')';
+      ? 'Verified ' + countPhrase(report.modules.length, 'module') + ': all ok'
+      : 'Verified ' + countPhrase(report.modules.length, 'module') + ': ' + failed.length + ' failed (' + failed.map(m => String(m.file)).join(', ') + ')';
     pluginReceipt(message, false);
   }, { valid: pluginVerifyValid, fail: 'could not verify the plugins' });
 }
@@ -435,7 +435,7 @@ async function pluginPin() {
   });
   if (!ok) return;
   await pluginMutate({ action: 'pin' }, report => {
-    pluginReceipt('Pinned ' + report.pinned.length + ' ' + agree(report.pinned.length, 'module'), true);
+    pluginReceipt('Pinned ' + countPhrase(report.pinned.length, 'module'), true);
   }, { valid: pluginPinValid, fail: 'could not pin the plugins' });
 }
 
