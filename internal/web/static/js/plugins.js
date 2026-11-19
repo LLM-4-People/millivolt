@@ -316,14 +316,30 @@ const pluginVerifyValid = st => !!st && typeof st.ok === 'boolean' && Array.isAr
 const pluginPinValid = st => !!st && Array.isArray(st.pinned);
 const pluginCheckValid = st => !!st && Array.isArray(st.candidates);
 
+// pluginBusyFocus carries the focused control's identity across the busy gate's
+// disable -> enable cycle. Chromium asynchronously blurs a focused control when
+// it becomes disabled and never refocuses it on re-enable, so the identity is
+// captured before the toggle and restored once the controls settle enabled. The
+// render gate's capture cannot cover this: by the time a region rebuilds, focus
+// is already on BODY. A null capture (focus outside the pane) never clears a
+// pending identity, and restoreFocus only acts from BODY, so focus the operator
+// moved elsewhere is never stolen.
+let pluginBusyFocus = null;
+
 // syncPluginControls reflects the shared busy gate and the config-driven
 // availability on every management control without rebuilding the pane, so a
 // mutation in flight disables the controls and a draft form keeps its values.
+// It is also the one owner of the busy-gate focus preservation: capture the
+// focused control's identity before the disabled toggle, restore it after the
+// controls re-enable - for success and rejection alike, across pluginMutate's
+// two calls.
 function syncPluginControls() {
   const busy = operatorState.plugins.busy;
   const cfg = (pluginDoc && pluginDoc.config) || {};
   const pane = $('view-plugins');
   if (pane) pane.setAttribute('aria-busy', String(busy));
+  const focused = captureFocus(pane, plugFocusKey);
+  if (focused) pluginBusyFocus = focused;
   document.querySelectorAll('#view-plugins [data-operator]').forEach(btn => {
     const action = btn.dataset.operator;
     let unavailable = false;
@@ -333,6 +349,14 @@ function syncPluginControls() {
     else if (action === 'plugin-pin') unavailable = !cfg.lock_file;
     btn.disabled = busy || unavailable;
   });
+  if (!busy) {
+    const token = pluginBusyFocus;
+    pluginBusyFocus = null;
+    // restoreFocus moves focus only from BODY to a connected control, and a
+    // still-disabled (config-unavailable) control refuses focus, so the restore
+    // honors the connected-and-enabled rule without a parallel lookup.
+    restoreFocus(token);
+  }
 }
 
 // pluginReceipt renders the last mutation result and its restart truth on the

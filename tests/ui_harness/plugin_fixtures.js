@@ -89,4 +89,17 @@ async function pluginPage(H, state = {}) {
   return { dom, sw, sd, state };
 }
 
-module.exports = { neutralModule, pluginDocFixture, installPluginStub, pluginPage };
+// pluginControlsReady boots an isolated page, selects the Plugins view and
+// waits for the module region: the shared starting point for the sections that
+// drive the real management controls (mutations and busy-gate focus).
+async function pluginControlsReady(H, state = {}) {
+  const page = await pluginPage(H, state);
+  page.sw.setDashView('plugins');
+  await H.settleUntil(() => !page.sd.getElementById('view-plugins').hidden && page.sd.querySelector('.plug-module'));
+  return page;
+}
+
+// postsTo reads the recorded POSTs for one route out of the stub's request log.
+const postsTo = (state, route) => state.requests.filter(r => r.route === route && r.method === 'POST');
+
+module.exports = { neutralModule, pluginDocFixture, installPluginStub, pluginPage, pluginControlsReady, postsTo };

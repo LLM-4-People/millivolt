@@ -3,17 +3,9 @@
 // confirmations, the update capability allowance, revision gating, post-state
 // rendering and the restart badge. fetch is mocked; ocConfirm is stubbed per
 // scenario exactly as the delegated-actions section does.
-const { pluginPage, pluginDocFixture, neutralModule } = require('../plugin_fixtures');
+const { pluginDocFixture, neutralModule, pluginControlsReady, postsTo } = require('../plugin_fixtures');
 
 const installReport = { id: 'example-plugin', version: '1.1.0', archive: 'example-plugin.mvplugin', archive_sha256: 'a'.repeat(64), signature: 'sig', pin: 'pin', restart_required: true };
-
-async function ready(H, state) {
-  const page = await pluginPage(H, state);
-  page.sw.setDashView('plugins');
-  await H.settleUntil(() => !page.sd.getElementById('view-plugins').hidden && page.sd.querySelector('.plug-module'));
-  return page;
-}
-const postsTo = (state, route) => state.requests.filter(r => r.route === route && r.method === 'POST');
 
 module.exports = async function pluginsMutations(H) {
   const { check, settleUntil, sleep } = H;
@@ -21,7 +13,7 @@ module.exports = async function pluginsMutations(H) {
   // ---- install from source: payload, receipt, restart badge, post-state ----
   {
     const state = { reports: { '/admin/plugins/install': installReport } };
-    const { sw, sd } = await ready(H, state);
+    const { sw, sd } = await pluginControlsReady(H, state);
     sd.getElementById('plugin-source').value = 'github:owner/repo@v1.1.0';
     sd.querySelector('[data-operator="plugin-install-source"]').click();
     await settleUntil(() => postsTo(state, '/admin/plugins/install').length === 1);
@@ -42,7 +34,7 @@ module.exports = async function pluginsMutations(H) {
   // ---- inbox scan: action payload and counted receipt ----
   {
     const state = { reports: { '/admin/plugins/install': { scanned: 2, installed: [installReport], failed: [{ file: 'bad.mvplugin', error: 'invalid filename' }], restart_required: true } } };
-    const { sw, sd } = await ready(H, state);
+    const { sw, sd } = await pluginControlsReady(H, state);
     sd.querySelector('[data-operator="plugin-inbox"]').click();
     await settleUntil(() => postsTo(state, '/admin/plugins/install').length === 1);
     check('inbox scan posts the install_inbox action',
@@ -57,7 +49,7 @@ module.exports = async function pluginsMutations(H) {
   // ---- multipart upload: a real file part ----
   {
     const state = { reports: { '/admin/plugins/install': installReport } };
-    const { sw, sd } = await ready(H, state);
+    const { sw, sd } = await pluginControlsReady(H, state);
     const input = sd.getElementById('plugin-file');
     const file = new sw.File(['package-bytes'], 'example.mvplugin', { type: 'application/octet-stream' });
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
@@ -75,7 +67,7 @@ module.exports = async function pluginsMutations(H) {
     let release;
     const hold = new Promise(r => { release = r; });
     const state = { hold, reports: { '/admin/plugins/rollback': { id: 'example-plugin', version: '1.0.0', restart_required: true } } };
-    const { sw, sd } = await ready(H, state);
+    const { sw, sd } = await pluginControlsReady(H, state);
     const originalConfirm = sw.ocConfirm;
     sw.ocConfirm = () => Promise.resolve(true);
     try {
@@ -109,7 +101,7 @@ module.exports = async function pluginsMutations(H) {
       { action: 'plugin-uninstall', route: '/admin/plugins/uninstall', report: { id: 'example-plugin', restart_required: true }, receipt: 'Uninstalled example-plugin' },
     ]) {
       const state = { reports: { [spec.route]: spec.report } };
-      const { sw, sd } = await ready(H, state);
+      const { sw, sd } = await pluginControlsReady(H, state);
       const originalConfirm = sw.ocConfirm;
       let asked = null;
       sw.ocConfirm = opts => { asked = opts; return Promise.resolve(false); };
@@ -138,7 +130,7 @@ module.exports = async function pluginsMutations(H) {
       '/admin/plugins/updates/check': { candidates: [candidate] },
       '/admin/plugins/update': { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', capability_changes: { added: ['http:fetch'] }, restart_required: true },
     } };
-    const { sw, sd } = await ready(H, state);
+    const { sw, sd } = await pluginControlsReady(H, state);
     sd.querySelector('[data-operator="plugin-check"]').click();
     await settleUntil(() => sd.querySelector('[data-operator="plugin-update"]'));
     check('the update check is a GET naming the module and renders the candidate',
@@ -173,7 +165,7 @@ module.exports = async function pluginsMutations(H) {
     const state = { reports: { '/admin/plugins': body => body.action === 'verify'
       ? { ok: true, modules: [{ file: 'example-plugin.mvplugin', id: 'example-plugin', ok: true }] }
       : { pinned: ['example-plugin.mvplugin'] } } };
-    const { sw, sd } = await ready(H, state);
+    const { sw, sd } = await pluginControlsReady(H, state);
     sd.querySelector('[data-operator="plugin-verify"]').click();
     await settleUntil(() => postsTo(state, '/admin/plugins').length === 1);
     check('verify posts the global verify action',
@@ -202,7 +194,7 @@ module.exports = async function pluginsMutations(H) {
     let verifyReport = { ok: true, modules: [okModule, { ...okModule, file: 'second-plugin.mvplugin', id: 'second-plugin' }] };
     let pinReport = { pinned: ['example-plugin.mvplugin', 'second-plugin.mvplugin'] };
     const state = { reports: { '/admin/plugins': body => body.action === 'verify' ? verifyReport : pinReport } };
-    const { sw, sd } = await ready(H, state);
+    const { sw, sd } = await pluginControlsReady(H, state);
     const status = () => sd.getElementById('plugin-status').textContent;
     const originalConfirm = sw.ocConfirm;
     sw.ocConfirm = () => Promise.resolve(true);
@@ -231,7 +223,7 @@ module.exports = async function pluginsMutations(H) {
 
   // ---- revision gating: a stale document is rejected, a current one applies ----
   {
-    const { sw, sd, state } = await ready(H, {});
+    const { sw, sd, state } = await pluginControlsReady(H, {});
     const revision = sw.eval('operatorState.plugins.revision');
     const stale = pluginDocFixture({ status: { modules: [neutralModule('stale-plugin')] } });
     sw.applyPluginState(stale, revision - 1);

@@ -1,0 +1,214 @@
+// Plugins busy-gate focus preservation. Chromium asynchronously blurs a focused
+// control when it becomes disabled and never refocuses it when it re-enables
+// (live proof: focus -> disabled=true -> 60ms -> BODY; re-enable stays BODY), so
+// every plugin mutation used to strand keyboard focus on BODY. jsdom does not
+// implement that blur (probed on the installed jsdom: focus survives
+// disabled=true), so this section installs a faithful emulation on its isolated
+// pages: a focused control that becomes disabled is blurred to BODY in a later
+// task, while it is still disabled. Mutation responses are held across a
+// macrotask so the blur lands mid-flight exactly as with a real network round
+// trip. The contract under test: syncPluginControls captures the focused
+// control's stable identity before toggling and restores it once the controls
+// settle enabled - success and rejection, dialog and non-dialog - while the
+// cancel path, an unchanged tick and focus the operator moved elsewhere stay
+// intact.
+const { pluginDocFixture, neutralModule, pluginControlsReady, postsTo } = require('../plugin_fixtures');
+
+// emulateBusyBlur reproduces Chromium's async focus-update step for the disable
+// transition: when the focused control becomes disabled, focus falls to BODY in
+// a later task. jsdom's blur() is a no-op on a disabled control (probed), so the
+// shim moves focus through a transient enabled control and removes it; jsdom
+// then falls back to BODY, the same observable state Chromium's focus fixup
+// produces. It never touches an enabled control and never steals focus, so it
+// cannot mask the restoration under test.
+function emulateBusyBlur(sw, sd) {
+  const pane = sd.getElementById('view-plugins');
+  const observer = new sw.MutationObserver(records => {
+    for (const record of records) {
+      const el = record.target;
+      if (el.disabled && sd.activeElement === el) {
+        setTimeout(() => {
+          if (!el.isConnected || !el.disabled || sd.activeElement !== el) return;
+          const transient = sd.createElement('button');
+          sd.body.appendChild(transient);
+          transient.focus();
+          transient.remove();
+        }, 0);
+      }
+    }
+  });
+  observer.observe(pane, { subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  return observer;
+}
+
+// heldMutation keeps every plugin management response open until release(), so
+// the busy window spans real tasks like a live round trip.
+function heldMutation() {
+  let release;
+  const hold = new Promise(r => { release = r; });
+  return { hold, release };
+}
+
+module.exports = async function pluginsFocus(H) {
+  const { check, settleUntil, sleep } = H;
+
+  // ---- global verify success: focus returns to the keyed global trigger ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins': { ok: true, modules: [
+      { file: 'example-plugin.mvplugin', id: 'example-plugin', ok: true },
+      { file: 'second-plugin.mvplugin', id: 'second-plugin', ok: true },
+    ] } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-operator="plugin-verify"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      check('the busy gate disables the focused global verify trigger', trigger.disabled === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      check('the disable blurs the focused trigger to BODY while the mutation is in flight',
+        sd.activeElement === sd.body);
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false &&
+        sd.getElementById('plugin-status').textContent.includes('Verified'));
+      check('focus returns to the global verify trigger after a successful mutation',
+        sd.activeElement === trigger);
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- global verify 400: focus returns after a rejection too ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, fail: { route: '/admin/plugins', status: 400, error: 'verification refused' } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-operator="plugin-verify"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false);
+      check('focus returns to the global verify trigger after a 400 rejection',
+        sd.activeElement === trigger);
+      check('the rejection is still surfaced to the operator',
+        sd.getElementById('toast').textContent.includes('verification refused'));
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- module action, non-dialog: focus returns to the keyed module button ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins/updates/check': { candidates: [] } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-focus-key="check-example-plugin"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      release();
+      await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('No newer verified release'));
+      check('focus returns to the module action after a successful non-dialog mutation',
+        sd.activeElement && sd.activeElement !== sd.body &&
+        sd.activeElement.dataset.focusKey === 'check-example-plugin' && sd.activeElement.disabled === false);
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- module action through the real confirmation dialog: the dialog close
+  // restores the trigger, the busy gate blurs it, and the post-state rebuild
+  // replaces it; focus must land on the keyed replacement, never BODY ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins/rollback': { id: 'example-plugin', version: '0.9.0', restart_required: true } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-focus-key="rollback-example-plugin"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => { const dlg = sd.getElementById('oc-confirm-dialog'); return dlg && !dlg.hidden; });
+      const dialog = sd.getElementById('oc-confirm-dialog');
+      check('the destructive confirmation takes focus into the dialog', dialog.contains(sd.activeElement));
+      dialog.querySelector('[data-oc-confirm="ok"]').click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      check('the confirmed dialog mutation blurs the restored trigger while busy',
+        sd.activeElement === sd.body);
+      state.doc = pluginDocFixture({ status: { modules: [neutralModule('example-plugin', { version: '0.9.0' })] } });
+      release();
+      await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Rolled back'));
+      await settleUntil(() => { const v = sd.querySelector('#plugin-modules .plug-module .plug-ver'); return v && v.textContent === 'v0.9.0'; });
+      const back = sd.activeElement;
+      check('focus lands on the keyed rollback replacement after the post-state rebuild',
+        back && back !== sd.body && back !== trigger && back.dataset.focusKey === 'rollback-example-plugin');
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- cancel guard: the dialog close still restores focus, nothing posts ----
+  {
+    const state = { reports: { '/admin/plugins/rollback': { id: 'example-plugin', version: '0.9.0', restart_required: true } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-focus-key="rollback-example-plugin"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => { const dlg = sd.getElementById('oc-confirm-dialog'); return dlg && !dlg.hidden; });
+      sd.getElementById('oc-confirm-dialog').querySelector('[data-oc-confirm="cancel"]').click();
+      await settleUntil(() => { const dlg = sd.getElementById('oc-confirm-dialog'); return !dlg || dlg.hidden; });
+      check('cancelling the confirmation posts nothing and never busy-gates',
+        postsTo(state, '/admin/plugins/rollback').length === 0 && sw.eval('operatorState.plugins.busy') === false);
+      check('cancelling the confirmation still returns focus to the trigger',
+        sd.activeElement === trigger && trigger.disabled === false);
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- unchanged tick guard: no disabled toggle, no blur, focus intact ----
+  {
+    const { sw, sd } = await pluginControlsReady(H, {});
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-focus-key="check-example-plugin"]');
+      trigger.focus();
+      const moduleNode = sd.querySelector('#plugin-modules .plug-module');
+      await sw.fetchBootstrap('full');
+      await sleep(30);
+      check('an unchanged tick keeps focus on the module action',
+        sd.activeElement === trigger && sd.querySelector('#plugin-modules .plug-module') === moduleNode);
+      const global = sd.querySelector('[data-operator="plugin-verify"]');
+      global.focus();
+      await sw.fetchBootstrap('full');
+      await sleep(30);
+      check('an unchanged tick keeps focus on the global verify trigger', sd.activeElement === global);
+    } finally { observer.disconnect(); sw.close(); }
+  }
+
+  // ---- never steal: focus the operator moved during the mutation stays ----
+  {
+    const { hold, release } = heldMutation();
+    const state = { hold, reports: { '/admin/plugins': { ok: true, modules: [
+      { file: 'example-plugin.mvplugin', id: 'example-plugin', ok: true },
+    ] } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const observer = emulateBusyBlur(sw, sd);
+    try {
+      const trigger = sd.querySelector('[data-operator="plugin-verify"]');
+      trigger.focus();
+      trigger.click();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+      await settleUntil(() => sd.activeElement === sd.body);
+      const input = sd.getElementById('plugin-source');
+      input.focus();
+      release();
+      await settleUntil(() => sw.eval('operatorState.plugins.busy') === false &&
+        sd.getElementById('plugin-status').textContent.includes('Verified'));
+      check('focus the operator moved during the mutation is never stolen back',
+        sd.activeElement === input);
+    } finally { observer.disconnect(); sw.close(); }
+  }
+};
