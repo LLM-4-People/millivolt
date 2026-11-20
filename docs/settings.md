@@ -1057,7 +1057,9 @@ Scoped plugin credentials · `string`
 
 Default `""` · Accepted <= 4096 · Restart required
 
-Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. Restart required.
+Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. The credentials file must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries, so a credentials file resolving inside either can be planted or flipped by a guest to grant attacker-chosen credentials, and is refused at load, naming both keys.
+
+Place it beside the operator config (for example /config/credentials.json). Restart required.
 
 #### `plugin_trust_file`
 
@@ -1065,7 +1067,9 @@ Trusted plugin signers · `string`
 
 Default `""` · Accepted <= 4096 · Restart required
 
-Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests and rule packs; when set, every plugin manifest and every rule pack must carry a valid signer and signature, and a configured file with zero keys is a misconfiguration that fails boot. Restart required.
+Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests and rule packs; when set, every plugin manifest and every rule pack must carry a valid signer and signature, and a configured file with zero keys is a misconfiguration that fails boot.
+
+The trust file must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries, so a trust file resolving inside either can be planted or flipped by a guest to admit attacker-signed plugins, and is refused at load, naming both keys. Place it beside the operator config (for example /config/trust.json). Restart required.
 
 #### `plugin_lock_file`
 

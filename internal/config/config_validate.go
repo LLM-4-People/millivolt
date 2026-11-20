@@ -780,9 +780,10 @@ func validateClientErrorClass(c *Config) error {
 // Every path field is checked independently against the one rule-pack path
 // cap and names its own key: a nested or shared check would let an over-long
 // lock or inbox path load cleanly and fail later at boot, misattributed. The
-// lock placement gate then denies a lock that resolves into a plugin
-// directory, the one attacker-writable placement the follow-commit contract
-// cannot safely serve. The allowlist is the fetch boundary for guest outbound
+// placement gate then denies a trust, credentials or lock file that resolves
+// into a plugin directory, the one attacker-writable placement the
+// follow-commit contract and the boot trust reads cannot safely serve. The
+// allowlist is the fetch boundary for guest outbound
 // requests, so its shape is denied at load, never clamped: an entry is an
 // exact host or host:port with no scheme, userinfo, path, query, fragment or
 // whitespace.
@@ -801,7 +802,7 @@ func validatePlugins(c *Config) error {
 			return fmt.Errorf("%s: path must be at most %d bytes", path.key, RulePackMaxPathLen)
 		}
 	}
-	if err := validatePluginLockPlacement(c); err != nil {
+	if err := validatePluginFilePlacement(c); err != nil {
 		return err
 	}
 	if len(c.PluginHTTPAllowHosts) > PluginHTTPAllowHostsMax {
@@ -816,24 +817,35 @@ func validatePlugins(c *Config) error {
 	return nil
 }
 
-// validatePluginLockPlacement denies a plugin_lock_file whose real path or any
-// traversed physical prefix lies inside plugin_dir or plugin_inbox_dir,
-// fail-closed naming both keys. Those directories hold attacker-writable guest
-// entries under the R3-C1 local-write threat model, while Locks.Save commits
-// through atomicfile.WriteFile's follow contract (a deployment symlink is
-// legitimate for an operator-trusted path). A co-located lock entry is
-// therefore a plantable symlink-overwrite channel: a link flipped to an outside
-// victim before Save renames the lock document over it, and a failed Save
-// embeds the attacker-chosen target raw in the boot error (R4-C1). The gate
-// closes the product-documented co-location channel at load; a lock in any
-// other attacker-writable directory outside product knowledge stays operator
-// responsibility.
+// validatePluginFilePlacement is the one placement owner for every plugin
+// security file: plugin_lock_file, plugin_trust_file and plugin_credentials_file.
+// It denies a file whose real path or any traversed physical prefix lies inside
+// plugin_dir or plugin_inbox_dir, fail-closed naming the offending file key and
+// the protected directory key. Those directories hold attacker-writable guest
+// entries under the R3-C1 local-write threat model. The lock commits through
+// atomicfile.WriteFile's follow contract (a deployment symlink is legitimate for
+// an operator-trusted path), so a co-located lock entry is a plantable
+// symlink-overwrite channel: a link flipped to an outside victim before Save
+// renames the lock document over it, and a failed Save embeds the attacker-chosen
+// target raw in the boot error (R4-C1). The trust and credentials files select
+// the signers and credential digests the process accepts at boot; a co-located
+// entry lets a guest replace the document or plant/flip a link to admit
+// attacker-signed plugins or attacker-chosen credentials (H1). The gate closes
+// the product-documented co-location channel at load for all three; a security
+// file in any other attacker-writable directory outside product knowledge stays
+// operator responsibility.
+//
+// plugin_inbox_dir is protected exactly like plugin_dir: it receives untrusted
+// .mvplugin drops by design, so its entries are attacker-writable and a security
+// file whose resolution reads the inbox is plantable or flippable there too. An
+// empty file key skips (disabled); with no security file configured, or with no
+// protected directory, there is nothing to contain and no directory is resolved.
 //
 // Resolution mirrors the kernel through the shared physpath owner: the RAW
 // spelling is walked component by component, never lexically cleaned first, so
 // a ".." after a symlink component steps to the link target's physical parent
-// and an intermediate link component cannot smuggle the lock inside (V4-1). The
-// literal entry location is checked even when the lock is a link pointing out,
+// and an intermediate link component cannot smuggle the file inside (V4-1). The
+// literal entry location is checked even when the file is a link pointing out,
 // and a link resolving into a plugin directory is refused too - including a
 // dangling leaf whose destination does not exist yet and any in-dir hop of the
 // leaf's link chain, which an attacker can plant or flip (V4-2). Containment
@@ -842,39 +854,59 @@ func validatePlugins(c *Config) error {
 // component inside a plugin directory is attacker-flippable regardless of the
 // final target, so a resolution that reads one is refused (V4F-1). Only
 // entirely-outside resolutions are accepted. A non-existent component is
-// appended literally so a lock before its first commit still resolves. Plugin
+// appended literally so a file before its first commit still resolves. Each
+// protected directory is resolved once and shared by every file key. Plugin
 // keys are boot-bound, so this runs at load validation.
-func validatePluginLockPlacement(c *Config) error {
-	if c.PluginLockFile == "" || (c.PluginDir == "" && c.PluginInboxDir == "") {
+func validatePluginFilePlacement(c *Config) error {
+	// With no security file configured there is nothing to contain, so the gate
+	// skips without resolving any directory: a plugin_dir or plugin_inbox_dir
+	// configured on its own (for example at the path cap) must load cleanly and
+	// never trigger a resolution it does not need.
+	if c.PluginLockFile == "" && c.PluginTrustFile == "" && c.PluginCredentialsFile == "" {
 		return nil
 	}
-	lock, err := physpath.Resolve(c.PluginLockFile)
-	if err != nil {
-		return fmt.Errorf("plugin_lock_file: %w", err)
+	if c.PluginDir == "" && c.PluginInboxDir == "" {
+		return nil
 	}
-	// The literal entry, the fully resolved target, and every physical location
-	// the resolution traverses are each a location an attacker can plant or
-	// flip when it lies inside a plugin directory, so the gate refuses all of
-	// them.
-	lockLocations := append([]string{lock.Literal, lock.Resolved}, lock.Traversed...)
-	for _, dir := range [...]struct {
-		key   string
-		value string
-	}{
+	// Resolve each protected directory once; every security file is contained
+	// against the same physical directories.
+	var dirs []struct{ key, value, resolved string }
+	for _, dir := range [...]struct{ key, value string }{
 		{"plugin_dir", c.PluginDir},
 		{"plugin_inbox_dir", c.PluginInboxDir},
 	} {
 		if dir.value == "" {
 			continue
 		}
-		dirReal, err := physpath.ResolveTarget(dir.value)
+		resolved, err := physpath.ResolveTarget(dir.value)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dir.key, err)
 		}
-		for _, loc := range lockLocations {
-			if pathInside(loc, dirReal) {
-				return fmt.Errorf("plugin_lock_file: %q must not resolve inside or traverse %s (%q): the plugin directories hold attacker-writable entries, so a lock whose resolution reads them is a plantable symlink-overwrite channel; place the lock outside them, for example beside plugin_trust_file",
-					c.PluginLockFile, dir.key, dir.value)
+		dirs = append(dirs, struct{ key, value, resolved string }{dir.key, dir.value, resolved})
+	}
+	for _, file := range [...]struct{ key, value string }{
+		{"plugin_lock_file", c.PluginLockFile},
+		{"plugin_trust_file", c.PluginTrustFile},
+		{"plugin_credentials_file", c.PluginCredentialsFile},
+	} {
+		if file.value == "" {
+			continue
+		}
+		res, err := physpath.Resolve(file.value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file.key, err)
+		}
+		// The literal entry, the fully resolved target, and every physical
+		// location the resolution traverses are each a location an attacker can
+		// plant or flip when it lies inside a plugin directory, so the gate
+		// refuses all of them.
+		locations := append([]string{res.Literal, res.Resolved}, res.Traversed...)
+		for _, dir := range dirs {
+			for _, loc := range locations {
+				if pathInside(loc, dir.resolved) {
+					return fmt.Errorf("%s: %q must not resolve inside or traverse %s (%q): the plugin directories hold attacker-writable entries, so a plugin security file whose resolution reads them can be planted or flipped by a guest; place it outside them, beside the operator config",
+						file.key, file.value, dir.key, dir.value)
+				}
 			}
 		}
 	}

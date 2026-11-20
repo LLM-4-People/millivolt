@@ -626,19 +626,25 @@ type Config struct {
 	PluginDir string `yaml:"plugin_dir" json:"plugin_dir"`
 	// PluginCredentialsFile is an optional JSON file of hashed, scoped plugin
 	// credentials. Raw tokens are never stored here, and the file is separate
-	// from proxy.yaml. Empty disables scoped credentials. Restart required:
-	// the gate is built at boot.
+	// from proxy.yaml. Empty disables scoped credentials. It must live outside
+	// PluginDir and PluginInboxDir: those directories hold attacker-writable
+	// plugin entries, so validatePluginFilePlacement refuses a credentials file
+	// resolving inside either at load (H1). Restart required: the gate is built
+	// at boot.
 	PluginCredentialsFile string `yaml:"plugin_credentials_file" json:"plugin_credentials_file"`
 	// PluginTrustFile is an optional JSON file of trusted Ed25519 verifiers
 	// keyed by signer id. Empty is development mode: unsigned manifests may
-	// load. Restart required.
+	// load. It must live outside PluginDir and PluginInboxDir: those directories
+	// hold attacker-writable plugin entries, so validatePluginFilePlacement
+	// refuses a trust file resolving inside either at load (H1). Restart
+	// required.
 	PluginTrustFile string `yaml:"plugin_trust_file" json:"plugin_trust_file"`
 	// PluginLockFile is an optional JSON file pinning module filenames to
 	// SHA-256 digests. Empty means unpinned. A pinned module with a changed
 	// digest fails boot until the operator refreshes the pins. The lock must
 	// live outside PluginDir and PluginInboxDir: those directories hold
 	// attacker-writable plugin entries while the lock commit follows
-	// deployment symlinks, so validatePluginLockPlacement refuses a lock
+	// deployment symlinks, so validatePluginFilePlacement refuses a lock
 	// resolving inside either at load (R4-C1). Restart required for pin
 	// changes to load.
 	PluginLockFile string `yaml:"plugin_lock_file" json:"plugin_lock_file"`

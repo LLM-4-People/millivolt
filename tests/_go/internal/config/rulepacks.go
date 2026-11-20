@@ -32,6 +32,16 @@ func enabledBase(dir string) *Config {
 	return c
 }
 
+// trustPathOutside returns a trust file path in its own directory, outside the
+// plugin directory: the placement gate refuses a trust file co-located with
+// attacker-writable plugin entries (H1). These pack fixtures only need the path
+// configured (the stub verifier or the nil-verifier refusal owns the verdict),
+// so the file itself need not exist.
+func trustPathOutside(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "trust.json")
+}
+
 func TestRulePacksMergeAllowedKeysInFileOrder(t *testing.T) {
 	dir := t.TempDir()
 	writePack(t, dir, "b-rules.yaml", "model_rules:\n  - mode: lower\nrequest_overrides:\n  - client: pack-client\n    headers:\n      X-Pack: yes\n")
@@ -449,7 +459,7 @@ func TestRulePacksTrustConfiguredRequiresVerifier(t *testing.T) {
 	dir := t.TempDir()
 	writePack(t, dir, "pack.yaml", "model_rules:\n  - mode: lower\n")
 	base := enabledBase(dir)
-	base.PluginTrustFile = filepath.Join(dir, "trust.json")
+	base.PluginTrustFile = trustPathOutside(t)
 	cfg, origins, err := ApplyRulePacks(base, nil)
 	if err == nil {
 		t.Fatalf("unsigned pack merged with trust configured and no verifier: %+v", cfg)
@@ -485,7 +495,7 @@ func TestRulePacksVerifierContract(t *testing.T) {
 	}
 
 	base := enabledBase(dir)
-	base.PluginTrustFile = filepath.Join(dir, "trust.json")
+	base.PluginTrustFile = trustPathOutside(t)
 	var calls []string
 	approve := func(name string, data []byte) error {
 		calls = append(calls, name)

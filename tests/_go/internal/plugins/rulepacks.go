@@ -68,6 +68,15 @@ func packBase(dir, trustPath string) *config.Config {
 	return base
 }
 
+// packTrust writes the operator trust file in its own directory, outside the
+// plugin directory. The placement gate refuses a trust file co-located with
+// attacker-writable plugin entries (H1), so the pack fixtures model the
+// supported layout: trust beside the operator config, packs in plugin_dir.
+func packTrust(t *testing.T, signer string, pub ed25519.PublicKey) string {
+	t.Helper()
+	return writeTrust(t, t.TempDir(), signer, pub)
+}
+
 func TestRulePackSigningPayloadShape(t *testing.T) {
 	data := []byte("model_rules: []\n")
 	got := string(RulePackSigningPayload("a.yaml", data))
@@ -93,7 +102,7 @@ func TestRulePackVerifierSignedPackAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	trustPath := writeTrust(t, dir, "release", pub)
+	trustPath := packTrust(t, "release", pub)
 	trust, err := LoadTrust(trustPath)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +131,7 @@ func TestRulePackVerifierUnsignedRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	trustPath := writeTrust(t, dir, "release", pub)
+	trustPath := packTrust(t, "release", pub)
 	trust, err := LoadTrust(trustPath)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +157,7 @@ func TestRulePackVerifierTamperedPackRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	trustPath := writeTrust(t, dir, "release", pub)
+	trustPath := packTrust(t, "release", pub)
 	trust, err := LoadTrust(trustPath)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +184,7 @@ func TestRulePackVerifierWrongSignerRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	trustPath := writeTrust(t, dir, "release", pubA)
+	trustPath := packTrust(t, "release", pubA)
 	trust, err := LoadTrust(trustPath)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +225,7 @@ func TestRulePackVerifierMalformedSidecar(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	trustPath := writeTrust(t, dir, "release", pub)
+	trustPath := packTrust(t, "release", pub)
 	trust, err := LoadTrust(trustPath)
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +291,7 @@ func TestRulePackVerifierMultiplePacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	trustPath := writeTrust(t, dir, "release", pub)
+	trustPath := packTrust(t, "release", pub)
 	trust, err := LoadTrust(trustPath)
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +336,7 @@ func TestRulePackRefusalCannotForgeAuditLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	trustPath := writeTrust(t, dir, "release", pub)
+	trustPath := packTrust(t, "release", pub)
 	trust, err := LoadTrust(trustPath)
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +382,7 @@ func TestRulePackYamlValueCannotForgeAuditLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	trustPath := writeTrust(t, dir, "release", pub)
+	trustPath := packTrust(t, "release", pub)
 	trust, err := LoadTrust(trustPath)
 	if err != nil {
 		t.Fatal(err)
