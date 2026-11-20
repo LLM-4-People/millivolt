@@ -15,6 +15,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
+	"github.com/LLM-4-People/millivolt/internal/plugincred"
 	"github.com/LLM-4-People/millivolt/internal/plugins"
 	"github.com/LLM-4-People/millivolt/internal/plugins/wasmfixture"
 	"github.com/LLM-4-People/millivolt/internal/proxy"
@@ -133,6 +134,41 @@ func TestPluginDeliveryQueueFullDropsAccounted(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "queued record events on shutdown") {
 		t.Fatalf("shutdown drop line missing: %q", logs.String())
+	}
+}
+
+// TestPluginDeliveryDropsOverCapCredential is the F1 regression: the queue
+// retains a request credential only inside the carrier's value cap. An
+// attacker-sized client key must not be kept for the dispatcher, while a
+// value exactly at the cap still crosses the delivery boundary.
+func TestPluginDeliveryDropsOverCapCredential(t *testing.T) {
+	d := newPluginDelivery(newDeliveryTestRuntime(t))
+	t.Cleanup(d.shutdown)
+	seen := make(chan *plugincred.Credential, 2)
+	d.fanOut = func(ctx context.Context, rec *metrics.Record) {
+		seen <- plugincred.From(ctx)
+	}
+
+	overCap := strings.Repeat("x", plugincred.MaxValueBytes+1)
+	d.publish(plugincred.With(context.Background(), "Authorization", overCap, "provider.example.test:443"), deliveryRecord())
+	select {
+	case cred := <-seen:
+		if cred != nil {
+			t.Fatalf("over-cap credential retained: %d bytes", len(cred.Value))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the dispatcher never picked up the over-cap event")
+	}
+
+	atCap := strings.Repeat("x", plugincred.MaxValueBytes)
+	d.publish(plugincred.With(context.Background(), "Authorization", atCap, "provider.example.test:443"), deliveryRecord())
+	select {
+	case cred := <-seen:
+		if cred == nil || len(cred.Value) != plugincred.MaxValueBytes {
+			t.Fatal("a value at the cap must survive delivery")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the dispatcher never picked up the at-cap event")
 	}
 }
 

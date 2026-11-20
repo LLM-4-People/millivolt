@@ -18,9 +18,10 @@ import (
 // backpressure path into inference (R1-4).
 const (
 	// pluginEventQueueCap bounds the queued record events. Each event is one
-	// finalized record pointer plus one request credential, so the worst-case
-	// queue memory is small next to the ring; a full queue drops the newest
-	// event and counts the drop instead of blocking the request path.
+	// finalized record pointer plus one request credential capped by
+	// plugincred.MaxValueBytes, so the credential memory is bounded at
+	// 256 * 8 KiB; a full queue drops the newest event and counts the drop
+	// instead of blocking the request path.
 	pluginEventQueueCap = 256
 	// pluginCloseBudget bounds the whole plugin shutdown after the drain
 	// cancel: in-flight guest calls terminate with the cancel, and the

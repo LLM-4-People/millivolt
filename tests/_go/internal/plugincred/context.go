@@ -2,6 +2,7 @@ package plugincred
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,17 @@ func TestWithRequiresEveryField(t *testing.T) {
 		if From(ctx) != nil {
 			t.Fatalf("With(%q, %q, %q) attached an incomplete credential", tc.header, tc.value, tc.host)
 		}
+	}
+}
+
+func TestWithBoundsTheCredentialValue(t *testing.T) {
+	atCap := strings.Repeat("x", MaxValueBytes)
+	if cred := From(With(context.Background(), "Authorization", atCap, "h")); cred == nil || len(cred.Value) != MaxValueBytes {
+		t.Fatal("a value at the cap must be retained")
+	}
+	overCap := strings.Repeat("x", MaxValueBytes+1)
+	if cred := From(With(context.Background(), "Authorization", overCap, "h")); cred != nil {
+		t.Fatalf("an over-cap value was retained: %d bytes", len(cred.Value))
 	}
 }
 

@@ -24,7 +24,7 @@ const (
 	maxFetchURLBytes      = 2048
 	maxFetchHeaderBytes   = 4096
 	maxFetchHeaderEntries = 16
-	maxFetchCredential    = 8 << 10
+	maxFetchCredential    = plugincred.MaxValueBytes
 	maxFetchResponseBytes = 64 << 10
 	// maxFetchEnvelopeBytes is the named JSON envelope allowance around the
 	// URL and headers: field names, quotes, braces and the credential/timeout
