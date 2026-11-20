@@ -70,6 +70,7 @@ DOCS_SURFACE_CLASSIFICATION = (
     ("docs/images/diagrams/*", "descriptive-prose", None),
     ("site-src/**", "covered", "tests.python.site"),
     ("scripts/build_site.py", "covered", "tests.python.site"),
+    ("internal/docs/docs.json", "covered", "tests.python.site"),
     ("requirements-docs.txt", "covered", "requirements-docs.txt"),
     (".github/workflows/docs.yml", "covered", "tests.python.workflows"),
     (".github/workflows/pages.yml", "covered", "tests.python.workflows"),
