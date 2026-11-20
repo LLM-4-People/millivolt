@@ -352,3 +352,148 @@ func TestLockPlacementGateRefusesPlantedHopArm(t *testing.T) {
 	requireLockPlacementRefusal(t, lockPlacementConfig(dir, lockPath).Validate())
 	requireVictimUntouched(t, victim)
 }
+
+// TestLockPlacementGateRefusesReverseTraversalArm ports the V4F-1 arm a probe:
+// the raw spelling plugin_dir/link/../lock.json with link -> outside resolves
+// physically outside, but the walk reads the attacker-writable in-dir link.
+// The gate must refuse the traversal at load, before any flip, so the
+// production Locks.Save never commits through a spelling whose in-dir entry
+// the attacker can flip to redirect the ".." over an outside victim.
+func TestLockPlacementGateRefusesReverseTraversalArm(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "plugins")
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	lockPath := dir + "/link/../lock.json" // raw YAML-style spelling, no Clean
+	victim := filepath.Join(root, "victimdir", "lock.json")
+	if err := os.MkdirAll(filepath.Dir(victim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(victim, []byte(lockPlacementSentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The benign-looking scene is already refused: the traversal reads the
+	// in-dir link, so no flip is needed to make the placement unsafe.
+	requireLockPlacementRefusal(t, lockPlacementConfig(dir, lockPath).Validate())
+	// The attacker flip inside plugin_dir redirects the ".." over the victim;
+	// the refused config never boots or commits, so the victim stays intact.
+	if err := os.MkdirAll(filepath.Join(root, "victimdir", "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	flipLockLink(t, link, filepath.Join(root, "victimdir", "a"))
+	requireVictimUntouched(t, victim)
+}
+
+// TestLockPlacementGateRefusesRealEntryPassThroughArm ports the V4F-1 arm b
+// probe: plugin_dir/sub/../../config/lock.json with sub a REAL in-dir
+// directory resolves outside, but the walk reads dir/sub, which the attacker
+// can replace with a link to any victim. The gate must refuse the traversal at
+// load so the production Save never commits through the flippable entry.
+func TestLockPlacementGateRefusesRealEntryPassThroughArm(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "plugins")
+	sub := filepath.Join(dir, "sub")
+	cfgDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := dir + "/sub/../../config/lock.json" // raw spelling, no Clean
+	victim := filepath.Join(root, "victimdir", "config", "lock.json")
+	if err := os.MkdirAll(filepath.Dir(victim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(victim, []byte(lockPlacementSentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireLockPlacementRefusal(t, lockPlacementConfig(dir, lockPath).Validate())
+	// The attacker replaces the real in-dir entry with a link (a write inside
+	// plugin_dir); the refused config never commits through it.
+	if err := os.MkdirAll(filepath.Join(root, "victimdir", "a", "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	flipLockLink(t, sub, filepath.Join(root, "victimdir", "a", "b"))
+	requireVictimUntouched(t, victim)
+}
+
+// TestLockPlacementGateRefusesMissingNonfinalArm ports the V4F-1 arm c probe:
+// plugin_dir/newdir/../../lock.json with newdir ABSENT at load appends the
+// missing component literally and resolves outside, but the attacker can
+// create newdir as a link inside plugin_dir before Save. The gate must refuse
+// the in-dir traversal at load; the literally-appended prefix is itself
+// contained, so no separate missing-nonfinal rule is needed.
+func TestLockPlacementGateRefusesMissingNonfinalArm(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "plugins")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := dir + "/newdir/../../lock.json" // raw spelling, no Clean
+	victim := filepath.Join(root, "victimdir", "lock.json")
+	if err := os.MkdirAll(filepath.Dir(victim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(victim, []byte(lockPlacementSentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireLockPlacementRefusal(t, lockPlacementConfig(dir, lockPath).Validate())
+	// The attacker creates the missing in-dir component as a link (only
+	// possible inside plugin_dir); the refused config never commits through it.
+	if err := os.MkdirAll(filepath.Join(root, "victimdir", "a", "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "victimdir", "a", "b"), filepath.Join(dir, "newdir")); err != nil {
+		t.Fatal(err)
+	}
+	requireVictimUntouched(t, victim)
+}
+
+// TestLockPlacementGateRefusesLeafDestinationTraversalArm ports the V4F-1
+// arm d probe: an outside lock symlink whose destination routes through the
+// REAL in-dir plugin_dir/sub and exits via ".." to an outside target. Literal,
+// resolved target and leaf hops are all outside, so only full traversal
+// containment refuses it at load. Production Save never re-validates (the gate
+// is load-time only), so the load-time refusal is what keeps the flipped
+// in-dir entry from redirecting the commit over an outside victim.
+func TestLockPlacementGateRefusesLeafDestinationTraversalArm(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "plugins")
+	sub := filepath.Join(dir, "sub")
+	cfgDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(cfgDir, "lock.json")
+	if err := os.Symlink(dir+"/sub/../../safe.json", lockPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	victim := filepath.Join(root, "victimdir", "safe.json")
+	if err := os.MkdirAll(filepath.Dir(victim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(victim, []byte(lockPlacementSentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireLockPlacementRefusal(t, lockPlacementConfig(dir, lockPath).Validate())
+	// The attacker flips the real in-dir entry the destination walk reads; the
+	// refused config never boots, so Save never follows the redirected chain.
+	if err := os.MkdirAll(filepath.Join(root, "victimdir", "a", "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	flipLockLink(t, sub, filepath.Join(root, "victimdir", "a", "b"))
+	requireVictimUntouched(t, victim)
+}

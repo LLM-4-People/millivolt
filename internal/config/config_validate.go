@@ -818,17 +818,18 @@ func validatePlugins(c *Config) error {
 	return nil
 }
 
-// validatePluginLockPlacement denies a plugin_lock_file whose real path lies
-// inside plugin_dir or plugin_inbox_dir, fail-closed naming both keys. Those
-// directories hold attacker-writable guest entries under the R3-C1 local-write
-// threat model, while Locks.Save commits through atomicfile.WriteFile's follow
-// contract (a deployment symlink is legitimate for an operator-trusted path).
-// A co-located lock entry is therefore a plantable symlink-overwrite channel:
-// a link flipped to an outside victim before Save renames the lock document
-// over it, and a failed Save embeds the attacker-chosen target raw in the boot
-// error (R4-C1). The gate closes the product-documented co-location channel at
-// load; a lock in any other attacker-writable directory outside product
-// knowledge stays operator responsibility.
+// validatePluginLockPlacement denies a plugin_lock_file whose real path or any
+// traversed physical prefix lies inside plugin_dir or plugin_inbox_dir,
+// fail-closed naming both keys. Those directories hold attacker-writable guest
+// entries under the R3-C1 local-write threat model, while Locks.Save commits
+// through atomicfile.WriteFile's follow contract (a deployment symlink is
+// legitimate for an operator-trusted path). A co-located lock entry is
+// therefore a plantable symlink-overwrite channel: a link flipped to an outside
+// victim before Save renames the lock document over it, and a failed Save
+// embeds the attacker-chosen target raw in the boot error (R4-C1). The gate
+// closes the product-documented co-location channel at load; a lock in any
+// other attacker-writable directory outside product knowledge stays operator
+// responsibility.
 //
 // Resolution mirrors the kernel: the RAW spelling is walked component by
 // component (resolvePhysical), never lexically cleaned first, so a ".." after
@@ -837,9 +838,14 @@ func validatePlugins(c *Config) error {
 // literal entry location is checked even when the lock is a link pointing out,
 // and a link resolving into a plugin directory is refused too - including a
 // dangling leaf whose destination does not exist yet and any in-dir hop of the
-// leaf's link chain, which an attacker can plant or flip (V4-2). A non-existent
-// component is appended literally so a lock before its first commit still
-// resolves. Plugin keys are boot-bound, so this runs at load validation.
+// leaf's link chain, which an attacker can plant or flip (V4-2). Containment
+// covers EVERY traversed physical prefix in both walks, not just the leaf
+// chain: an intermediate real directory, link or literally-appended absent
+// component inside a plugin directory is attacker-flippable regardless of the
+// final target, so a resolution that reads one is refused (V4F-1). Only
+// entirely-outside resolutions are accepted. A non-existent component is
+// appended literally so a lock before its first commit still resolves. Plugin
+// keys are boot-bound, so this runs at load validation.
 func validatePluginLockPlacement(c *Config) error {
 	if c.PluginLockFile == "" || (c.PluginDir == "" && c.PluginInboxDir == "") {
 		return nil
@@ -848,10 +854,11 @@ func validatePluginLockPlacement(c *Config) error {
 	if err != nil {
 		return fmt.Errorf("plugin_lock_file: %w", err)
 	}
-	// The literal entry, the fully resolved target, and every hop of the leaf's
-	// link chain are each a location an attacker can plant or flip when it lies
-	// inside a plugin directory, so the gate refuses all of them.
-	lockLocations := append([]string{lock.literal, lock.resolved}, lock.hops...)
+	// The literal entry, the fully resolved target, and every physical location
+	// the resolution traverses are each a location an attacker can plant or
+	// flip when it lies inside a plugin directory, so the gate refuses all of
+	// them.
+	lockLocations := append([]string{lock.literal, lock.resolved}, lock.traversed...)
 	for _, dir := range [...]struct {
 		key   string
 		value string
@@ -868,7 +875,7 @@ func validatePluginLockPlacement(c *Config) error {
 		}
 		for _, loc := range lockLocations {
 			if pathInside(loc, dirReal) {
-				return fmt.Errorf("plugin_lock_file: %q must not resolve inside %s (%q): the plugin directories hold attacker-writable entries, so a co-located lock is a plantable symlink-overwrite channel; place the lock outside them, for example beside plugin_trust_file",
+				return fmt.Errorf("plugin_lock_file: %q must not resolve inside or traverse %s (%q): the plugin directories hold attacker-writable entries, so a lock whose resolution reads them is a plantable symlink-overwrite channel; place the lock outside them, for example beside plugin_trust_file",
 					c.PluginLockFile, dir.key, dir.value)
 			}
 		}
@@ -884,12 +891,13 @@ const maxLockSymlinkHops = 40
 // physicalResolution is the kernel-style resolution of one raw lock spelling.
 // literal is the leaf entry's own location (its symlink is not followed),
 // resolved is the fully resolved target (a dangling leaf's destination
-// included), and hops are the locations of every symlink followed in the leaf's
-// link chain.
+// included), and traversed are the physical locations the resolution reads:
+// every prefix of both walks (real directories, links, ".." parents and
+// literally-appended absent components), including the leaf's link chain.
 type physicalResolution struct {
-	literal  string
-	resolved string
-	hops     []string
+	literal   string
+	resolved  string
+	traversed []string
 }
 
 // resolvePhysical walks the RAW spelling component by component the way the
@@ -898,11 +906,12 @@ type physicalResolution struct {
 // following the symlink before it (V4-1). It follows every symlink it meets -
 // including a dangling leaf, whose destination Lstat still reveals - applies
 // ".." against the resolved physical prefix, and appends non-existent
-// components literally so a lock before its first commit still resolves. Only
-// the leaf's link chain is recorded as hops; intermediate components are
-// resolved physically but their links are operator-trusted spellings, not the
-// leaf chain the hop containment targets. A resolution error other than
-// absence is returned so the gate fails closed.
+// components literally so a lock before its first commit still resolves. Every
+// traversed physical location is recorded in both walks: an entry inside a
+// plugin directory is attacker-writable whether it is a link, a real directory
+// or an absent name the attacker can create, so the spelling being
+// operator-configured does not make the entry operator-trusted (V4F-1). A
+// resolution error other than absence is returned so the gate fails closed.
 func resolvePhysical(path string) (physicalResolution, error) {
 	comps, err := rawComponents(path)
 	if err != nil {
@@ -915,18 +924,19 @@ func resolvePhysical(path string) (physicalResolution, error) {
 	w := symlinkWalker{remaining: maxLockSymlinkHops}
 	// Walk the parent components physically; the literal entry location is the
 	// resolved parent plus the base name, without following the leaf link.
-	parent, err := w.walk(comps[:len(comps)-1], root, false)
+	parent, err := w.walk(comps[:len(comps)-1], root)
 	if err != nil {
 		return physicalResolution{}, err
 	}
 	base := comps[len(comps)-1]
 	literal := filepath.Join(parent, base)
-	// Walk the leaf, following its link chain and recording each hop.
-	resolved, err := w.walk(comps[len(comps)-1:], parent, true)
+	// Walk the leaf, following its link chain; both walks record every
+	// traversed location.
+	resolved, err := w.walk(comps[len(comps)-1:], parent)
 	if err != nil {
 		return physicalResolution{}, err
 	}
-	return physicalResolution{literal: literal, resolved: resolved, hops: w.hops}, nil
+	return physicalResolution{literal: literal, resolved: resolved, traversed: w.traversed}, nil
 }
 
 // realPath resolves path to its absolute physical path, following symlinks on
@@ -939,26 +949,36 @@ func realPath(path string) (string, error) {
 	return res.resolved, err
 }
 
-// symlinkWalker carries the shared hop budget and the recorded leaf-chain hops
-// across the recursive resolution of a path and its symlink destinations.
+// symlinkWalker carries the shared hop budget and the recorded traversed
+// locations across the recursive resolution of a path and its symlink
+// destinations. Recording is resolution bookkeeping, not containment: the gate
+// checks the lock's locations against the plugin directories, while realPath
+// (the dir side) returns only the resolved path, so a plugin directory that is
+// itself a symlink resolves normally.
 type symlinkWalker struct {
-	hops      []string
+	traversed []string
 	remaining int
 }
 
-// walk resolves comps from prefix physically. ".." steps to the physical parent
-// of the resolved prefix; an existing symlink is followed (its destination
-// resolved even when dangling) and, when recordHops is set, recorded as a hop;
-// a non-existent component is appended literally. Any resolution error other
-// than absence fails closed.
-func (w *symlinkWalker) walk(comps []string, prefix string, recordHops bool) (string, error) {
+// walk resolves comps from prefix physically, recording every location the
+// kernel reads: each candidate component (a real directory, a symlink's own
+// entry, or an absent name appended literally) and each ".." parent. ".." steps
+// to the physical parent of the resolved prefix; an existing symlink is
+// followed and its destination resolved (even when dangling) by the same
+// recording walk. Any resolution error other than absence fails closed.
+func (w *symlinkWalker) walk(comps []string, prefix string) (string, error) {
 	for _, comp := range comps {
 		if comp == ".." {
 			// prefix is fully resolved, so Dir is its physical parent.
 			prefix = filepath.Dir(prefix)
+			w.traversed = append(w.traversed, prefix)
 			continue
 		}
 		candidate := filepath.Join(prefix, comp)
+		// Every candidate is a location the kernel reads: a real entry, the
+		// link's own entry before following it, or an absent name appended
+		// literally (which an attacker can create inside a plugin directory).
+		w.traversed = append(w.traversed, candidate)
 		fi, err := os.Lstat(candidate)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -976,9 +996,6 @@ func (w *symlinkWalker) walk(comps []string, prefix string, recordHops bool) (st
 			return "", fmt.Errorf("too many levels of symbolic links resolving %q", candidate)
 		}
 		w.remaining--
-		if recordHops {
-			w.hops = append(w.hops, candidate)
-		}
 		target, err := os.Readlink(candidate)
 		if err != nil {
 			return "", err
@@ -987,7 +1004,7 @@ func (w *symlinkWalker) walk(comps []string, prefix string, recordHops bool) (st
 		if !filepath.IsAbs(target) {
 			targetPrefix = prefix // a relative target resolves against the link's parent
 		}
-		resolvedTarget, err := w.walk(splitComponents(target), targetPrefix, recordHops)
+		resolvedTarget, err := w.walk(splitComponents(target), targetPrefix)
 		if err != nil {
 			return "", err
 		}

@@ -670,9 +670,15 @@ func TestPluginBootRecoveryToggle(t *testing.T) {
 // co-located link flipped to an outside victim is refused by its literal
 // placement, and a lock configured outside but linking in is refused by its
 // resolved target - including a dangling leaf's destination and any in-dir hop
-// of the leaf's chain (V4-1/V4-2). Relative/.. spellings and a non-existent lock
-// resolve through their parents. Before R4-C1 validatePlugins was length-only
-// and accepted every co-located placement below.
+// of the leaf's chain (V4-1/V4-2). Containment covers EVERY traversed physical
+// prefix of the resolution, not just the leaf chain: intermediate real
+// directories, links and literally-appended absent components in both the
+// parent walk and the leaf's destination walk are each attacker-flippable when
+// they lie inside a plugin directory, so a spelling that reads them is refused
+// even when its final target is outside (V4F-1 full containment). Only
+// entirely-outside resolutions are accepted. Relative/.. spellings and a
+// non-existent lock resolve through their parents. Before R4-C1 validatePlugins
+// was length-only and accepted every co-located placement below.
 func TestPluginLockPlacementGate(t *testing.T) {
 	// placement builds a config with one plugin directory and a lock path,
 	// then returns the Validate error so each arm asserts the gate's verdict.
@@ -826,12 +832,15 @@ func TestPluginLockPlacementGate(t *testing.T) {
 		requireRefused(t, err, "plugin_dir")
 	})
 
-	// V4-1/V4-2: the gate must mirror the kernel's physical resolution of the
-	// RAW spelling. A lexical Clean before resolution collapses a ".." that the
-	// kernel resolves only after following the symlink before it, and an
-	// existence-only leaf follow loses a dangling link's destination and its
-	// in-dir hops. Each arm below reddens at be115241 (gate accepts the plantable
-	// placement, or over-refuses the physically outside one).
+	// V4-1/V4-2/V4F-1: the gate must mirror the kernel's physical resolution of
+	// the RAW spelling and contain every traversed prefix. A lexical Clean
+	// before resolution collapses a ".." that the kernel resolves only after
+	// following the symlink before it; an existence-only leaf follow loses a
+	// dangling link's destination and its in-dir hops; and leaf-chain-only
+	// containment misses intermediate in-dir entries (links, real dirs, absent
+	// names) an attacker can plant or flip. The V4-1/V4-2 arms reddened at
+	// be115241; the flipped reverse arm and the V4F-1 traversal arms reddened at
+	// e1e47d51 (gate accepts the plantable placement).
 	t.Run("raw symlink dot-dot physically inside refused", func(t *testing.T) {
 		root := t.TempDir()
 		dir := filepath.Join(root, "plugins")
@@ -851,7 +860,7 @@ func TestPluginLockPlacementGate(t *testing.T) {
 		err := placement(t, "plugin_dir", dir, lock)
 		requireRefused(t, err, "plugin_dir")
 	})
-	t.Run("raw symlink dot-dot physically outside accepted", func(t *testing.T) {
+	t.Run("raw symlink dot-dot traversing plugin dir refused", func(t *testing.T) {
 		root := t.TempDir()
 		dir := filepath.Join(root, "plugins")
 		outside := filepath.Join(root, "outside")
@@ -865,12 +874,17 @@ func TestPluginLockPlacementGate(t *testing.T) {
 		if err := os.Symlink(outside, link); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
-		// Physical entry is root/lock.json (outside): link -> outside, ".." ->
-		// root. The lexical spelling cleans to dir/lock.json (inside); correct
-		// physical resolution accepts it instead of over-refusing (V4-1 reverse).
+		// Physical resolution lands at root/lock.json (outside), but the walk
+		// reads dir and dir/link, both attacker-writable: flipping the in-dir
+		// link redirects the ".." over any outside victim. Any traversal
+		// through a plugin directory is refused, not just an inside final
+		// target (V4F-1 arm a; supersedes the earlier accept-reverse case,
+		// which was pre-research and encoded leaf-chain-only containment).
 		lock := dir + "/link/../lock.json"
-		if err := placement(t, "plugin_dir", dir, lock); err != nil {
-			t.Fatalf("physically outside lock over-refused: %v", err)
+		for _, dirKey := range []string{"plugin_dir", "plugin_inbox_dir"} {
+			t.Run(dirKey, func(t *testing.T) {
+				requireRefused(t, placement(t, dirKey, dir, lock), dirKey)
+			})
 		}
 	})
 	t.Run("dangling outside lock symlink into plugin_dir refused", func(t *testing.T) {
@@ -918,6 +932,126 @@ func TestPluginLockPlacementGate(t *testing.T) {
 		// plugin_dir entry, which can be flipped to any victim (V4-2b).
 		err := placement(t, "plugin_dir", dir, lock)
 		requireRefused(t, err, "plugin_dir")
+	})
+
+	// V4F-1 arms b/c/d: intermediate in-dir entries and real-dir traversals
+	// inside the leaf's destination are resolved physically but were never
+	// contained at e1e47d51 (hop recording was leaf-chain-only). Each spelling
+	// below resolves to an OUTSIDE final target while reading an attacker-
+	// writable in-dir component the attacker can flip before Save; the gate
+	// must refuse the traversal at load.
+	t.Run("real in-dir entry pass-through refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		sub := filepath.Join(dir, "sub")
+		cfgDir := filepath.Join(root, "config")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// sub is a REAL in-dir directory: resolution exits to
+		// root/config/lock.json (outside), but the walk reads dir/sub, which an
+		// attacker can replace with a link to any victim (V4F-1 arm b).
+		lock := dir + "/sub/../../config/lock.json"
+		err := placement(t, "plugin_dir", dir, lock)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("missing in-dir nonfinal component refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// newdir is ABSENT at load: the walker appends it literally and the
+		// resolution exits to root/lock.json (outside). The attacker can create
+		// newdir as a link inside plugin_dir before Save (V4F-1 arm c). The
+		// in-dir prefix itself is contained; no separate missing-nonfinal rule
+		// is needed, and a legitimate outside lock whose parent does not exist
+		// yet must stay accepted.
+		lock := dir + "/newdir/../../lock.json"
+		err := placement(t, "plugin_dir", dir, lock)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("leaf destination real-dir traversal refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		sub := filepath.Join(dir, "sub")
+		cfgDir := filepath.Join(root, "config")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		lock := filepath.Join(cfgDir, "lock.json")
+		// The outside leaf link's destination routes through the REAL in-dir
+		// dir/sub and exits via ".." to root/safe.json (outside). Literal,
+		// resolved target and leaf hops are all outside; the destination walk
+		// still reads attacker-writable dir/sub (V4F-1 arm d). Save never
+		// re-validates, so the load-time gate must refuse.
+		if err := os.Symlink(dir+"/sub/../../safe.json", lock); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		err := placement(t, "plugin_dir", dir, lock)
+		requireRefused(t, err, "plugin_dir")
+	})
+	// Full-containment property: every traversal shape that reads an in-dir
+	// component is refused under BOTH dir keys regardless of the final target.
+	// Mechanical generalization of the four V4F-1 probes; a new traversal shape
+	// joins this table rather than a one-off arm.
+	t.Run("full containment refuses every in-dir traversal", func(t *testing.T) {
+		for _, shape := range []struct {
+			name  string
+			build func(t *testing.T, root, dir string) string
+		}{
+			{"in-dir link and dot-dot", func(t *testing.T, root, dir string) string {
+				outside := filepath.Join(root, "outside")
+				if err := os.MkdirAll(outside, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				return dir + "/link/../lock.json"
+			}},
+			{"in-dir real dir and dot-dot", func(t *testing.T, root, dir string) string {
+				if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				return dir + "/sub/../../config/lock.json"
+			}},
+			{"missing in-dir nonfinal", func(t *testing.T, root, dir string) string {
+				return dir + "/newdir/../../lock.json"
+			}},
+			{"leaf destination in-dir real dir", func(t *testing.T, root, dir string) string {
+				if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				cfgDir := filepath.Join(root, "config")
+				if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				lock := filepath.Join(cfgDir, "lock.json")
+				if err := os.Symlink(dir+"/sub/../../safe.json", lock); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				return lock
+			}},
+		} {
+			for _, dirKey := range []string{"plugin_dir", "plugin_inbox_dir"} {
+				t.Run(shape.name+"/"+dirKey, func(t *testing.T) {
+					root := t.TempDir()
+					dir := filepath.Join(root, "plugins")
+					if err := os.MkdirAll(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					lock := shape.build(t, root, dir)
+					requireRefused(t, placement(t, dirKey, dir, lock), dirKey)
+				})
+			}
+		}
 	})
 	t.Run("symlink loop fails closed", func(t *testing.T) {
 		root := t.TempDir()
