@@ -101,6 +101,23 @@ func TestVerifyPackageRefusesFailingGuest(t *testing.T) {
 	}
 }
 
+// TestVerifyPackageRefusesNonzeroGuestStatus is the RB4 producer regression:
+// the release gate refused a package only when a guest call trapped, while a
+// guest that returned a nonzero lifecycle status, the SDK's ordinary error
+// path, passed verification. The host now counts that status as a failure, so
+// the producer refuses the package too.
+func TestVerifyPackageRefusesNonzeroGuestStatus(t *testing.T) {
+	key := testKey(t)
+	failing := wasmfixture.ModuleWithLifecycle([]string{"mv_write_output"}, wasmfixture.Lifecycle{
+		Handle: wasmfixture.ReturnBody(6),
+	}, nil)
+	raw, name := fixturePackage(t, failing, []string{"declare_ui_panel"}, "", key)
+	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey), ""); err == nil ||
+		!strings.Contains(err.Error(), "guest failed 1 calls") {
+		t.Fatalf("a guest returning a nonzero mv_handle must refuse the package, got %v", err)
+	}
+}
+
 func TestVerifyPackageRefusesMismatchedArchiveName(t *testing.T) {
 	key := testKey(t)
 	raw, _ := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)

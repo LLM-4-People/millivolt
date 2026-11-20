@@ -319,6 +319,89 @@ func TestRuntimeTrapIsolation(t *testing.T) {
 	}
 }
 
+// TestRuntimeNonzeroInitFailsLoad is the RB4 init regression: the host
+// discarded mv_init's returned i32, so a guest whose SDK Init reported a
+// failure (status 2) loaded as a success. A nonzero lifecycle return is a
+// guest failure; load must refuse it with a classed error and load nothing.
+func TestRuntimeNonzeroInitFailsLoad(t *testing.T) {
+	dir := t.TempDir()
+	code := fixtureModuleWithLifecycle(nil, lifecycle{
+		Init:   fixtureReturnBody(2),
+		Handle: handleBody(),
+	}, nil)
+	writePlugin(t, dir, "fixture", code, []string{capLog})
+	r := newTestRuntime(t)
+	err := r.LoadDir(context.Background(), dir)
+	if err == nil || !strings.Contains(err.Error(), "mv_init") || !strings.Contains(err.Error(), "guest returned status 2") {
+		t.Fatalf("LoadDir error = %v, want a classed mv_init guest failure", err)
+	}
+	if r.Enabled() || len(r.Status().Modules) != 0 {
+		t.Fatal("a guest whose mv_init failed was loaded")
+	}
+}
+
+// TestRuntimeNonzeroHandleCountsFailure is the RB4 handle regression: a guest
+// that rejects an event (the SDK returns 3 to 6) was counted as a success, so
+// the failure counter and module status both read zero. The one lifecycle
+// helper now turns the returned status into the existing failure counter and
+// log path.
+func TestRuntimeNonzeroHandleCountsFailure(t *testing.T) {
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	dir := t.TempDir()
+	code := fixtureModuleWithLifecycle(nil, lifecycle{Handle: fixtureReturnBody(3)}, nil)
+	writePlugin(t, dir, "fixture", code, []string{capLog})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 1 {
+		t.Fatalf("Failures() = %d, want the nonzero mv_handle counted once", failures)
+	}
+	status := r.Status()
+	if len(status.Modules) != 1 || status.Modules[0].Failures != 1 {
+		t.Fatalf("module status = %+v, want the nonzero mv_handle counted", status.Modules)
+	}
+	if out := logs.String(); !strings.Contains(out, "handle failed") || !strings.Contains(out, "guest returned status 3") {
+		t.Fatalf("nonzero mv_handle was not logged with its status: %q", out)
+	}
+
+	// Every event reports the failure: the host records it and never retries
+	// the event as a success.
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 2 {
+		t.Fatalf("Failures() = %d, want each nonzero mv_handle counted", failures)
+	}
+}
+
+// TestRuntimeNonzeroShutdownReturnsError is the RB4 shutdown regression: the
+// host discarded mv_shutdown's returned i32, so Close answered nil for a guest
+// that reported a failed Shutdown. Close must aggregate the guest failure into
+// its returned error, naming the module and the export.
+func TestRuntimeNonzeroShutdownReturnsError(t *testing.T) {
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	dir := t.TempDir()
+	code := fixtureModuleWithShutdown(nil, handleBody(), fixtureReturnBody(1), nil)
+	writePlugin(t, dir, "fixture", code, []string{capLog})
+	r, err := NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	err = r.Close(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "fixture mv_shutdown") || !strings.Contains(err.Error(), "guest returned status 1") {
+		t.Fatalf("Close error = %v, want the nonzero mv_shutdown aggregated", err)
+	}
+	if out := logs.String(); !strings.Contains(out, "shutdown failed") || !strings.Contains(out, "guest returned status 1") {
+		t.Fatalf("nonzero mv_shutdown was not logged with its status: %q", out)
+	}
+}
+
 func TestRuntimeDuplicateIDRejected(t *testing.T) {
 	dir := t.TempDir()
 	code := fixtureModule()

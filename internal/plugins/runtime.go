@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -417,6 +418,48 @@ func (r *Runtime) checkGuest(ctx context.Context, code []byte) error {
 	return compiled.Close(ctx)
 }
 
+// callLifecycle invokes one ABI v1 lifecycle export (mv_init, mv_handle or
+// mv_shutdown) and enforces its declared () -> i32 return contract: the first
+// result is the guest's status, and a nonzero value is a guest failure the
+// host records and does not retry. A call with no result violates the export
+// shape the host compiled, so it is a failure too, never a silent success.
+// Guest-derived call errors cross the one escape owner here, so every
+// lifecycle channel is neutral before a caller logs or aggregates it.
+func callLifecycle(ctx context.Context, fn api.Function) error {
+	results, err := fn.Call(ctx)
+	if err != nil {
+		return errors.New(guestErrorText(err))
+	}
+	if len(results) == 0 {
+		return fmt.Errorf("guest returned no status value")
+	}
+	return guestStatus(results[0])
+}
+
+// callGuestInitializer invokes the optional _start/_initialize runtime
+// initializer. The ABI declares no status for it and Go WASI reactors return
+// no result, so absence is success; when a module does declare a result, the
+// same nonzero-failure rule applies so a failing initializer cannot load.
+func callGuestInitializer(ctx context.Context, fn api.Function) error {
+	results, err := fn.Call(ctx)
+	if err != nil {
+		return errors.New(guestErrorText(err))
+	}
+	if len(results) == 0 {
+		return nil
+	}
+	return guestStatus(results[0])
+}
+
+// guestStatus is the one nonzero-return rule shared by the lifecycle exports
+// and the optional runtime initializer.
+func guestStatus(status uint64) error {
+	if status == 0 {
+		return nil
+	}
+	return fmt.Errorf("guest returned status %d", status)
+}
+
 // load compiles and instantiates exactly the verified in-memory bytes. The
 // version floor is enforced here, the one choke point every boot load passes
 // (R1-20). The guest's start function runs exactly once before mv_init.
@@ -469,14 +512,14 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 	inst.callMu.Lock()
 	defer inst.callMu.Unlock()
 	if initialize != nil {
-		if _, err := initialize.Call(callCtx); err != nil {
+		if err := callGuestInitializer(callCtx, initialize); err != nil {
 			_ = mod.Close(ctx)
-			return fmt.Errorf("%s: %s", initName, guestErrorText(err))
+			return fmt.Errorf("%s: %s", initName, err)
 		}
 	}
-	if _, err := inst.initFn.Call(withHostState(callCtx, state)); err != nil {
+	if err := callLifecycle(withHostState(callCtx, state), inst.initFn); err != nil {
 		_ = mod.Close(ctx)
-		return fmt.Errorf("mv_init: %s", guestErrorText(err))
+		return fmt.Errorf("mv_init: %s", err)
 	}
 	r.recordDenials(inst, state, "")
 	r.mu.Lock()
@@ -538,12 +581,12 @@ func (r *Runtime) PublishRecord(parent context.Context, rec *metrics.Record) {
 		state := &hostState{inst: inst, manifest: inst.manifest, recordID: rec.ID, input: input}
 		ctx, cancel := context.WithTimeout(parent, pluginCallLimit)
 		inst.callMu.Lock()
-		_, callErr := inst.handle.Call(withHostState(ctx, state))
+		callErr := callLifecycle(withHostState(ctx, state), inst.handle)
 		inst.callMu.Unlock()
 		cancel()
 		if callErr != nil {
 			inst.failures.Add(1)
-			logging.Printf(rec.ID, "plugins: %s handle failed: %s", inst.id, guestErrorText(callErr))
+			logging.Printf(rec.ID, "plugins: %s handle failed: %s", inst.id, callErr)
 		}
 		if state.outputDoc != nil {
 			doc := &outputDocument{raw: append([]byte(nil), state.output...), doc: state.outputDoc}
@@ -611,7 +654,9 @@ func (r *Runtime) Denials() uint64 {
 
 // Close shuts down every guest and the runtime itself. Each shutdown call
 // takes the instance's call lock, so an in-flight PublishRecord call
-// completes (or hits its own deadline) before mv_shutdown runs.
+// completes (or hits its own deadline) before mv_shutdown runs. A nonzero
+// mv_shutdown return is a guest failure aggregated into the returned error,
+// named with its module and export.
 func (r *Runtime) Close(ctx context.Context) error {
 	if r == nil {
 		return nil
@@ -624,18 +669,18 @@ func (r *Runtime) Close(ctx context.Context) error {
 		state := &hostState{inst: inst, manifest: inst.manifest}
 		callCtx, cancel := context.WithTimeout(ctx, pluginCallLimit)
 		inst.callMu.Lock()
-		_, err := inst.shutdown.Call(withHostState(callCtx, state))
+		err := callLifecycle(withHostState(callCtx, state), inst.shutdown)
 		inst.callMu.Unlock()
 		cancel()
 		if err != nil {
-			logging.Printf("", "plugins: %s shutdown failed: %s", inst.id, guestErrorText(err))
+			logging.Printf("", "plugins: %s shutdown failed: %s", inst.id, err)
 			if firstErr == nil {
 				// The aggregate return reaches the shutdown drain consumer
-				// ("plugin runtime close: %v") on every process exit, so it
-				// crosses the same escape owner as the per-instance line and
-				// the scan entry refusals. Close consumers only format the
-				// error, never match sentinels, so flattening is safe here.
-				firstErr = guestEntryError(err)
+				// ("plugin runtime close: %v") on every process exit.
+				// callLifecycle already neutralized the guest-derived text
+				// through the same escape owner as the per-instance line, so
+				// naming the module and export is the only addition.
+				firstErr = fmt.Errorf("%s mv_shutdown: %w", inst.id, err)
 			}
 		}
 		r.recordDenials(inst, state, "")

@@ -14,6 +14,9 @@ var fixtureResponse = wasmfixture.Response()
 
 type dataChunk = wasmfixture.DataChunk
 
+// lifecycle is the shared fixture's explicit lifecycle-body shape.
+type lifecycle = wasmfixture.Lifecycle
+
 func fixtureModule() []byte { return wasmfixture.Module() }
 
 func fixtureModuleWith(imports []string, handle []byte, chunks []dataChunk) []byte {
@@ -23,6 +26,14 @@ func fixtureModuleWith(imports []string, handle []byte, chunks []dataChunk) []by
 func fixtureModuleWithShutdown(imports []string, handle, shutdown []byte, chunks []dataChunk) []byte {
 	return wasmfixture.ModuleWithShutdown(imports, handle, shutdown, chunks)
 }
+
+func fixtureModuleWithLifecycle(imports []string, bodies lifecycle, chunks []dataChunk) []byte {
+	return wasmfixture.ModuleWithLifecycle(imports, bodies, chunks)
+}
+
+// fixtureReturnBody is a lifecycle body that returns v without a host call,
+// the guest-failure signal every lifecycle export carries.
+func fixtureReturnBody(v int) []byte { return wasmfixture.ReturnBody(v) }
 
 func appendFixtureNameSection(module []byte, funcIdx int, name string) []byte {
 	return wasmfixture.AppendNameSection(module, funcIdx, name)
