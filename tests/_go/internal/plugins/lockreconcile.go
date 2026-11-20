@@ -81,9 +81,10 @@ func TestPlacementGateAndWriterLandOnTheSamePhysicalTarget(t *testing.T) {
 	if err := os.WriteFile(victim, []byte(lockPlacementSentinel), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// At HEAD the first Save created the lexical landing as a regular file;
-	// replace it with the attack entry. The remove is the attacker action and
-	// succeeds on the fixed tree where the landing is absent.
+	// At the parent commit (before the physical resolver) the first Save
+	// created the lexical landing as a regular file; replace it with the
+	// attack entry. The remove is the attacker action and succeeds on the
+	// fixed tree where the landing is absent.
 	if err := os.Remove(lexical); err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}

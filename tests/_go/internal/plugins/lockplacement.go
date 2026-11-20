@@ -11,8 +11,9 @@ package plugins
 // scene plants the co-located link and flips it, then asserts the config
 // boundary refuses the placement fail-closed naming both keys, so the
 // production boot/mutation never commits through the plantable link and the
-// outside victim stays byte-identical. At HEAD validatePlugins was
-// length-only and accepted every co-located placement below.
+// outside victim stays byte-identical. Before the placement gate,
+// validatePlugins was length-only and accepted every co-located placement
+// below.
 
 import (
 	"crypto/ed25519"
