@@ -573,7 +573,8 @@ class RepositoryChecks(unittest.TestCase):
                 for name, _ in calls]
         # The forms the trailing-integer regex missed (R3-C5): positional
         # flags after the limit, nested parens, a multiline call, a variable
-        # limit, an aliased re import and a from-import. gh-56166 deprecates
+        # limit, an aliased re import, a from-import and a star import binding
+        # all three functions. gh-56166 deprecates
         # only the MODULE-LEVEL re.split/re.sub/re.subn positional maxsplit/
         # count; the compiled Pattern methods are not deprecated, so they are
         # clean rows below, not miss rows (R4-C4 scope correction).
@@ -594,6 +595,12 @@ class RepositoryChecks(unittest.TestCase):
              "import re as rx\nx = rx.split(pattern, text, " + "1)\n", 2, "re.split"),
             ("tests/python/example_fromimport.py",
              "from re import split\nx = split(pattern, text, " + "1)\n", 2, "re.split"),
+            ("tests/python/example_star_split.py",
+             "from re import *\nx = split(pattern, text, " + "1)\n", 2, "re.split"),
+            ("tests/python/example_star_sub.py",
+             "from re import *\nx = sub(pattern, repl, text, " + "2)\n", 2, "re.sub"),
+            ("tests/python/example_star_subn.py",
+             "from re import *\nx = subn(pattern, repl, text, " + "3)\n", 2, "re.subn"),
         ]
         for name, text, line, func in missed:
             flagged.append((name, text))
@@ -618,6 +625,16 @@ class RepositoryChecks(unittest.TestCase):
                   "from re import sub\n"
                   "a = rx.split(pattern, text, maxsplit=1)\n"
                   "b = sub(pattern, repl, text, count=2)\n"),
+                 # A star import binds the module-level functions, but the
+                 # keyword spelling stays clean.
+                 ("tests/python/example_star_keyword.py",
+                  "from re import *\nx = split(pattern, text, maxsplit=1)\n"),
+                 # A relative from-import binds a different module, never the
+                 # stdlib re, so its positional limits do not flag.
+                 ("tests/python/example_relative_re.py",
+                  "from .re import split\nx = split(pattern, text, " + "1)\n"),
+                 ("tests/python/example_relative_parent_re.py",
+                  "from ..re import sub\nx = sub(pattern, repl, text, " + "2)\n"),
                  # Compiled Pattern positional limits are not deprecated: the
                  # scan must not flag them (the R3-C5/V3-2 over-broad scope).
                  ("tests/python/example_pattern_split.py",
@@ -660,8 +677,10 @@ class RepositoryChecks(unittest.TestCase):
     def test_real_tree_has_no_positional_maxsplit(self):
         # The gate code runs on the interpreter pinned by .python-version.
         # The AST scan flags any positional maxsplit/count slot filling on the
-        # MODULE-LEVEL re.split/re.sub/re.subn functions through any alias or
-        # from-import, so a reintroduced deprecated form reddens here (R3-C5).
+        # MODULE-LEVEL re.split/re.sub/re.subn functions through any alias,
+        # absolute from-import or star import, so a reintroduced deprecated
+        # form reddens here (R3-C5). A relative from-import binds a different
+        # module and never flags.
         # gh-56166 deprecates only the module-level functions; the compiled
         # Pattern methods are not deprecated and are not flagged (R4-C4 scope
         # correction). The owner docstring states the same scope.

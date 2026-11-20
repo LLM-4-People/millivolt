@@ -1024,20 +1024,25 @@ def raw_log_capture_errors(pairs):
 # one that keeps the suite warning-clean for the module-level functions. A
 # -W error::DeprecationWarning gate leg is deliberately NOT added: this static
 # scan covers every positional slot filling on a proven module receiver
-# (module aliases and from-imports) across the whole gate corpus, while a
-# runtime leg would only execute already-scanned code and would also fire on
-# third-party deprecations the repository does not own. The pinned
-# interpreter's warning remains the class evidence; this detector is the
-# prevention owner.
+# (module aliases, absolute from-imports and star imports; a relative
+# from-import binds a different module, never the stdlib re) across the whole
+# gate corpus, while a runtime leg would only execute already-scanned code
+# and would also fire on third-party deprecations the repository does not
+# own. The pinned interpreter's warning remains the class evidence; this
+# detector is the prevention owner.
 _MAXSPLIT_FUNCS = {"split": 2, "sub": 3, "subn": 3}  # module-level positional slot index
 
 
 def _maxsplit_receivers(tree):
-    """Collect the re-module aliases and from-imported functions one file
-    binds, so the module-level re.split/re.sub/re.subn scan flags positional
-    maxsplit/count through any spelling. gh-56166 deprecates only the
-    module-level functions; the compiled Pattern methods are not deprecated,
-    so no pattern-receiver proof is collected."""
+    """Collect the re-module aliases, absolute from-imported functions and
+    star-import bindings one file carries, so the module-level
+    re.split/re.sub/re.subn scan flags positional maxsplit/count through any
+    of those spellings. A relative from-import (level > 0) names a different
+    module, never the stdlib re, and is not collected. A star import from re
+    binds split, sub and subn under their own names; later shadowing is not
+    resolved (deny by default). gh-56166 deprecates only the module-level
+    functions; the compiled Pattern methods are not deprecated, so no
+    pattern-receiver proof is collected."""
     re_aliases = set()
     from_funcs = {}
     for node in ast.walk(tree):
@@ -1046,9 +1051,12 @@ def _maxsplit_receivers(tree):
                 if alias.name == "re":
                     re_aliases.add(alias.asname or "re")
         elif isinstance(node, ast.ImportFrom):
-            if node.module == "re":
+            if node.module == "re" and node.level == 0:
                 for alias in node.names:
-                    if alias.name in _MAXSPLIT_FUNCS:
+                    if alias.name == "*":
+                        for func in _MAXSPLIT_FUNCS:
+                            from_funcs[func] = func
+                    elif alias.name in _MAXSPLIT_FUNCS:
                         from_funcs[alias.asname or alias.name] = alias.name
     return re_aliases, from_funcs
 
@@ -1056,8 +1064,10 @@ def _maxsplit_receivers(tree):
 def python_positional_maxsplit_errors(pairs):
     """Flag any call that fills the deprecated maxsplit/count slot
     positionally on the MODULE-LEVEL re.split/re.sub/re.subn functions,
-    through any module alias or from-import (gh-56166). The compiled
-    Pattern.split/sub/subn methods are not deprecated and never flag. The
+    through any module alias, absolute from-import or star import
+    (gh-56166); a relative from-import binds a different module and never
+    flags. The compiled Pattern.split/sub/subn methods are not deprecated
+    and never flag. The
     stdlib ast scan reads the actual call structure, so literals, variables,
     nested calls, multiline spellings and positional flags after the limit all
     flag alike; a starred argument at or before the slot flags too, because its
