@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -66,7 +67,9 @@ type PackVerifier func(name string, data []byte) error
 // PluginsEnabled is set, merges their allowlisted keys into a clone of base,
 // and validates the merged result. A bad pack fails closed: no partial merge
 // is returned and the caller's config is never mutated. Directories are read
-// in sorted filename order, so rule order is deterministic.
+// in sorted filename order, so rule order is deterministic. The listing goes
+// through the shared bounded-read owner, which caps MATCHING pack entries (not
+// total directory entries) and stops at the first match beyond the cap (M17).
 //
 // Trust parity with modules: when PluginTrustFile is configured, every pack
 // must pass the verifier (a nil verifier fails closed, never silently
@@ -92,23 +95,23 @@ func ApplyRulePacks(base *Config, verify PackVerifier) (*Config, []RulePackOrigi
 	if base.PluginTrustFile != "" && verify == nil {
 		return nil, nil, fmt.Errorf("rule packs: plugin_trust_file is configured but no pack verifier was provided")
 	}
-	entries, err := os.ReadDir(base.PluginDir)
+	tooMany := fmt.Errorf("plugin_dir: more than %d rule packs", RulePackMaxFiles)
+	entries, err := boundedread.ListDir(base.PluginDir, RulePackMaxFiles,
+		func(entry os.DirEntry) bool {
+			ext := strings.ToLower(filepath.Ext(entry.Name()))
+			return ext == ".yaml" || ext == ".yml"
+		},
+		func() error { return tooMany })
 	if err != nil {
+		if errors.Is(err, tooMany) {
+			return nil, nil, err
+		}
 		return nil, nil, fmt.Errorf("plugin_dir %q: %w", base.PluginDir, err)
 	}
 	origins := make([]RulePackOrigin, 0)
 	total := 0
-	files := 0
 	for _, entry := range entries {
 		name := entry.Name()
-		ext := strings.ToLower(filepath.Ext(name))
-		if ext != ".yaml" && ext != ".yml" {
-			continue
-		}
-		files++
-		if files > RulePackMaxFiles {
-			return nil, nil, fmt.Errorf("plugin_dir: more than %d rule packs", RulePackMaxFiles)
-		}
 		info, err := entry.Info()
 		if err != nil {
 			return nil, nil, rulePackEntryError(name, err)

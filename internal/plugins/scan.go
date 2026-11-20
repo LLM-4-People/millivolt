@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/LLM-4-People/millivolt/internal/boundedread"
 )
 
 // scannedPlugin is one plugin-directory entry after the shared shape/read
@@ -33,25 +35,26 @@ type scannedPlugin struct {
 // LoadDirWithPolicy, Pin and Verify all read it and keep their distinct
 // policies (load: recovery, pins, instantiation; pin: signatures and SetPin;
 // verify: report rows). Directory-level failures abort; entry failures travel
-// on the entry.
+// on the entry. The listing goes through the shared bounded-read owner, which
+// caps MATCHING entries (not total directory entries) and stops at the first
+// match beyond the cap (M17).
 func scanPluginDir(dir string) ([]scannedPlugin, error) {
-	entries, err := os.ReadDir(dir)
+	tooMany := fmt.Errorf("plugin dir: more than %d modules", MaxPluginFiles)
+	entries, err := boundedread.ListDir(dir, MaxPluginFiles,
+		func(entry os.DirEntry) bool {
+			name := entry.Name()
+			return strings.HasSuffix(name, PackageModuleSuffix) || strings.HasSuffix(name, PackageArchiveSuffix)
+		},
+		func() error { return tooMany })
 	if err != nil {
+		if errors.Is(err, tooMany) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("plugin dir %q: %w", dir, err)
 	}
 	out := make([]scannedPlugin, 0, len(entries))
-	count := 0
 	for _, entry := range entries {
-		name := entry.Name()
-		isModule := strings.HasSuffix(name, PackageModuleSuffix)
-		isArchive := strings.HasSuffix(name, PackageArchiveSuffix)
-		if !isModule && !isArchive {
-			continue
-		}
-		count++
-		if count > MaxPluginFiles {
-			return nil, fmt.Errorf("plugin dir: more than %d modules", MaxPluginFiles)
-		}
+		isArchive := strings.HasSuffix(entry.Name(), PackageArchiveSuffix)
 		out = append(out, scanPluginEntry(dir, entry, isArchive))
 	}
 	markDuplicateIDs(out)

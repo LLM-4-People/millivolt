@@ -284,6 +284,28 @@ func TestRulePacksFileCountCapBoundary(t *testing.T) {
 	}
 }
 
+// TestRulePacksUnrelatedNeighborsDoNotCountAgainstTheCap is the M17
+// no-over-refusal regression: a directory holding many unrelated files plus a
+// few packs merges cleanly, because RulePackMaxFiles counts matching .yaml/.yml
+// entries only (case-insensitive extension). A total-entry cap at the pack
+// limit reddens here.
+func TestRulePacksUnrelatedNeighborsDoNotCountAgainstTheCap(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 300; i++ {
+		writePack(t, dir, fmt.Sprintf("note-%03d.txt", i), "not a pack")
+	}
+	writePack(t, dir, "a.yaml", "model_rules: []\n")
+	writePack(t, dir, "b.yml", "model_rules: []\n")
+	writePack(t, dir, "c.YAML", "model_rules: []\n")
+	_, origins, err := ApplyRulePacks(enabledBase(dir), nil)
+	if err != nil {
+		t.Fatalf("many unrelated neighbors refused the merge: %v", err)
+	}
+	if len(origins) != 3 || origins[0].File != "a.yaml" || origins[1].File != "b.yml" || origins[2].File != "c.YAML" {
+		t.Fatalf("origins = %+v, want exactly the three sorted packs", origins)
+	}
+}
+
 func TestRulePacksRejectOversizedFile(t *testing.T) {
 	dir := t.TempDir()
 	writePack(t, dir, "huge.yaml", strings.Repeat("x", RulePackMaxBytes+1))
