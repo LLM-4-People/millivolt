@@ -240,6 +240,121 @@ func TestRuntimeCloseSerializesWithPublish(t *testing.T) {
 	wg.Wait()
 }
 
+// TestRuntimeCloseFenceSerializesTwoInstancePublish is the M2 regression: with
+// two instances, Close shuts down aaa (fast) and then blocks in bbb's
+// mv_shutdown on a barrier fetch. A publish arriving in that window ran aaa's
+// mv_handle AFTER its mv_shutdown (and bbb's after its own), because Close did
+// not fence new publishes. The closed flag plus the instance clear refuse the
+// publish: no guest handle runs after its shutdown.
+func TestRuntimeCloseFenceSerializesTwoInstancePublish(t *testing.T) {
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	server, hosts, client := fetchTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		enteredOnce.Do(func() { close(entered) })
+		<-release
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	// LIFO: release the barrier before fetchTestServer's server.Close waits on
+	// the outstanding request, so a failed assertion never hangs cleanup.
+	t.Cleanup(releaseFn)
+	oldTransport := pluginHTTPClient.Transport
+	pluginHTTPClient.Transport = client.Transport
+	t.Cleanup(func() { pluginHTTPClient.Transport = oldTransport })
+
+	dir := t.TempDir()
+	aaaLine := []byte("aaa-handle-ran")
+	aaa := fixtureModuleWith([]string{"mv_log"}, handleBody(callImport(0, 0, len(aaaLine))),
+		[]dataChunk{{Offset: 0, Bytes: aaaLine}})
+	writePlugin(t, dir, "aaa", aaa, []string{capLog})
+	bbbLine := []byte("bbb-handle-ran")
+	doc := []byte(fmt.Sprintf(`{"url":%q}`, server.URL+"/shutdown"))
+	bbb := fixtureModuleWithShutdown([]string{"mv_http_fetch_request", "mv_log"},
+		handleBody(callImport(1, 256, len(bbbLine))),
+		handleBody(callImport(0, 0, len(doc))),
+		[]dataChunk{{Offset: 0, Bytes: doc}, {Offset: 256, Bytes: bbbLine}})
+	writePlugin(t, dir, "bbb", bbb, []string{"http:fetch", capLog})
+
+	r, err := NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var allow []string
+	for host := range hosts {
+		allow = append(allow, host)
+	}
+	r.SetHTTPAllowHosts(allow)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- r.Close(context.Background()) }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("bbb mv_shutdown never reached the barrier fetch")
+	}
+	// aaa is shut down; bbb is mid-shutdown. Publish into that window.
+	publishDone := make(chan struct{})
+	go func() {
+		r.PublishRecord(context.Background(), recordForTest())
+		close(publishDone)
+	}()
+	select {
+	case <-publishDone:
+	case <-time.After(300 * time.Millisecond):
+	}
+	if strings.Contains(logs.String(), "aaa-handle-ran") {
+		t.Errorf("PublishRecord ran aaa's mv_handle after its mv_shutdown")
+	}
+	releaseFn()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Errorf("Close beside the fenced publish: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not finish after the barrier released")
+	}
+	<-publishDone
+	if strings.Contains(logs.String(), "bbb-handle-ran") {
+		t.Errorf("PublishRecord ran bbb's mv_handle after its mv_shutdown")
+	}
+}
+
+// TestRuntimePublishRefusedAfterClose pins the fence after Close returns: a
+// publish must not call a guest on the closed runtime. Before the fence the
+// instance list survived Close, so the publish acquired the free call lock and
+// ran mv_handle on a closed module, counting a failure.
+func TestRuntimePublishRefusedAfterClose(t *testing.T) {
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	dir := t.TempDir()
+	writePlugin(t, dir, "fixture", fixtureModule(), []string{"declare_ui_panel"})
+	r, err := NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("post-Close publish ran a guest: Failures() = %d, want 0", failures)
+	}
+	if strings.Contains(logs.String(), "handle failed") {
+		t.Fatalf("post-Close publish logged a guest call: %q", logs.String())
+	}
+}
+
 // TestRuntimeInfiniteLoopTerminatesAtCallLimit proves a spinning guest is
 // terminated by the call deadline derived from the caller's context, its
 // failure is counted, and the rest of the runtime stays usable.

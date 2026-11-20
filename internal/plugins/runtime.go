@@ -143,6 +143,13 @@ type Runtime struct {
 	httpAllowHosts map[string]struct{}
 	bootRecovery   bool
 	recoveries     []RecoveryEvent
+	// closed fences new publishes once Close begins. Close sets it under mu
+	// before taking any instance call lock and clears instances there, so a
+	// publisher that acquires a call lock after an instance's mv_shutdown
+	// always observes it (M2). atomic.Bool, not an RWMutex across guest calls:
+	// a read lock held for a whole guest call would block every mu reader and
+	// invert the call-lock order.
+	closed atomic.Bool
 }
 
 // SetLockPath lets boot wire the lock file used for verified recovery.
@@ -567,7 +574,8 @@ func (r *Runtime) Enabled() bool {
 // The caller's context bounds every guest call, so a drain deadline shorter
 // than pluginCallLimit terminates guests inside the drain budget. Calls on
 // one instance are serialized; different instances run sequentially here and
-// share no mutable state.
+// share no mutable state. Once Close begins, the closed fence refuses the
+// fan-out at each instance's call lock, so no guest runs after its mv_shutdown.
 func (r *Runtime) PublishRecord(parent context.Context, rec *metrics.Record) {
 	if r == nil || rec == nil {
 		return
@@ -605,6 +613,16 @@ func (r *Runtime) PublishRecord(parent context.Context, rec *metrics.Record) {
 		state := &hostState{inst: inst, manifest: inst.manifest, recordID: rec.ID, input: input}
 		ctx, cancel := context.WithTimeout(parent, pluginCallLimit)
 		inst.callMu.Lock()
+		// The fence is read AFTER the call lock, never before: Close sets it
+		// before shutting an instance down and releases that instance's call
+		// lock afterwards, so acquiring the lock here synchronizes with the
+		// shutdown. A pre-lock check would race Close's shutdown of a
+		// free-lock instance and admit a handle after its mv_shutdown (M2).
+		if r.closed.Load() {
+			inst.callMu.Unlock()
+			cancel()
+			return
+		}
 		callErr := callLifecycle(withHostState(ctx, state), inst.handle)
 		inst.callMu.Unlock()
 		cancel()
@@ -676,17 +694,22 @@ func (r *Runtime) Denials() uint64 {
 	return total
 }
 
-// Close shuts down every guest and the runtime itself. Each shutdown call
-// takes the instance's call lock, so an in-flight PublishRecord call
-// completes (or hits its own deadline) before mv_shutdown runs. A nonzero
-// mv_shutdown return is a guest failure aggregated into the returned error,
-// named with its module and export.
+// Close shuts down every guest and the runtime itself. It first fences new
+// publishes (closed) and clears the instance list under mu, so a PublishRecord
+// that snapshotted the instances before the clear still refuses at the call
+// lock, and one snapshotting after sees an empty set. Each shutdown call takes
+// the instance's call lock, so an in-flight PublishRecord call completes (or
+// hits its own deadline) before mv_shutdown runs. A nonzero mv_shutdown return
+// is a guest failure aggregated into the returned error, named with its module
+// and export.
 func (r *Runtime) Close(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
+	r.closed.Store(true)
 	instances := append([]*instance(nil), r.instances...)
+	r.instances = nil
 	r.mu.Unlock()
 	var firstErr error
 	for _, inst := range instances {

@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/plugins"
 	"github.com/LLM-4-People/millivolt/internal/plugins/wasmfixture"
 )
@@ -24,24 +26,27 @@ const handoffDrainMarkerEnv = "MILLIVOLT_TEST_HANDOFF_DRAIN_MARKER"
 // drainStore, so plugin guests never received mv_shutdown on a UI-triggered
 // restart. The handoff exit must run the same process drain every other exit
 // path runs. The child half drives the real run() choreography to its success
-// exit with a loaded counting guest: its mv_shutdown emits one metric through
-// the gated mv_emit_metric import, and the installed drain (mirroring main's
-// drainStore wiring of pluginDelivery.shutdown) writes the observed count to
-// a marker before the exit. A bare exit leaves no marker; a drain that never
-// reaches the guest writes a zero count. Both fail here.
+// exit with a loaded counting guest: its mv_shutdown logs one line through the
+// gated mv_log import, and the installed drain (mirroring main's drainStore
+// wiring of pluginDelivery.shutdown) counts that line in the captured log and
+// writes the count to a marker before the exit. The log channel is the
+// observer because Close clears the instance list before mv_shutdown runs, so
+// the guest's shutdown metric is no longer reachable through Status (M2). A
+// bare exit leaves no marker; a drain that never reaches the guest writes a
+// zero count. Both fail here.
 func TestRestartHandoffExitRunsTheProcessDrain(t *testing.T) {
 	if marker := os.Getenv(handoffDrainMarkerEnv); marker != "" {
 		// Child half: keep every temp file inside the parent's cleaned
 		// marker directory, because os.Exit skips the testing cleanups.
 		os.Setenv("TMPDIR", filepath.Dir(marker))
 
-		// The counting guest: mv_shutdown emits shutdown_calls=1.
-		metricDoc := []byte(`{"name":"shutdown_calls","value":1}`)
+		// The counting guest: mv_shutdown logs shutdown-ran once.
+		logLine := []byte("shutdown-ran")
 		code := wasmfixture.ModuleWithShutdown(
-			[]string{"mv_emit_metric"},
+			[]string{"mv_log"},
 			wasmfixture.HandleBody(),
-			wasmfixture.HandleBody(wasmfixture.CallImport(0, 0, len(metricDoc))),
-			[]wasmfixture.DataChunk{{Offset: 0, Bytes: metricDoc}},
+			wasmfixture.HandleBody(wasmfixture.CallImport(0, 0, len(logLine))),
+			[]wasmfixture.DataChunk{{Offset: 0, Bytes: logLine}},
 		)
 		dir := t.TempDir()
 		sum := sha256.Sum256(code)
@@ -50,7 +55,7 @@ func TestRestartHandoffExitRunsTheProcessDrain(t *testing.T) {
 			Version:      "0.1.0",
 			ABI:          "v1",
 			MinMillivolt: "0.1.0",
-			Capabilities: []string{"emit_metric"},
+			Capabilities: []string{"log"},
 			Module:       "shutdown-counter.wasm",
 			ModuleSHA256: hex.EncodeToString(sum[:]),
 			License:      "MIT",
@@ -82,21 +87,16 @@ func TestRestartHandoffExitRunsTheProcessDrain(t *testing.T) {
 			os.Exit(5)
 		}
 		delivery := newPluginDelivery(runtime)
+		logs, _ := logtest.Capture()
 
 		// Mirror main's drainStore wiring: the process drain shuts the
 		// delivery down through its one owner, then observes the guest's
-		// own count and writes the marker. The write happens BEFORE the
-		// handoff exit, so the marker's existence is the observation.
+		// own shutdown log line and writes the marker. The write happens
+		// BEFORE the handoff exit, so the marker's existence is the
+		// observation.
 		processDrain = func() {
 			delivery.shutdown()
-			count := 0.0
-			for _, module := range runtime.Status().Modules {
-				for _, metric := range module.Metrics {
-					if metric.Name == "shutdown_calls" {
-						count = metric.Value
-					}
-				}
-			}
+			count := float64(strings.Count(logs.String(), "plugin shutdown-counter: shutdown-ran"))
 			body, err := json.Marshal(map[string]float64{"shutdown_calls": count})
 			if err != nil {
 				os.Exit(2)
