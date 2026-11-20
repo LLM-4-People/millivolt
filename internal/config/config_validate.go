@@ -2,13 +2,10 @@ package config
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,6 +13,7 @@ import (
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/metrics"
+	"github.com/LLM-4-People/millivolt/internal/physpath"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -831,10 +829,10 @@ func validatePlugins(c *Config) error {
 // other attacker-writable directory outside product knowledge stays operator
 // responsibility.
 //
-// Resolution mirrors the kernel: the RAW spelling is walked component by
-// component (resolvePhysical), never lexically cleaned first, so a ".." after
-// a symlink component steps to the link target's physical parent and an
-// intermediate link component cannot smuggle the lock inside (V4-1). The
+// Resolution mirrors the kernel through the shared physpath owner: the RAW
+// spelling is walked component by component, never lexically cleaned first, so
+// a ".." after a symlink component steps to the link target's physical parent
+// and an intermediate link component cannot smuggle the lock inside (V4-1). The
 // literal entry location is checked even when the lock is a link pointing out,
 // and a link resolving into a plugin directory is refused too - including a
 // dangling leaf whose destination does not exist yet and any in-dir hop of the
@@ -850,7 +848,7 @@ func validatePluginLockPlacement(c *Config) error {
 	if c.PluginLockFile == "" || (c.PluginDir == "" && c.PluginInboxDir == "") {
 		return nil
 	}
-	lock, err := resolvePhysical(c.PluginLockFile)
+	lock, err := physpath.Resolve(c.PluginLockFile)
 	if err != nil {
 		return fmt.Errorf("plugin_lock_file: %w", err)
 	}
@@ -858,7 +856,7 @@ func validatePluginLockPlacement(c *Config) error {
 	// the resolution traverses are each a location an attacker can plant or
 	// flip when it lies inside a plugin directory, so the gate refuses all of
 	// them.
-	lockLocations := append([]string{lock.literal, lock.resolved}, lock.traversed...)
+	lockLocations := append([]string{lock.Literal, lock.Resolved}, lock.Traversed...)
 	for _, dir := range [...]struct {
 		key   string
 		value string
@@ -869,7 +867,7 @@ func validatePluginLockPlacement(c *Config) error {
 		if dir.value == "" {
 			continue
 		}
-		dirReal, err := realPath(dir.value)
+		dirReal, err := physpath.ResolveTarget(dir.value)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dir.key, err)
 		}
@@ -881,164 +879,6 @@ func validatePluginLockPlacement(c *Config) error {
 		}
 	}
 	return nil
-}
-
-// maxLockSymlinkHops bounds the symlinks the placement gate follows while
-// resolving a lock path, mirroring the kernel's ELOOP limit so a link loop
-// fails closed instead of hanging load validation.
-const maxLockSymlinkHops = 40
-
-// physicalResolution is the kernel-style resolution of one raw lock spelling.
-// literal is the leaf entry's own location (its symlink is not followed),
-// resolved is the fully resolved target (a dangling leaf's destination
-// included), and traversed are the physical locations the resolution reads:
-// every prefix of both walks (real directories, links, ".." parents and
-// literally-appended absent components), including the leaf's link chain.
-type physicalResolution struct {
-	literal   string
-	resolved  string
-	traversed []string
-}
-
-// resolvePhysical walks the RAW spelling component by component the way the
-// kernel resolves a pathname, never lexically cleaning it first: filepath.Abs
-// and filepath.Clean would collapse a ".." that the kernel resolves only after
-// following the symlink before it (V4-1). It follows every symlink it meets -
-// including a dangling leaf, whose destination Lstat still reveals - applies
-// ".." against the resolved physical prefix, and appends non-existent
-// components literally so a lock before its first commit still resolves. Every
-// traversed physical location is recorded in both walks: an entry inside a
-// plugin directory is attacker-writable whether it is a link, a real directory
-// or an absent name the attacker can create, so the spelling being
-// operator-configured does not make the entry operator-trusted (V4F-1). A
-// resolution error other than absence is returned so the gate fails closed.
-func resolvePhysical(path string) (physicalResolution, error) {
-	comps, err := rawComponents(path)
-	if err != nil {
-		return physicalResolution{}, err
-	}
-	root := string(filepath.Separator)
-	if len(comps) == 0 {
-		return physicalResolution{literal: root, resolved: root}, nil
-	}
-	w := symlinkWalker{remaining: maxLockSymlinkHops}
-	// Walk the parent components physically; the literal entry location is the
-	// resolved parent plus the base name, without following the leaf link.
-	parent, err := w.walk(comps[:len(comps)-1], root)
-	if err != nil {
-		return physicalResolution{}, err
-	}
-	base := comps[len(comps)-1]
-	literal := filepath.Join(parent, base)
-	// Walk the leaf, following its link chain; both walks record every
-	// traversed location.
-	resolved, err := w.walk(comps[len(comps)-1:], parent)
-	if err != nil {
-		return physicalResolution{}, err
-	}
-	return physicalResolution{literal: literal, resolved: resolved, traversed: w.traversed}, nil
-}
-
-// realPath resolves path to its absolute physical path, following symlinks on
-// every existing component and a dangling leaf's destination, and appending
-// non-existent components literally. It is the resolved-path owner the gate
-// uses for the plugin directories; a resolution failure other than absence is
-// returned so the gate fails closed.
-func realPath(path string) (string, error) {
-	res, err := resolvePhysical(path)
-	return res.resolved, err
-}
-
-// symlinkWalker carries the shared hop budget and the recorded traversed
-// locations across the recursive resolution of a path and its symlink
-// destinations. Recording is resolution bookkeeping, not containment: the gate
-// checks the lock's locations against the plugin directories, while realPath
-// (the dir side) returns only the resolved path, so a plugin directory that is
-// itself a symlink resolves normally.
-type symlinkWalker struct {
-	traversed []string
-	remaining int
-}
-
-// walk resolves comps from prefix physically, recording every location the
-// kernel reads: each candidate component (a real directory, a symlink's own
-// entry, or an absent name appended literally) and each ".." parent. ".." steps
-// to the physical parent of the resolved prefix; an existing symlink is
-// followed and its destination resolved (even when dangling) by the same
-// recording walk. Any resolution error other than absence fails closed.
-func (w *symlinkWalker) walk(comps []string, prefix string) (string, error) {
-	for _, comp := range comps {
-		if comp == ".." {
-			// prefix is fully resolved, so Dir is its physical parent.
-			prefix = filepath.Dir(prefix)
-			w.traversed = append(w.traversed, prefix)
-			continue
-		}
-		candidate := filepath.Join(prefix, comp)
-		// Every candidate is a location the kernel reads: a real entry, the
-		// link's own entry before following it, or an absent name appended
-		// literally (which an attacker can create inside a plugin directory).
-		w.traversed = append(w.traversed, candidate)
-		fi, err := os.Lstat(candidate)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				prefix = candidate // absent: append literally, cannot be a link
-				continue
-			}
-			return "", err
-		}
-		if fi.Mode()&os.ModeSymlink == 0 {
-			prefix = candidate
-			continue
-		}
-		// Lstat detects a symlink even when its target does not exist.
-		if w.remaining <= 0 {
-			return "", fmt.Errorf("too many levels of symbolic links resolving %q", candidate)
-		}
-		w.remaining--
-		target, err := os.Readlink(candidate)
-		if err != nil {
-			return "", err
-		}
-		targetPrefix := string(filepath.Separator)
-		if !filepath.IsAbs(target) {
-			targetPrefix = prefix // a relative target resolves against the link's parent
-		}
-		resolvedTarget, err := w.walk(splitComponents(target), targetPrefix)
-		if err != nil {
-			return "", err
-		}
-		prefix = resolvedTarget
-	}
-	return prefix, nil
-}
-
-// rawComponents absolutizes a raw pathname against cwd WITHOUT lexically
-// cleaning it, then splits it into significant components, dropping empty and
-// "." elements but keeping ".." for the walker to apply against the resolved
-// physical prefix.
-func rawComponents(path string) ([]string, error) {
-	comps := splitComponents(path)
-	if !filepath.IsAbs(path) {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		comps = append(splitComponents(cwd), comps...)
-	}
-	return comps, nil
-}
-
-// splitComponents splits a pathname on the separator, dropping empty and "."
-// elements and keeping "..".
-func splitComponents(path string) []string {
-	var comps []string
-	for _, c := range strings.Split(path, string(filepath.Separator)) {
-		if c != "" && c != "." {
-			comps = append(comps, c)
-		}
-	}
-	return comps
 }
 
 // pathInside reports whether child resolves to parent itself or a path beneath

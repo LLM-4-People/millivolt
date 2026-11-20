@@ -8,18 +8,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/LLM-4-People/millivolt/internal/physpath"
 )
 
-// maxSymlinkDepth bounds a symlink chain so a cycle reports instead of
-// spinning.
-const maxSymlinkDepth = 40
-
 // WriteFile atomically replaces the file path names with data. A symlink is
-// followed to its final target, so the link keeps pointing at the file that was
-// actually updated instead of being replaced by a regular file and leaving a
-// stale target behind. The temporary file is created beside the target, so the
-// publish rename stays within one directory; the target's existing permission
-// bits are preserved and a new target gets perm.
+// followed to its final target through the shared physpath resolver, so the
+// link keeps pointing at the file that was actually updated instead of being
+// replaced by a regular file and leaving a stale target behind. Resolution is
+// the same kernel-mirroring walk the placement gates use, so a policy that
+// validated a physical location and this commit can never disagree about where
+// the bytes land. The temporary file is created beside the resolved target, so
+// the publish rename stays within one directory and one mount; the target's
+// existing permission bits are preserved and a new target gets perm.
 //
 // The diagnostic names both the requested path and the resolved target when a
 // symlink led elsewhere, so a write that lands in an unexpected place is
@@ -32,7 +33,7 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	if path == "" {
 		return errors.New("write file: empty path")
 	}
-	target, err := resolveTarget(path)
+	target, err := physpath.ResolveTarget(path)
 	if err != nil {
 		return writeError(path, "", err)
 	}
@@ -58,10 +59,12 @@ func WriteFileNoFollow(path string, data []byte, perm fs.FileMode) error {
 // replace is the one temp-beside-target write-and-rename pipeline both entry
 // points share. The publish rename never follows the destination's final
 // symlink; the two semantics differ only in which entry the rename targets:
-// WriteFile resolves the link chain first, WriteFileNoFollow names the literal
-// entry. A symlink at the target reads as a create, so the no-follow write
-// never adopts the link target's restrictions; the follow write never sees one
-// because resolveTarget already resolved it.
+// WriteFile resolves the link chain first and names the physical target, so the
+// temporary file is created beside that target and the rename cannot cross a
+// directory or mount; WriteFileNoFollow names the literal entry. A symlink at
+// the target reads as a create, so the no-follow write never adopts the link
+// target's restrictions; the follow write never sees one because physpath
+// already resolved it.
 func replace(path, target string, data []byte, perm fs.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+"-*")
 	if err != nil {
@@ -96,38 +99,15 @@ func replace(path, target string, data []byte, perm fs.FileMode) error {
 	return nil
 }
 
-// resolveTarget follows every symlink in path's final component. A missing
-// final target is valid (the write creates it); a missing directory in the
-// chain is not, and the later CreateTemp reports it.
-func resolveTarget(path string) (string, error) {
-	for range maxSymlinkDepth {
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return path, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			return path, nil
-		}
-		dest, err := os.Readlink(path)
-		if err != nil {
-			return "", err
-		}
-		if !filepath.IsAbs(dest) {
-			dest = filepath.Join(filepath.Dir(path), dest)
-		}
-		path = dest
-	}
-	return "", fmt.Errorf("symlink chain longer than %d", maxSymlinkDepth)
-}
-
 // writeError labels the failing operation with the requested and resolved
-// paths. The target is omitted when resolution itself failed, so the message
-// never claims a resolution it does not have.
+// paths. The target is omitted when resolution itself failed, and when the
+// resolved target is just the requested path's own lexical spelling, so the
+// message never claims a symlink that did not redirect the write.
 func writeError(path, target string, err error) error {
 	if target == "" || target == path {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if lexical, absErr := filepath.Abs(path); absErr == nil && lexical == target {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return fmt.Errorf("write %s (symlink target %s): %w", path, target, err)

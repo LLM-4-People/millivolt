@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -130,8 +132,8 @@ func TestWriteFileReportsUnusableTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := WriteFile(loop, []byte("x"), 0o600)
-	if err == nil || !strings.Contains(err.Error(), "symlink chain longer") {
-		t.Fatalf("symlink cycle error = %v, want the chain diagnostic", err)
+	if err == nil || !strings.Contains(err.Error(), "too many levels of symbolic links") {
+		t.Fatalf("symlink cycle error = %v, want the shared resolver's chain diagnostic", err)
 	}
 
 	target := filepath.Join(dir, "directory")
@@ -299,5 +301,135 @@ func TestWriteFileIsNotPartialDuringReplace(t *testing.T) {
 	got := readFile(t, path)
 	if want := strings.Repeat("payload line\n", 1000); got != want {
 		t.Fatalf("payload length = %d, want %d", len(got), len(want))
+	}
+}
+
+// TestWriteFileTempBesidePhysicalTarget is the E8 regression: the follow
+// contract must resolve the raw spelling physically before choosing the
+// temporary directory. With dirlink -> root/plugin_dir/sub, the raw spelling
+// root/dirlink/../lock.json resolves to root/plugin_dir/lock.json, while
+// filepath.Dir of the raw spelling cleans lexically to root. The old writer
+// created its temporary file in root and renamed it into root/plugin_dir, which
+// crosses a mount when the plugin directory is a separate filesystem (EXDEV).
+// root is made read-only so the wrong directory cannot accept the temporary
+// file at all; the physical parent stays writable.
+func TestWriteFileTempBesidePhysicalTarget(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses the directory permission this regression uses")
+	}
+	root := t.TempDir()
+	physicalDir := filepath.Join(root, "plugin_dir")
+	if err := os.MkdirAll(filepath.Join(physicalDir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(physicalDir, "sub"), filepath.Join(root, "dirlink")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	raw := root + "/dirlink/../lock.json" // string concat: filepath.Join would Clean the ".."
+	if err := os.Chmod(root, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if err := WriteFile(raw, []byte("physical\n"), 0o600); err != nil {
+		t.Fatalf("write through the raw spelling: %v", err)
+	}
+	if got := readFile(t, filepath.Join(physicalDir, "lock.json")); got != "physical\n" {
+		t.Fatalf("physical target content = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "lock.json")); !os.IsNotExist(err) {
+		t.Fatalf("lexical landing root/lock.json exists (err=%v), want the physical target only", err)
+	}
+}
+
+// TestWriteFileRelativeDestinationThroughSymlink is the E9 regression: a
+// relative destination that traverses a symlink before a later relative hop.
+// The kernel resolves a/link1 -> a/sub/link2 -> elsewhere/link2 -> ../final.json
+// to root/final.json; joining each hop against a lexical dirname lands at
+// root/a/final.json. The follow contract must write the kernel's target.
+func TestWriteFileRelativeDestinationThroughSymlink(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"a", "elsewhere"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(root, "a", "sub")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink("sub/link2", filepath.Join(root, "a", "link1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../final.json", filepath.Join(root, "elsewhere", "link2")); err != nil {
+		t.Fatal(err)
+	}
+	raw := filepath.Join(root, "a", "link1")
+	// EvalSymlinks requires every component to exist, so create the final
+	// target for the kernel cross-check, then remove it again: the landing is
+	// the same whether or not the leaf exists, and the write must still create
+	// the kernel's target on first commit through the then-dangling chain.
+	final := filepath.Join(root, "final.json")
+	if err := os.WriteFile(final, []byte("sentinel\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want != final {
+		t.Fatalf("fixture kernel landing = %q", want)
+	}
+	if err := os.Remove(final); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(raw, []byte("physical\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, want); got != "physical\n" {
+		t.Fatalf("kernel target content = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "a", "final.json")); !os.IsNotExist(err) {
+		t.Fatalf("lexical per-hop landing a/final.json exists (err=%v)", err)
+	}
+}
+
+// TestWriteFileSymlinkHopBudgetMatchesKernel pins the shared limiter at the
+// writer: a legal 40-link chain is followed, and a 41-link chain the kernel
+// refuses fails closed instead of being written.
+func TestWriteFileSymlinkHopBudgetMatchesKernel(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "target"), []byte("end\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 40 {
+		dest := "l" + strconv.Itoa(i+1)
+		if i == 39 {
+			dest = "target"
+		}
+		if err := os.Symlink(dest, filepath.Join(dir, "l"+strconv.Itoa(i))); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	if err := WriteFile(filepath.Join(dir, "l0"), []byte("written\n"), 0o600); err != nil {
+		t.Fatalf("legal 40-link chain refused: %v", err)
+	}
+	if got := readFile(t, filepath.Join(dir, "target")); got != "written\n" {
+		t.Fatalf("chain target content = %q", got)
+	}
+	// Extend the chain to 41 links: l0 now reaches l40 -> target, and the
+	// kernel reports ELOOP.
+	if err := os.Remove(filepath.Join(dir, "l39")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("l40", filepath.Join(dir, "l39")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", filepath.Join(dir, "l40")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "l0")); !errors.Is(err, syscall.ELOOP) {
+		t.Fatalf("kernel 41-link verdict = %v, want ELOOP", err)
+	}
+	if err := WriteFile(filepath.Join(dir, "l0"), []byte("x"), 0o600); err == nil {
+		t.Fatal("41-link chain written, want a fail-closed refusal")
 	}
 }
