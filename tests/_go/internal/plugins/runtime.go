@@ -765,8 +765,9 @@ func fixtureUleb(n uint64) []byte {
 }
 
 // fixtureForgedImportModule builds a minimal module whose only import comes
-// from a caller-named module. Instantiation must refuse it (the import module
-// is unknown), and wazero embeds that import module name verbatim in the
+// from a caller-named module. The three lifecycle exports are present so the
+// compile/export pre-flight passes and instantiation owns the refusal: the
+// import module is unknown, and wazero embeds that name verbatim in the
 // refusal, the boot-load channel the trap-name regression does not cover.
 func fixtureForgedImportModule(importModule string) []byte {
 	nb := func(s string) []byte { return append(fixtureUleb(uint64(len(s))), []byte(s)...) }
@@ -781,13 +782,29 @@ func fixtureForgedImportModule(importModule string) []byte {
 		out := append([]byte{id}, fixtureUleb(uint64(len(payload)))...)
 		return append(out, payload...)
 	}
+	// One function type, () -> i32, shared by the forged import and the three
+	// lifecycle exports.
 	funcType := append([]byte{0x60}, vec(nil)...)
-	funcType = append(funcType, vec(nil)...)
+	funcType = append(funcType, vec([][]byte{{0x7f}})...)
 	imp := append(nb(importModule), nb("f")...)
 	imp = append(imp, 0x00, 0x00) // func import, type index 0
 	mod := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
 	mod = append(mod, section(1, vec([][]byte{funcType}))...)
-	return append(mod, section(2, vec([][]byte{imp}))...)
+	mod = append(mod, section(2, vec([][]byte{imp}))...)
+	// The import occupies function index 0; the three defined lifecycle
+	// functions follow at 1, 2 and 3.
+	mod = append(mod, section(3, vec([][]byte{{0x00}, {0x00}, {0x00}}))...)
+	export := func(name string, index byte) []byte {
+		return append(nb(name), 0x00, index)
+	}
+	mod = append(mod, section(7, vec([][]byte{
+		export("mv_init", 1),
+		export("mv_handle", 2),
+		export("mv_shutdown", 3),
+	}))...)
+	body := []byte{0x00, 0x41, 0x00, 0x0b} // i32.const 0; end
+	bodyEntry := append([]byte{byte(len(body))}, body...)
+	return append(mod, section(10, vec([][]byte{bodyEntry, bodyEntry, bodyEntry}))...)
 }
 
 // requireNeutralBootError asserts the boot load chain neutralized every

@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"fmt"
 	"sort"
 
@@ -216,13 +217,21 @@ type VerifyEntry struct {
 }
 
 // Verify re-checks the committed plugin files through the shared directory
-// scan without loading code, applying the same policy as boot: trust
-// signatures, the committed digest pins, the version floor and the
-// duplicate-id refusal. An all-ok report therefore means the set would load
-// (H1). The pins come from the committed lock document, not the boot
-// snapshot, so state committed after boot is honored. Each entry becomes one
-// report row; an entry refusal is the row's detail, never a silent pass.
-func (r *Runtime) Verify(dir string) (VerifyReport, error) {
+// scan without running guest code, applying the boot policy explicitly: trust
+// signatures, the committed digest pins, the version floor, the duplicate-id
+// refusal and the compile/export pre-flight for every module. Boot
+// additionally instantiates each accepted module and runs its start function
+// and mv_init, so an all-ok report means the set passes every static boot check
+// and compiles with the full lifecycle export surface; it does not prove the
+// guest's initialization succeeds. The pins come from the committed lock
+// document, not the boot snapshot, so state committed after boot is honored.
+// Each entry becomes one report row; an entry refusal is the row's detail,
+// never a silent pass. A nil runtime refuses: it cannot know the boot trust or
+// committed pins, and must not report a policy it cannot apply.
+func (r *Runtime) Verify(ctx context.Context, dir string) (VerifyReport, error) {
+	if r == nil {
+		return VerifyReport{OK: false, Modules: []VerifyEntry{}}, fmt.Errorf("plugin runtime is not loaded")
+	}
 	report := VerifyReport{OK: true, Modules: []VerifyEntry{}}
 	if dir == "" {
 		return report, nil
@@ -231,15 +240,12 @@ func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 	if err != nil {
 		return report, err
 	}
-	var trust *Trust
+	trust := r.trust
 	var locks *Locks
-	if r != nil {
-		trust = r.trust
-		if r.lockPath != "" {
-			locks, err = LoadLocks(r.lockPath)
-			if err != nil {
-				return report, err
-			}
+	if r.lockPath != "" {
+		locks, err = LoadLocks(r.lockPath)
+		if err != nil {
+			return report, err
 		}
 	}
 	for _, entry := range scanned {
@@ -261,6 +267,11 @@ func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 			// The shared scan owner's duplicate-id fact: a set boot refuses
 			// is never reported loadable (H1).
 			err = entry.duplicate
+		}
+		if err == nil {
+			// The same compile/export pre-flight boot applies before it
+			// instantiates, with no guest code executed (RB3).
+			err = r.checkGuest(ctx, entry.module)
 		}
 		if err != nil {
 			item.Detail = err.Error()

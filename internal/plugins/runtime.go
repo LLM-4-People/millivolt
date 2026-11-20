@@ -380,6 +380,43 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	return pinned, nil
 }
 
+// lifecycleExports is the ABI v1 lifecycle surface every guest exports. Boot's
+// load and Verify's guest pre-flight read this one list, so a renamed or added
+// export cannot be checked at one boundary and missed at the other.
+var lifecycleExports = []string{"mv_init", "mv_handle", "mv_shutdown"}
+
+// compileGuest compiles one guest and refuses a module that omits a lifecycle
+// export. It runs no guest code: the start section executes at instantiation,
+// not compilation, so Verify can apply the same shape pre-flight that load
+// applies before instantiation. A refused compile releases its compiled code
+// through the same no-op closer wazero uses for an instantiation failure.
+func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.CompiledModule, error) {
+	compiled, err := r.rt.CompileModule(ctx, code)
+	if err != nil {
+		return nil, fmt.Errorf("compile: %s", guestErrorText(err))
+	}
+	exported := compiled.ExportedFunctions()
+	for _, name := range lifecycleExports {
+		if _, ok := exported[name]; !ok {
+			_ = compiled.Close(ctx)
+			return nil, fmt.Errorf("missing export %q", name)
+		}
+	}
+	return compiled, nil
+}
+
+// checkGuest is Verify's guest pre-flight: the shared compile and export check
+// with no instantiation, then the compiled code is released so repeated
+// verification does not accumulate engines. load uses compileGuest directly
+// because it hands the compiled module to instantiation.
+func (r *Runtime) checkGuest(ctx context.Context, code []byte) error {
+	compiled, err := r.compileGuest(ctx, code)
+	if err != nil {
+		return err
+	}
+	return compiled.Close(ctx)
+}
+
 // load compiles and instantiates exactly the verified in-memory bytes. The
 // version floor is enforced here, the one choke point every boot load passes
 // (R1-20). The guest's start function runs exactly once before mv_init.
@@ -387,9 +424,9 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 	if err := CheckMinMillivolt(manifest.MinMillivolt); err != nil {
 		return err
 	}
-	compiled, err := r.rt.CompileModule(ctx, code)
+	compiled, err := r.compileGuest(ctx, code)
 	if err != nil {
-		return fmt.Errorf("compile: %s", guestErrorText(err))
+		return err
 	}
 	mod, err := r.rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig().
 		WithName(manifest.ID).
@@ -397,10 +434,12 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 	if err != nil {
 		return fmt.Errorf("instantiate: %s", guestErrorText(err))
 	}
-	exports := map[string]api.Function{}
-	for _, name := range []string{"mv_init", "mv_handle", "mv_shutdown"} {
+	exports := make(map[string]api.Function, len(lifecycleExports))
+	for _, name := range lifecycleExports {
 		fn := mod.ExportedFunction(name)
 		if fn == nil {
+			// compileGuest owns the refusal; this guards the instance
+			// invariant so a nil call can never panic.
 			_ = mod.Close(ctx)
 			return fmt.Errorf("missing export %q", name)
 		}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/LLM-4-People/millivolt/internal/plugins/wasmfixture"
 )
 
 func TestStatusAndDescriptors(t *testing.T) {
@@ -109,7 +111,7 @@ func TestVerifyReportsDigestDrift(t *testing.T) {
 	writePlugin(t, dir, "fixture", code, []string{"declare_ui_panel"})
 	r := newTestRuntime(t)
 
-	report, err := r.Verify(dir)
+	report, err := r.Verify(context.Background(), dir)
 	if err != nil || !report.OK || len(report.Modules) != 1 || !report.Modules[0].OK {
 		t.Fatalf("verify = %+v, %v", report, err)
 	}
@@ -123,7 +125,7 @@ func TestVerifyReportsDigestDrift(t *testing.T) {
 	if err := os.WriteFile(manifestPath, []byte(changed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	report, err = r.Verify(dir)
+	report, err = r.Verify(context.Background(), dir)
 	if err != nil || report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, "digest") {
 		t.Fatalf("verify after drift = %+v, %v", report, err)
 	}
@@ -133,7 +135,7 @@ func TestVerifyAcceptsArchive(t *testing.T) {
 	dir := t.TempDir()
 	writeRuntimeArchive(t, dir, "fixture", "0.1.0", fixtureModule(), []string{"log"}, "", nil)
 	r := newTestRuntime(t)
-	report, err := r.Verify(dir)
+	report, err := r.Verify(context.Background(), dir)
 	if err != nil || !report.OK || len(report.Modules) != 1 {
 		t.Fatalf("verify = %+v, %v", report, err)
 	}
@@ -143,7 +145,7 @@ func TestVerifyAcceptsArchive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin"), []byte("bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	report, err = r.Verify(dir)
+	report, err = r.Verify(context.Background(), dir)
 	if err != nil || report.OK || len(report.Modules) != 1 || report.Modules[0].OK {
 		t.Fatalf("verify after tamper = %+v, %v", report, err)
 	}
@@ -173,7 +175,7 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 		if err := r.LoadDirWithPolicy(context.Background(), dir, trust, nil); err == nil {
 			t.Fatal("boot accepted an unsigned archive under configured trust")
 		}
-		report, err := r.Verify(dir)
+		report, err := r.Verify(context.Background(), dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,7 +204,7 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 		if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err == nil || !strings.Contains(err.Error(), "pinned") {
 			t.Fatalf("boot accepted a pin mismatch: %v", err)
 		}
-		report, err := r.Verify(dir)
+		report, err := r.Verify(context.Background(), dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +241,7 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 		if err := r.LoadDirWithPolicy(context.Background(), dir, trust, nil); err == nil || !strings.Contains(err.Error(), "requires millivolt") {
 			t.Fatalf("boot accepted an over-floor archive: %v", err)
 		}
-		report, err := r.Verify(dir)
+		report, err := r.Verify(context.Background(), dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,7 +261,7 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 		if bootErr == nil || !strings.Contains(bootErr.Error(), "duplicate plugin id") {
 			t.Fatalf("boot accepted a duplicate id: %v", bootErr)
 		}
-		report, err := r.Verify(dir)
+		report, err := r.Verify(context.Background(), dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,19 +299,55 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 		if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
 			t.Fatalf("boot refused a fully verified archive: %v", err)
 		}
-		report, err := r.Verify(dir)
+		report, err := r.Verify(context.Background(), dir)
 		if err != nil || !report.OK || len(report.Modules) != 1 || !report.Modules[0].OK || report.Modules[0].ID != "good" {
 			t.Fatalf("Verify refused a fully verified archive: %+v, %v", report, err)
 		}
 	})
 
-	t.Run("nil runtime keeps dev semantics", func(t *testing.T) {
+	t.Run("module bytes are not wasm", func(t *testing.T) {
+		dir := t.TempDir()
+		// A structurally valid package: real manifest, matching digest and
+		// archive shape, but module bytes that cannot compile. Boot refuses
+		// it, so Verify must not report it loadable (RB3).
+		writeRuntimeArchive(t, dir, "shape", "0.1.0", []byte("this is not wasm at all"), []string{capLog}, "", nil)
+		r := newTestRuntime(t)
+		if err := r.LoadDir(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "compile") {
+			t.Fatalf("boot accepted non-WASM module bytes: %v", err)
+		}
+		report, err := r.Verify(context.Background(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, "compile") {
+			t.Fatalf("Verify reported loadable for non-WASM module bytes: %+v", report)
+		}
+	})
+
+	t.Run("missing lifecycle export", func(t *testing.T) {
+		dir := t.TempDir()
+		writeRuntimeArchive(t, dir, "shape", "0.1.0", wasmfixture.ModuleMissingExport("mv_handle"), []string{capLog}, "", nil)
+		r := newTestRuntime(t)
+		if err := r.LoadDir(context.Background(), dir); err == nil || !strings.Contains(err.Error(), `missing export "mv_handle"`) {
+			t.Fatalf("boot accepted a module without mv_handle: %v", err)
+		}
+		report, err := r.Verify(context.Background(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, `missing export "mv_handle"`) {
+			t.Fatalf("Verify reported loadable for a module without mv_handle: %+v", report)
+		}
+	})
+
+	t.Run("nil runtime refuses", func(t *testing.T) {
 		dir := t.TempDir()
 		writeRuntimeArchive(t, dir, "dev", "0.1.0", code, []string{capLog}, "", nil)
 		var r *Runtime
-		report, err := r.Verify(dir)
-		if err != nil || !report.OK || len(report.Modules) != 1 {
-			t.Fatalf("nil-runtime Verify = %+v, %v", report, err)
+		// A nil runtime cannot know the boot trust or committed pins, so it
+		// refuses instead of silently skipping both.
+		if _, err := r.Verify(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "not loaded") {
+			t.Fatalf("nil-runtime Verify = %v, want an explicit refusal", err)
 		}
 	})
 }

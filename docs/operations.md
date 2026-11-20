@@ -266,9 +266,15 @@ install record exists.
 ### Verify and pin
 
 `POST /admin/plugins` with `{"action":"verify"}` re-reads every committed archive
-without loading code and applies the boot policy: manifest and digest shape,
-trust signatures, the committed digest pins and the version floor. An all-ok
-report means the set would load. `{"action":"pin"}` records
+without running guest code and applies the static boot policy: manifest and
+digest shape, trust signatures, the committed digest pins, the version floor,
+duplicate ids and a compile/export pre-flight. An all-ok report means the set
+passes every static boot check and compiles with the full lifecycle export
+surface; boot additionally instantiates each module and runs its start function
+and `mv_init`, so a guest whose initialization fails still refuses at boot.
+
+A disabled platform refuses the action explicitly instead of reporting a policy
+it cannot apply. `{"action":"pin"}` records
 every module's current digest in the lock file; pin requires `plugin_lock_file`
 and is refused otherwise. Both actions are global and report every module. A
 pinned module whose digest changes fails boot until the pins are refreshed.

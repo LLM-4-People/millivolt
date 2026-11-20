@@ -21,6 +21,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/plugins"
+	"github.com/LLM-4-People/millivolt/internal/plugins/wasmfixture"
 )
 
 func pluginHandlerConfig() *config.Config {
@@ -49,7 +50,14 @@ func pluginArchiveBytes(t *testing.T, id, version string, signer string, key ed2
 
 func pluginArchiveWithCapabilities(t *testing.T, id, version string, signer string, key ed25519.PrivateKey, capabilities ...string) []byte {
 	t.Helper()
-	module := []byte("plugin module bytes")
+	return pluginArchiveWithModule(t, id, version, signer, key, wasmfixture.Module(), capabilities...)
+}
+
+// pluginArchiveWithModule builds one archive whose manifest and digest match
+// the supplied module bytes, so a caller can present a structurally valid
+// package with module bytes the host cannot compile.
+func pluginArchiveWithModule(t *testing.T, id, version string, signer string, key ed25519.PrivateKey, module []byte, capabilities ...string) []byte {
+	t.Helper()
 	sum := sha256.Sum256(module)
 	m := plugins.PluginManifest{
 		ID:           id,
@@ -224,6 +232,62 @@ func TestAdminPluginsDocumentTrustConfigured(t *testing.T) {
 	handlePluginUpdatesCheck(cfg, nil, source).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins/updates/check?id=fixture", ""))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("unconfigured-trust check status = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestAdminPluginsVerifyRefusesDisabledPlatform is the RB3 second arm: with
+// plugins disabled the handler received a nil runtime, so Verify skipped the
+// boot trust and the committed pins and reported an unsigned archive
+// loadable even though a configured trust policy would refuse it at boot. The
+// disabled platform now refuses the action with one explicit result instead
+// of reporting a policy it cannot apply.
+func TestAdminPluginsVerifyRefusesDisabledPlatform(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := pluginDirConfig(t)
+	cfg.PluginTrustFile = writePluginTrust(t, pub)
+	trust, err := plugins.LoadTrust(cfg.PluginTrustFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePluginArchive(t, cfg.PluginDir, "unsigned", pluginArchiveBytes(t, "unsigned", "0.1.0", "", nil))
+
+	rec := httptest.NewRecorder()
+	handlePlugins(nil, cfg, nil, trust).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("disabled-platform verify status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), pluginDisabledVerifyMsg) {
+		t.Fatalf("disabled-platform verify body = %q, want %q", rec.Body.String(), pluginDisabledVerifyMsg)
+	}
+}
+
+// TestAdminPluginsVerifyAppliesGuestShape proves the handler reaches the one
+// Verify owner that applies the compile/export pre-flight: a structurally
+// valid package whose module bytes are not WASM is reported not ok rather
+// than answered with an error or an all-ok report.
+func TestAdminPluginsVerifyAppliesGuestShape(t *testing.T) {
+	cfg := pluginDirConfig(t)
+	writePluginArchive(t, cfg.PluginDir, "shape", pluginArchiveWithModule(t, "shape", "0.1.0", "", nil, []byte("this is not wasm at all"), "log"))
+	runtime, err := plugins.NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+
+	rec := httptest.NewRecorder()
+	handlePlugins(runtime, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("verify status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var report plugins.VerifyReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, "compile") {
+		t.Fatalf("verify report = %+v, want the non-WASM module refused", report)
 	}
 }
 

@@ -42,6 +42,42 @@ func ModuleWith(imports []string, handle []byte, chunks []DataChunk) []byte {
 // runtime.Close really invoked the guest's mv_shutdown (for example by
 // emitting a metric through a gated host import).
 func ModuleWithShutdown(imports []string, handle, shutdown []byte, chunks []DataChunk) []byte {
+	return ModuleWithLifecycle(imports, Lifecycle{Handle: handle, Shutdown: shutdown}, chunks)
+}
+
+// Lifecycle holds the guest's three lifecycle bodies. A nil body keeps the
+// default no-op that returns zero, so existing fixtures name only the body
+// under test.
+type Lifecycle struct {
+	Init     []byte
+	Handle   []byte
+	Shutdown []byte
+}
+
+// ReturnBody is a lifecycle body that returns v without any host call. The
+// ABI reads a nonzero return from every lifecycle export as a guest failure,
+// so tests use this to prove the host honors it.
+func ReturnBody(v int) []byte {
+	return append(append([]byte{0x00}, I32Const(v)...), 0x0b)
+}
+
+// ModuleWithLifecycle assembles one guest around the given imports, explicit
+// lifecycle bodies and data segments. Import indices follow the slice order,
+// so CallImport(n, ...) addresses imports[n].
+func ModuleWithLifecycle(imports []string, lifecycle Lifecycle, chunks []DataChunk) []byte {
+	return buildModule(imports, lifecycle, chunks, "")
+}
+
+// ModuleMissingExport assembles the base guest without one lifecycle export,
+// keeping the function body in place. It is the shape the host's compile and
+// export pre-flight must refuse without any guest code running.
+func ModuleMissingExport(export string) []byte {
+	return buildModule([]string{"mv_write_output"},
+		Lifecycle{Handle: HandleBody(CallImport(0, 0, len(response)))},
+		[]DataChunk{{0, response}}, export)
+}
+
+func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, omitExport string) []byte {
 	module := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
 
 	writeFunc := append([]byte{0x60}, vec([][]byte{{0x7f}, {0x7f}})...)
@@ -62,23 +98,30 @@ func ModuleWithShutdown(imports []string, handle, shutdown []byte, chunks []Data
 	module = append(module, section(5, vec([][]byte{{0x00, 0x01}}))...)
 
 	n := len(imports)
-	exports := [][]byte{
-		exportBytes("mv_init", 0, byte(n)),
-		exportBytes("mv_handle", 0, byte(n+1)),
-		exportBytes("mv_shutdown", 0, byte(n+2)),
-		exportBytes("memory", 2, 0),
+	var exports [][]byte
+	for _, spec := range []struct {
+		name  string
+		index int
+	}{
+		{"mv_init", 0},
+		{"mv_handle", 1},
+		{"mv_shutdown", 2},
+	} {
+		if spec.name == omitExport {
+			continue
+		}
+		exports = append(exports, exportBytes(spec.name, 0, byte(n+spec.index)))
 	}
+	exports = append(exports, exportBytes("memory", 2, 0))
 	module = append(module, section(7, vec(exports))...)
 
-	noopBody := []byte{0x00, 0x41, 0x00, 0x0b}
-	shutdownBody := shutdown
-	if shutdownBody == nil {
-		shutdownBody = noopBody
-	}
 	bodies := [][]byte{
-		append(uleb(uint64(len(noopBody))), noopBody...),
-		append(uleb(uint64(len(handle))), handle...),
-		append(uleb(uint64(len(shutdownBody))), shutdownBody...),
+		bodyOrDefault(lifecycle.Init),
+		bodyOrDefault(lifecycle.Handle),
+		bodyOrDefault(lifecycle.Shutdown),
+	}
+	for i, body := range bodies {
+		bodies[i] = append(uleb(uint64(len(body))), body...)
 	}
 	module = append(module, section(10, vec(bodies))...)
 
@@ -94,6 +137,14 @@ func ModuleWithShutdown(imports []string, handle, shutdown []byte, chunks []Data
 		module = append(module, section(11, vec(segments))...)
 	}
 	return module
+}
+
+// bodyOrDefault returns the no-op zero-return lifecycle body for nil.
+func bodyOrDefault(body []byte) []byte {
+	if body == nil {
+		return []byte{0x00, 0x41, 0x00, 0x0b}
+	}
+	return body
 }
 
 // AppendNameSection appends a custom "name" section naming one function, the

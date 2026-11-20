@@ -36,6 +36,11 @@ var errInvalidUpload = errors.New("invalid plugin upload")
 const (
 	pluginStorageUnconfiguredMsg = "plugin_dir and plugin_lock_file must be configured"
 	pluginDownloadsDisabledMsg   = "plugin downloads are disabled"
+	// pluginDisabledVerifyMsg is the one refusal for a verify request on a
+	// disabled platform: no runtime exists, so the boot trust and committed
+	// pins cannot be applied and the action must not report a policy it
+	// cannot enforce.
+	pluginDisabledVerifyMsg = "plugins are disabled; enable and restart to verify"
 )
 
 func requirePluginStorage(w http.ResponseWriter, cfg *config.Config) bool {
@@ -139,7 +144,15 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 			}
 			switch request.Action {
 			case "verify":
-				report, err := runtime.Verify(cfg.PluginDir)
+				// A nil runtime is the disabled platform: no boot trust or
+				// committed pins are loaded, so verify refuses explicitly
+				// instead of reporting a policy it cannot apply (RB3).
+				if runtime == nil {
+					auditLog("plugin_verify", "outcome", "refused", "reason", "plugins are disabled")
+					adminjson.WriteErrorJSON(w, http.StatusBadRequest, pluginDisabledVerifyMsg)
+					return
+				}
+				report, err := runtime.Verify(r.Context(), cfg.PluginDir)
 				if err != nil {
 					auditLog("plugin_verify", "outcome", "error", "reason", err.Error())
 					adminjson.WriteErrorJSON(w, http.StatusInternalServerError, err.Error())
