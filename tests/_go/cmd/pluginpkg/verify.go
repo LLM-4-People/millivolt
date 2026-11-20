@@ -118,6 +118,22 @@ func TestVerifyPackageRefusesNonzeroGuestStatus(t *testing.T) {
 	}
 }
 
+// TestVerifyPackageRefusesShutdownOnlyFailure is the A3 N2 producer
+// regression: loadAndPublish discarded runtime.Close's error, so a guest
+// whose only nonzero lifecycle return is mv_shutdown passed verification and
+// left the producer. The deferred close error must refuse the package too.
+func TestVerifyPackageRefusesShutdownOnlyFailure(t *testing.T) {
+	key := testKey(t)
+	failing := wasmfixture.ModuleWithLifecycle([]string{"mv_write_output"}, wasmfixture.Lifecycle{
+		Shutdown: wasmfixture.ReturnBody(1),
+	}, nil)
+	raw, name := fixturePackage(t, failing, []string{"declare_ui_panel"}, "", key)
+	if _, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey), ""); err == nil ||
+		!strings.Contains(err.Error(), "mv_shutdown") {
+		t.Fatalf("a guest failing only mv_shutdown must refuse the package, got %v", err)
+	}
+}
+
 func TestVerifyPackageRefusesMismatchedArchiveName(t *testing.T) {
 	key := testKey(t)
 	raw, _ := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)

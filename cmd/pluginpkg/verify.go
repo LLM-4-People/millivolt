@@ -88,13 +88,21 @@ func verifyPackage(raw []byte, archiveName, signer string, pub ed25519.PublicKey
 // demo's declaration (default neutral), so a filtering guest still runs its
 // declaration path. Guest failures refuse the package; a self-reported
 // plugin_version must equal the manifest version.
-func loadAndPublish(dir string, manifest *plugins.PluginManifest, trust *plugins.Trust, verifyProvider string) (*verifyReport, error) {
+func loadAndPublish(dir string, manifest *plugins.PluginManifest, trust *plugins.Trust, verifyProvider string) (report *verifyReport, err error) {
 	ctx := context.Background()
 	runtime, err := plugins.NewRuntime(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer runtime.Close(ctx)
+	// A guest whose only nonzero return is mv_shutdown fails at Close, so the
+	// deferred close error must refuse the package too. An earlier
+	// load/publish error keeps priority: the close error never masks it.
+	defer func() {
+		if closeErr := runtime.Close(ctx); closeErr != nil && err == nil {
+			report = nil
+			err = closeErr
+		}
+	}()
 	if err := runtime.LoadDirWithPolicy(ctx, dir, trust, nil); err != nil {
 		return nil, err
 	}
