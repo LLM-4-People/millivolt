@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -21,10 +22,18 @@ from .workflows_support import non_comment_lines, shell_declaration
 # config -run line guards the generated settings reference and the prose
 # default claims (R3-C3): docs/settings.md and the root prose pages classify
 # as docs-only, so their Go owners must run on this path too, not only in the
-# code-bearing shard. Go is already set up on both consumers for the mcp line.
+# code-bearing shard. The bounded sdk -run line guards the hand-written skill
+# contract prose (SKILL.md, sdk/README.md, demo-plugins/README.md) whose pins
+# otherwise run only in the demos leg (R4-C2); sdk/go.mod is stdlib-only, so it
+# is offline too. The readability line closes the root README.md wall-of-text
+# arm, the one non-embedded readability source (R4-C2). Go is already set up on
+# both consumers for the mcp line. The completeness census in
+# tests.python.workflows ties every non-embedded docs-only surface to a gate
+# here, so a new uncovered surface reddens instead of drifting green.
 DOCS_VALIDATION_COMMANDS = (
     "python3 -m pip install --require-hashes -r requirements-docs.txt",
     "python3 -B -m tests.repository_check",
+    "python3 -B -O -m tests.python.docs_readability",
     "python3 -B -O -m tests.python.site",
     "python3 -B -O -m tests.python.repository",
     "python3 -B -O -m tests.python.workflows",
@@ -32,7 +41,95 @@ DOCS_VALIDATION_COMMANDS = (
     "python3 -B -m tests.go test -mod=readonly ./internal/config -count=1 -run 'TestSettingsReferenceMatchesTheCode|TestSettingsReferenceCoversEveryOwner|TestProseDefaultsMatchTheSettingsReference'",
     "(cd sdk && go run -mod=readonly ./cmd/gen -check)",
     "(cd sdk && go run -mod=readonly ./cmd/gen -skill -check)",
+    "(cd sdk && go test -mod=readonly -count=1 -run 'TestSkillCapabilityListMatchesSchema|TestSkillBuildModeMatchesProducer|TestSkillAbiProseMatchesSchema' ./abi/v1/)",
 )
+
+
+# The non-embedded docs-only surface census (R4-C2). DOCS_VALIDATION_COMMANDS
+# is the enforced minimum; this census mechanically derives every non-embedded
+# docs-only-classified surface (git ls-files matching the promotion classifier
+# patterns, minus the docs.json markdown twins the site byte gate already
+# covers) and requires each to carry a declared classification. A COVERED
+# surface names the owner gate that must be present in DOCS_VALIDATION_COMMANDS;
+# a DESCRIPTIVE-PROSE surface has no contract gate by explicit declaration; a
+# DEFERRED-AUTH surface names the user authorization its gate landing is
+# sequenced with. A new unclassified surface or a removed COVERED gate reddens,
+# so the hand-enumerated owner list cannot silently miss a sibling surface.
+#
+# Gate identifiers are distinctive fragments of the owner command lines, not
+# copies: the census asserts some owner line carries the fragment, so removing
+# the line reddens without duplicating the command string here.
+DOCS_SURFACE_CLASSIFICATION = (
+    ("skills/millivolt-plugin/SKILL.md", "covered", "TestSkillCapabilityListMatchesSchema"),
+    ("skills/millivolt-plugin/references/*.md", "covered", "-skill -check"),
+    ("sdk/README.md", "covered", "TestSkillCapabilityListMatchesSchema"),
+    ("sdk/abi/v1/contract.md", "covered", "./cmd/gen -check)"),
+    ("demo-plugins/README.md", "covered", "TestSkillCapabilityListMatchesSchema"),
+    ("README.md", "covered", "tests.python.docs_readability"),
+    ("docs/images/brand/*", "covered", "tests.python.site"),
+    ("docs/images/diagrams/*", "descriptive-prose", None),
+    ("site-src/**", "covered", "tests.python.site"),
+    ("scripts/build_site.py", "covered", "tests.python.site"),
+    ("requirements-docs.txt", "covered", "requirements-docs.txt"),
+    (".github/workflows/docs.yml", "covered", "tests.python.workflows"),
+    (".github/workflows/pages.yml", "covered", "tests.python.workflows"),
+    ("DESIGN.md", "descriptive-prose", None),
+    ("PRODUCT.md", "descriptive-prose", None),
+    ("tests/README.md", "descriptive-prose", None),
+    (".github/pull_request_template.md", "descriptive-prose", None),
+    ("demo-plugins/dashboard-focus/README.md", "descriptive-prose", None),
+    ("demo-plugins/opencode-usage-limits/README.md", "descriptive-prose", None),
+)
+
+# AUTH-gallery: the gallery evidence gate (tests.python.gallery: render.check,
+# manifest.verify, caption pins) is sequenced with the ONE user-authorized
+# recapture of the final unified UI. Until then the capture manifest and its
+# plates are a named deferred-auth dependency, not a silent skip. At recapture
+# the coordinator adds "python3 -B -O -m tests.python.gallery" to
+# DOCS_VALIDATION_COMMANDS and flips this row to ("covered",
+# "tests.python.gallery"); the census then enforces the gate on both paths.
+GALLERY_SURFACE_CLASSIFICATION = ("deferred-auth", "AUTH-gallery")
+
+
+def docs_surface_census_errors(patterns: str) -> list[str]:
+    """Require every non-embedded docs-only surface to carry a classification.
+
+    The surface set is derived mechanically: git ls-files matching the
+    promotion classifier's shell-case patterns (a case `*` matches `/`, which
+    fnmatchcase models), minus the docs.json markdown twins whose content drift
+    the site byte gate already catches on the docs-only path. The gallery
+    evidence set comes from the capture registry, so a recaptured plate stays
+    classified while an unregistered new image reddens as unclassified.
+    """
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True,
+                            text=True, timeout=30, check=False)
+    if result.returncode != 0:
+        return ["docs census: git ls-files failed: " + (result.stderr or result.stdout).strip()]
+    case_patterns = patterns.split()
+    try:
+        twins = {page["path"] for page in
+                 json.loads((root / "internal/docs/docs.json").read_text(encoding="utf-8"))["pages"]}
+        capture = json.loads((root / "docs/images/capture.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError) as error:
+        return [f"docs census: cannot read the embedded twins or capture registry: {error}"]
+    gallery = {"docs/images/capture.json"} | {"docs/" + plate["path"] for plate in capture["plates"]}
+    errors = []
+    for surface in sorted(result.stdout.splitlines()):
+        if not any(fnmatchcase(surface, pattern) for pattern in case_patterns):
+            continue
+        if surface in twins:
+            continue
+        if surface in gallery:
+            kind, gate = GALLERY_SURFACE_CLASSIFICATION
+        else:
+            kind, gate = next(((kind, gate) for pattern, kind, gate in DOCS_SURFACE_CLASSIFICATION
+                               if fnmatchcase(surface, pattern)), (None, None))
+        if kind is None:
+            errors.append(f"docs census: non-embedded docs-only surface {surface} has no classification")
+        elif kind == "covered" and not any(gate in line for line in DOCS_VALIDATION_COMMANDS):
+            errors.append(f"docs census: {surface} owner gate {gate!r} is absent from DOCS_VALIDATION_COMMANDS")
+    return errors
 
 
 def github_glob(pattern: str, path: str) -> bool:

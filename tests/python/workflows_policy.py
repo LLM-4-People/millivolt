@@ -13,6 +13,7 @@ from .workflows_docs import (
     WORKFLOW_FAMILY_YAML_GLOB,
     WORKFLOW_SUFFIXES,
     docs_coverage_errors,
+    docs_surface_census_errors,
     github_glob,
     github_glob_errors,
 )
@@ -208,6 +209,11 @@ def check_docs_site(checks: dict, errors: list[str]) -> None:
     for command in docs_commands:
         if not missing_commands(comment_commands(docs_text, (command,)), (command,)):
             errors.append(f"workflows self-check: a commented-out docs command must fail: {command}")
+    # The completeness census derives every non-embedded docs-only surface from
+    # the same classifier patterns the promotion uses and requires a declared
+    # classification with its COVERED gate present in the owner list (R4-C2).
+    required_env = (checks.get("jobs", {}).get("required", {}).get("env", {}) or {})
+    errors.extend(docs_surface_census_errors(str(required_env.get("DOCS_PATH_PATTERNS", ""))))
     docs_paths = docs_push.get("paths") or []
     docs_pr_paths = (docs_on.get("pull_request") or {}).get("paths") or []
     if docs_paths != docs_pr_paths:

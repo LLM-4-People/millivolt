@@ -1046,10 +1046,12 @@ jobs:
           python3 -m pip install --require-hashes -r requirements-docs.txt
           (cd sdk && go run -mod=readonly ./cmd/gen -check)
           (cd sdk && go run -mod=readonly ./cmd/gen -skill -check)
+          (cd sdk && go test -mod=readonly -count=1 -run 'TestSkillCapabilityListMatchesSchema|TestSkillBuildModeMatchesProducer|TestSkillAbiProseMatchesSchema' ./abi/v1/)
           python3 -B -O -m tests.python.site
           python3 -B -O -m tests.python.repository
           python3 -B -O -m tests.python.workflows
           python3 -B -m tests.repository_check
+          python3 -B -O -m tests.python.docs_readability
           python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1
           python3 -B -m tests.go test -mod=readonly ./internal/config -count=1 -run 'TestSettingsReferenceMatchesTheCode|TestSettingsReferenceCoversEveryOwner|TestProseDefaultsMatchTheSettingsReference'
       - name: Require an unreleased version for main promotions
