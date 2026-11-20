@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -827,34 +828,30 @@ func validatePlugins(c *Config) error {
 // over it, and a failed Save embeds the attacker-chosen target raw in the boot
 // error (R4-C1). The gate closes the product-documented co-location channel at
 // load; a lock in any other attacker-writable directory outside product
-// knowledge stays operator responsibility. Symlinks resolve on both sides
-// (filepath.Abs + EvalSymlinks on the parents) so an intermediate link
-// component cannot smuggle the lock inside. The literal entry location is
-// checked even when the lock is a link pointing out, and a link resolving into
-// a plugin directory is refused too; a non-existent lock resolves through its
-// parent. Plugin keys are boot-bound, so this runs at load validation.
+// knowledge stays operator responsibility.
+//
+// Resolution mirrors the kernel: the RAW spelling is walked component by
+// component (resolvePhysical), never lexically cleaned first, so a ".." after
+// a symlink component steps to the link target's physical parent and an
+// intermediate link component cannot smuggle the lock inside (V4-1). The
+// literal entry location is checked even when the lock is a link pointing out,
+// and a link resolving into a plugin directory is refused too - including a
+// dangling leaf whose destination does not exist yet and any in-dir hop of the
+// leaf's link chain, which an attacker can plant or flip (V4-2). A non-existent
+// component is appended literally so a lock before its first commit still
+// resolves. Plugin keys are boot-bound, so this runs at load validation.
 func validatePluginLockPlacement(c *Config) error {
 	if c.PluginLockFile == "" || (c.PluginDir == "" && c.PluginInboxDir == "") {
 		return nil
 	}
-	lockAbs, err := filepath.Abs(c.PluginLockFile)
+	lock, err := resolvePhysical(c.PluginLockFile)
 	if err != nil {
 		return fmt.Errorf("plugin_lock_file: %w", err)
 	}
-	// The literal entry location resolves the parent's real path and rejoins
-	// the base without following the leaf, so a co-located link flipped to an
-	// outside victim is still refused by its placement.
-	lockDirReal, err := realPath(filepath.Dir(lockAbs))
-	if err != nil {
-		return fmt.Errorf("plugin_lock_file: %w", err)
-	}
-	lockLiteral := filepath.Join(lockDirReal, filepath.Base(lockAbs))
-	// The fully resolved target follows the leaf link when it exists: a lock
-	// configured outside but linking into a plugin directory is refused here.
-	lockResolved, err := realPath(lockAbs)
-	if err != nil {
-		return fmt.Errorf("plugin_lock_file: %w", err)
-	}
+	// The literal entry, the fully resolved target, and every hop of the leaf's
+	// link chain are each a location an attacker can plant or flip when it lies
+	// inside a plugin directory, so the gate refuses all of them.
+	lockLocations := append([]string{lock.literal, lock.resolved}, lock.hops...)
 	for _, dir := range [...]struct {
 		key   string
 		value string
@@ -869,36 +866,162 @@ func validatePluginLockPlacement(c *Config) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", dir.key, err)
 		}
-		if pathInside(lockLiteral, dirReal) || pathInside(lockResolved, dirReal) {
-			return fmt.Errorf("plugin_lock_file: %q must not resolve inside %s (%q): the plugin directories hold attacker-writable entries, so a co-located lock is a plantable symlink-overwrite channel; place the lock outside them, for example beside plugin_trust_file",
-				c.PluginLockFile, dir.key, dir.value)
+		for _, loc := range lockLocations {
+			if pathInside(loc, dirReal) {
+				return fmt.Errorf("plugin_lock_file: %q must not resolve inside %s (%q): the plugin directories hold attacker-writable entries, so a co-located lock is a plantable symlink-overwrite channel; place the lock outside them, for example beside plugin_trust_file",
+					c.PluginLockFile, dir.key, dir.value)
+			}
 		}
 	}
 	return nil
 }
 
-// realPath resolves path to an absolute real path, following symlinks on every
-// existing component. A non-existent leaf (a lock file before its first commit,
-// or a not-yet-created plugin directory) resolves through its parent so the
-// placement gate still sees the literal location; a resolution failure other
-// than absence is returned so the gate fails closed.
+// maxLockSymlinkHops bounds the symlinks the placement gate follows while
+// resolving a lock path, mirroring the kernel's ELOOP limit so a link loop
+// fails closed instead of hanging load validation.
+const maxLockSymlinkHops = 40
+
+// physicalResolution is the kernel-style resolution of one raw lock spelling.
+// literal is the leaf entry's own location (its symlink is not followed),
+// resolved is the fully resolved target (a dangling leaf's destination
+// included), and hops are the locations of every symlink followed in the leaf's
+// link chain.
+type physicalResolution struct {
+	literal  string
+	resolved string
+	hops     []string
+}
+
+// resolvePhysical walks the RAW spelling component by component the way the
+// kernel resolves a pathname, never lexically cleaning it first: filepath.Abs
+// and filepath.Clean would collapse a ".." that the kernel resolves only after
+// following the symlink before it (V4-1). It follows every symlink it meets -
+// including a dangling leaf, whose destination Lstat still reveals - applies
+// ".." against the resolved physical prefix, and appends non-existent
+// components literally so a lock before its first commit still resolves. Only
+// the leaf's link chain is recorded as hops; intermediate components are
+// resolved physically but their links are operator-trusted spellings, not the
+// leaf chain the hop containment targets. A resolution error other than
+// absence is returned so the gate fails closed.
+func resolvePhysical(path string) (physicalResolution, error) {
+	comps, err := rawComponents(path)
+	if err != nil {
+		return physicalResolution{}, err
+	}
+	root := string(filepath.Separator)
+	if len(comps) == 0 {
+		return physicalResolution{literal: root, resolved: root}, nil
+	}
+	w := symlinkWalker{remaining: maxLockSymlinkHops}
+	// Walk the parent components physically; the literal entry location is the
+	// resolved parent plus the base name, without following the leaf link.
+	parent, err := w.walk(comps[:len(comps)-1], root, false)
+	if err != nil {
+		return physicalResolution{}, err
+	}
+	base := comps[len(comps)-1]
+	literal := filepath.Join(parent, base)
+	// Walk the leaf, following its link chain and recording each hop.
+	resolved, err := w.walk(comps[len(comps)-1:], parent, true)
+	if err != nil {
+		return physicalResolution{}, err
+	}
+	return physicalResolution{literal: literal, resolved: resolved, hops: w.hops}, nil
+}
+
+// realPath resolves path to its absolute physical path, following symlinks on
+// every existing component and a dangling leaf's destination, and appending
+// non-existent components literally. It is the resolved-path owner the gate
+// uses for the plugin directories; a resolution failure other than absence is
+// returned so the gate fails closed.
 func realPath(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
+	res, err := resolvePhysical(path)
+	return res.resolved, err
+}
+
+// symlinkWalker carries the shared hop budget and the recorded leaf-chain hops
+// across the recursive resolution of a path and its symlink destinations.
+type symlinkWalker struct {
+	hops      []string
+	remaining int
+}
+
+// walk resolves comps from prefix physically. ".." steps to the physical parent
+// of the resolved prefix; an existing symlink is followed (its destination
+// resolved even when dangling) and, when recordHops is set, recorded as a hop;
+// a non-existent component is appended literally. Any resolution error other
+// than absence fails closed.
+func (w *symlinkWalker) walk(comps []string, prefix string, recordHops bool) (string, error) {
+	for _, comp := range comps {
+		if comp == ".." {
+			// prefix is fully resolved, so Dir is its physical parent.
+			prefix = filepath.Dir(prefix)
+			continue
+		}
+		candidate := filepath.Join(prefix, comp)
+		fi, err := os.Lstat(candidate)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				prefix = candidate // absent: append literally, cannot be a link
+				continue
+			}
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			prefix = candidate
+			continue
+		}
+		// Lstat detects a symlink even when its target does not exist.
+		if w.remaining <= 0 {
+			return "", fmt.Errorf("too many levels of symbolic links resolving %q", candidate)
+		}
+		w.remaining--
+		if recordHops {
+			w.hops = append(w.hops, candidate)
+		}
+		target, err := os.Readlink(candidate)
+		if err != nil {
+			return "", err
+		}
+		targetPrefix := string(filepath.Separator)
+		if !filepath.IsAbs(target) {
+			targetPrefix = prefix // a relative target resolves against the link's parent
+		}
+		resolvedTarget, err := w.walk(splitComponents(target), targetPrefix, recordHops)
+		if err != nil {
+			return "", err
+		}
+		prefix = resolvedTarget
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err == nil {
-		return resolved, nil
+	return prefix, nil
+}
+
+// rawComponents absolutizes a raw pathname against cwd WITHOUT lexically
+// cleaning it, then splits it into significant components, dropping empty and
+// "." elements but keeping ".." for the walker to apply against the resolved
+// physical prefix.
+func rawComponents(path string) ([]string, error) {
+	comps := splitComponents(path)
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		comps = append(splitComponents(cwd), comps...)
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
+	return comps, nil
+}
+
+// splitComponents splits a pathname on the separator, dropping empty and "."
+// elements and keeping "..".
+func splitComponents(path string) []string {
+	var comps []string
+	for _, c := range strings.Split(path, string(filepath.Separator)) {
+		if c != "" && c != "." {
+			comps = append(comps, c)
+		}
 	}
-	parent, err := realPath(filepath.Dir(abs))
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(parent, filepath.Base(abs)), nil
+	return comps
 }
 
 // pathInside reports whether child resolves to parent itself or a path beneath

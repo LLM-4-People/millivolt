@@ -664,13 +664,15 @@ func TestPluginBootRecoveryToggle(t *testing.T) {
 // plugin_inbox_dir, fail-closed naming both keys, and accepts an outside
 // placement. Those directories hold attacker-writable guest entries while
 // Locks.Save commits through the atomicfile follow contract, so a co-located
-// lock is a plantable symlink-overwrite channel. Symlinks resolve on both
-// sides: an intermediate link component cannot smuggle the lock inside, a
+// lock is a plantable symlink-overwrite channel. Resolution mirrors the kernel
+// on both sides: the raw spelling is walked physically (never lexically cleaned
+// first), so an intermediate link component cannot smuggle the lock inside, a
 // co-located link flipped to an outside victim is refused by its literal
 // placement, and a lock configured outside but linking in is refused by its
-// resolved target. Relative/.. spellings and a non-existent lock resolve
-// through their parents. At HEAD validatePlugins was length-only and accepted
-// every co-located placement below.
+// resolved target - including a dangling leaf's destination and any in-dir hop
+// of the leaf's chain (V4-1/V4-2). Relative/.. spellings and a non-existent lock
+// resolve through their parents. Before R4-C1 validatePlugins was length-only
+// and accepted every co-located placement below.
 func TestPluginLockPlacementGate(t *testing.T) {
 	// placement builds a config with one plugin directory and a lock path,
 	// then returns the Validate error so each arm asserts the gate's verdict.
@@ -821,6 +823,171 @@ func TestPluginLockPlacementGate(t *testing.T) {
 		}
 		// The lock is co-located in the real directory the link names.
 		err := placement(t, "plugin_dir", dirLink, filepath.Join(realDir, "plugins.lock.json"))
+		requireRefused(t, err, "plugin_dir")
+	})
+
+	// V4-1/V4-2: the gate must mirror the kernel's physical resolution of the
+	// RAW spelling. A lexical Clean before resolution collapses a ".." that the
+	// kernel resolves only after following the symlink before it, and an
+	// existence-only leaf follow loses a dangling link's destination and its
+	// in-dir hops. Each arm below reddens at be115241 (gate accepts the plantable
+	// placement, or over-refuses the physically outside one).
+	t.Run("raw symlink dot-dot physically inside refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		sub := filepath.Join(dir, "sub")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(root, "link")
+		if err := os.Symlink(sub, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		// The RAW spelling is what YAML delivers: the kernel follows
+		// link -> dir/sub then resolves ".." to dir, so the physical entry is
+		// dir/lock.json (inside). Cleaning first would see root/lock.json
+		// (outside) and miss it (V4-1).
+		lock := root + "/link/../lock.json"
+		err := placement(t, "plugin_dir", dir, lock)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("raw symlink dot-dot physically outside accepted", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		outside := filepath.Join(root, "outside")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(outside, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(dir, "link")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		// Physical entry is root/lock.json (outside): link -> outside, ".." ->
+		// root. The lexical spelling cleans to dir/lock.json (inside); correct
+		// physical resolution accepts it instead of over-refusing (V4-1 reverse).
+		lock := dir + "/link/../lock.json"
+		if err := placement(t, "plugin_dir", dir, lock); err != nil {
+			t.Fatalf("physically outside lock over-refused: %v", err)
+		}
+	})
+	t.Run("dangling outside lock symlink into plugin_dir refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		cfgDir := filepath.Join(root, "config")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		lock := filepath.Join(cfgDir, "plugins.lock.json")
+		// Dangling: the destination inside plugin_dir does not exist yet. Lstat
+		// still sees the leaf link, so its destination must be resolved (V4-2a).
+		if err := os.Symlink(filepath.Join(dir, "plugins.lock.json"), lock); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		err := placement(t, "plugin_dir", dir, lock)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("planted in-dir hop to outside victim refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		cfgDir := filepath.Join(root, "config")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		victim := filepath.Join(root, "victim.json")
+		if err := os.WriteFile(victim, []byte("victim"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hop := filepath.Join(dir, "plugins.lock.json")
+		if err := os.Symlink(victim, hop); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		lock := filepath.Join(cfgDir, "plugins.lock.json")
+		if err := os.Symlink(hop, lock); err != nil {
+			t.Fatal(err)
+		}
+		// The final target is outside, but the chain hops the attacker-writable
+		// plugin_dir entry, which can be flipped to any victim (V4-2b).
+		err := placement(t, "plugin_dir", dir, lock)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("symlink loop fails closed", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		cfgDir := filepath.Join(root, "config")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		lock := filepath.Join(cfgDir, "plugins.lock.json")
+		if err := os.Symlink(lock, lock); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		// A self-referential link must fail closed on the bounded hop count,
+		// never hang load validation.
+		if err := placement(t, "plugin_dir", dir, lock); err == nil {
+			t.Fatal("symlink loop accepted, want a fail-closed resolution refusal")
+		}
+	})
+
+	// Preservation arms (probe-verified at be115241, green before and after):
+	// legitimate outside deployment symlinks stay accepted and the degenerate
+	// co-location spellings stay refused, so the strengthened resolution breaks
+	// no accepted case.
+	t.Run("outside symlinked lock accepted", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		cfgDir := filepath.Join(root, "config")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(cfgDir, "real-lock.json")
+		if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		lock := filepath.Join(cfgDir, "plugins.lock.json")
+		if err := os.Symlink(target, lock); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if err := placement(t, "plugin_dir", dir, lock); err != nil {
+			t.Fatalf("legitimate outside symlinked lock rejected: %v", err)
+		}
+		// A dangling outside target stays accepted too (the first commit creates it).
+		dangling := filepath.Join(cfgDir, "future.lock.json")
+		if err := os.Symlink(filepath.Join(cfgDir, "not-yet.json"), dangling); err != nil {
+			t.Fatal(err)
+		}
+		if err := placement(t, "plugin_dir", dir, dangling); err != nil {
+			t.Fatalf("outside dangling symlinked lock rejected: %v", err)
+		}
+	})
+	t.Run("lock equal to plugin_dir refused", func(t *testing.T) {
+		dir := t.TempDir()
+		err := placement(t, "plugin_dir", dir, dir)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("trailing separators refused like clean spelling", func(t *testing.T) {
+		dir := t.TempDir()
+		sep := string(filepath.Separator)
+		err := placement(t, "plugin_dir", dir+sep, filepath.Join(dir, "plugins.lock.json")+sep)
+		requireRefused(t, err, "plugin_dir")
+	})
+	t.Run("deep non-existent parent inside plugin_dir refused", func(t *testing.T) {
+		dir := t.TempDir()
+		err := placement(t, "plugin_dir", dir, filepath.Join(dir, "a", "b", "c", "plugins.lock.json"))
 		requireRefused(t, err, "plugin_dir")
 	})
 }

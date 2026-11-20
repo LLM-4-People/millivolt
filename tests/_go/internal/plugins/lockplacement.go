@@ -246,3 +246,109 @@ func TestLockPlacementGateRefusesFailedSaveForgeryArm(t *testing.T) {
 		t.Fatalf("forged target created despite the gate refusal: %v", statErr)
 	}
 }
+
+// TestLockPlacementGateRefusesLexicalDotDotArm ports the V4-1 lexical
+// dot-dot-after-symlink probe: the raw lock spelling "<root>/link/../lock.json"
+// with link -> plugin_dir/sub physically commits inside plugin_dir, while a
+// lexical Clean before resolution sees an outside path and accepts it. The
+// gate must resolve the raw spelling physically and refuse the co-located
+// placement, so the planted flip never overwrites the outside victim.
+func TestLockPlacementGateRefusesLexicalDotDotArm(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "plugins")
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	lockPath := root + "/link/../lock.json" // raw YAML-style spelling, no Clean
+	physical := filepath.Join(dir, "lock.json")
+	decoy := filepath.Join(dir, "decoy-lock.json")
+	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
+	if err := locks.SetPin("evil.mvplugin", strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(decoy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(decoy, physical); err != nil {
+		t.Fatal(err)
+	}
+	// The read side follows the raw spelling physically and sees the decoy.
+	if _, err := LoadLocks(lockPath); err != nil {
+		t.Fatalf("decoy read through the raw spelling must pass: %v", err)
+	}
+	victim := filepath.Join(root, "victim.txt")
+	if err := os.WriteFile(victim, []byte(lockPlacementSentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flipLockLink(t, physical, victim)
+	requireLockPlacementRefusal(t, lockPlacementConfig(dir, lockPath).Validate())
+	requireVictimUntouched(t, victim)
+}
+
+// TestLockPlacementGateRefusesDanglingIntoArm ports the V4-2a dangling probe:
+// an outside lock symlink whose destination inside plugin_dir does not exist
+// yet. The first Save would create the lock inside through the link and a
+// planted flip would then overwrite an outside victim. The gate must resolve
+// the dangling leaf's destination and refuse the placement at load.
+func TestLockPlacementGateRefusesDanglingIntoArm(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "plugins")
+	cfgDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(cfgDir, "plugins.lock.json")
+	physical := filepath.Join(dir, "plugins.lock.json")
+	if err := os.Symlink(physical, lockPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// The dangling read tolerates absence (the install/pin tolerance).
+	if _, err := loadLocksForInstall(lockPath); err != nil {
+		t.Fatalf("dangling read must yield empty locks: %v", err)
+	}
+	victim := filepath.Join(root, "victim.txt")
+	if err := os.WriteFile(victim, []byte(lockPlacementSentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireLockPlacementRefusal(t, lockPlacementConfig(dir, lockPath).Validate())
+	requireVictimUntouched(t, victim)
+}
+
+// TestLockPlacementGateRefusesPlantedHopArm ports the V4-2b planted-hop probe:
+// the attacker plants the in-dir destination as a link to an outside victim
+// before boot, so the lock's link chain hops the attacker-writable plugin_dir
+// entry while the final target lands outside. The gate must refuse any in-dir
+// hop of the leaf's chain, not just the literal entry and the final target.
+func TestLockPlacementGateRefusesPlantedHopArm(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "plugins")
+	cfgDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(root, "victim.txt")
+	if err := os.WriteFile(victim, []byte(lockPlacementSentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hop := filepath.Join(dir, "plugins.lock.json")
+	if err := os.Symlink(victim, hop); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	lockPath := filepath.Join(cfgDir, "plugins.lock.json")
+	if err := os.Symlink(hop, lockPath); err != nil {
+		t.Fatal(err)
+	}
+	requireLockPlacementRefusal(t, lockPlacementConfig(dir, lockPath).Validate())
+	requireVictimUntouched(t, victim)
+}
