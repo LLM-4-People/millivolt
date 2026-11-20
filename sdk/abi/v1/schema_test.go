@@ -280,6 +280,7 @@ var buildModeProseCopies = []string{
 	"sdk/README.md",
 	"docs/plugin-authoring.md",
 	"demo-plugins/README.md",
+	"tests/_go/cmd/pluginpkg/verify.go",
 }
 
 // TestSkillBuildModeMatchesProducer pins the build-mode token to its one
