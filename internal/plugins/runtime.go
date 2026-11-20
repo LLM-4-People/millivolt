@@ -387,10 +387,11 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 var lifecycleExports = []string{"mv_init", "mv_handle", "mv_shutdown"}
 
 // compileGuest compiles one guest and refuses a module that omits a lifecycle
-// export. It runs no guest code: the start section executes at instantiation,
-// not compilation, so Verify can apply the same shape pre-flight that load
-// applies before instantiation. A refused compile releases its compiled code
-// through the same no-op closer wazero uses for an instantiation failure.
+// export or declares one with a shape other than the ABI's () -> i32. It runs
+// no guest code: the start section executes at instantiation, not compilation,
+// so Verify can apply the same shape pre-flight that load applies before
+// instantiation. A refused compile releases its compiled code through the
+// same no-op closer wazero uses for an instantiation failure.
 func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.CompiledModule, error) {
 	compiled, err := r.rt.CompileModule(ctx, code)
 	if err != nil {
@@ -398,9 +399,15 @@ func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.Compile
 	}
 	exported := compiled.ExportedFunctions()
 	for _, name := range lifecycleExports {
-		if _, ok := exported[name]; !ok {
+		fn, ok := exported[name]
+		if !ok {
 			_ = compiled.Close(ctx)
 			return nil, fmt.Errorf("missing export %q", name)
+		}
+		if params, results := fn.ParamTypes(), fn.ResultTypes(); len(params) != 0 ||
+			len(results) != 1 || results[0] != api.ValueTypeI32 {
+			_ = compiled.Close(ctx)
+			return nil, fmt.Errorf("export %q must declare () -> i32", name)
 		}
 	}
 	return compiled, nil

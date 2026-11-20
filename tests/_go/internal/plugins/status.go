@@ -340,6 +340,30 @@ func TestVerifyAppliesBootPolicy(t *testing.T) {
 		}
 	})
 
+	t.Run("void lifecycle export", func(t *testing.T) {
+		// A lifecycle export declared () -> () violates the ABI's () -> i32
+		// shape. The shared compile pre-flight must refuse it for both boot
+		// and Verify, before any guest code runs (A3 N3/N4).
+		for _, export := range []string{"mv_init", "mv_handle", "mv_shutdown"} {
+			t.Run(export, func(t *testing.T) {
+				dir := t.TempDir()
+				writeRuntimeArchive(t, dir, "shape", "0.1.0", wasmfixture.ModuleVoidExport(export), []string{capLog}, "", nil)
+				r := newTestRuntime(t)
+				want := fmt.Sprintf("export %q must declare () -> i32", export)
+				if err := r.LoadDir(context.Background(), dir); err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("boot accepted a void %s: %v", export, err)
+				}
+				report, err := r.Verify(context.Background(), dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, want) {
+					t.Fatalf("Verify reported loadable for a void %s: %+v", export, report)
+				}
+			})
+		}
+	})
+
 	t.Run("nil runtime refuses", func(t *testing.T) {
 		dir := t.TempDir()
 		writeRuntimeArchive(t, dir, "dev", "0.1.0", code, []string{capLog}, "", nil)

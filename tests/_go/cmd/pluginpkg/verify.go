@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -139,6 +141,21 @@ func TestVerifyPackageRefusesMismatchedArchiveName(t *testing.T) {
 	raw, _ := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)
 	if _, err := verifyPackage(raw, "other-name.mvplugin", "release", key.Public().(ed25519.PublicKey), ""); err == nil {
 		t.Fatal("an archive name that does not match the manifest id must be refused")
+	}
+}
+
+// TestProducerLoadsTheRealCSharedDemo proves the lifecycle signature
+// pre-flight keeps the real reactor shape loadable (A3 N3/N4): the producer
+// builds the shipped demo with -buildmode=c-shared, whose void _initialize
+// stays outside the required () -> i32 export list, and the full verification
+// chain loads it in both trust arms.
+func TestProducerLoadsTheRealCSharedDemo(t *testing.T) {
+	out := t.TempDir()
+	if err := run("../../demo-plugins/opencode-usage-limits", out, "", "", "release"); err != nil {
+		t.Fatalf("producer refused the real c-shared demo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "opencode-usage-limits.mvplugin")); err != nil {
+		t.Fatalf("producer did not write the demo archive: %v", err)
 	}
 }
 

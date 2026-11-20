@@ -4,7 +4,9 @@
 // (i32, i32) -> i32 shape; the guest exports the three lifecycle functions
 // plus its memory. Data chunks land at fixed guest offsets the test bodies
 // reference, and guest buffers live at GuestBufferOffset, far above any
-// fixture payload.
+// fixture payload. Shape variants omit one lifecycle export, declare one
+// void, or add a result-bearing _initialize for the host's pre-flight and
+// initializer regressions.
 package wasmfixture
 
 // GuestBufferOffset is the scratch region guests use for host-call buffers,
@@ -65,7 +67,7 @@ func ReturnBody(v int) []byte {
 // lifecycle bodies and data segments. Import indices follow the slice order,
 // so CallImport(n, ...) addresses imports[n].
 func ModuleWithLifecycle(imports []string, lifecycle Lifecycle, chunks []DataChunk) []byte {
-	return buildModule(imports, lifecycle, chunks, "")
+	return buildModule(imports, lifecycle, chunks, moduleShape{})
 }
 
 // ModuleMissingExport assembles the base guest without one lifecycle export,
@@ -74,17 +76,50 @@ func ModuleWithLifecycle(imports []string, lifecycle Lifecycle, chunks []DataChu
 func ModuleMissingExport(export string) []byte {
 	return buildModule([]string{"mv_write_output"},
 		Lifecycle{Handle: HandleBody(CallImport(0, 0, len(response)))},
-		[]DataChunk{{0, response}}, export)
+		[]DataChunk{{0, response}}, moduleShape{omitExport: export})
 }
 
-func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, omitExport string) []byte {
+// ModuleVoidExport assembles the base guest with one lifecycle export
+// declared () -> () instead of the ABI's () -> i32, its body the void no-op
+// (the other slots keep the zero-return no-op). The host must refuse the
+// shape at the shared compile pre-flight, before any guest code runs.
+func ModuleVoidExport(export string) []byte {
+	return buildModule([]string{"mv_write_output"}, Lifecycle{},
+		[]DataChunk{{0, response}}, moduleShape{voidExport: export})
+}
+
+// ModuleWithInitializer assembles the base guest plus a result-bearing
+// _initialize export running the given body, the older reactor initializer
+// the host calls before mv_init. A nonzero return must fail the load.
+func ModuleWithInitializer(initializer []byte) []byte {
+	return buildModule([]string{"mv_write_output"},
+		Lifecycle{Handle: HandleBody(CallImport(0, 0, len(response)))},
+		[]DataChunk{{0, response}}, moduleShape{initializer: initializer})
+}
+
+// moduleShape carries the optional shape mutations a test needs beyond the
+// base guest: one omitted lifecycle export, one lifecycle export declared
+// () -> () instead of () -> i32, and an optional result-bearing _initialize.
+type moduleShape struct {
+	omitExport  string
+	voidExport  string
+	initializer []byte
+}
+
+func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shape moduleShape) []byte {
 	module := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
 
 	writeFunc := append([]byte{0x60}, vec([][]byte{{0x7f}, {0x7f}})...)
 	writeFunc = append(writeFunc, vec([][]byte{{0x7f}})...)
 	lifecycleFunc := append([]byte{0x60}, vec(nil)...)
 	lifecycleFunc = append(lifecycleFunc, vec([][]byte{{0x7f}})...)
-	module = append(module, section(1, vec([][]byte{writeFunc, lifecycleFunc}))...)
+	types := [][]byte{writeFunc, lifecycleFunc}
+	if shape.voidExport != "" {
+		voidFunc := append([]byte{0x60}, vec(nil)...)
+		voidFunc = append(voidFunc, vec(nil)...)
+		types = append(types, voidFunc)
+	}
+	module = append(module, section(1, vec(types))...)
 
 	var impEntries [][]byte
 	for _, name := range imports {
@@ -94,34 +129,52 @@ func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, omit
 	}
 	module = append(module, section(2, vec(impEntries))...)
 
-	module = append(module, section(3, vec([][]byte{{0x01}, {0x01}, {0x01}}))...)
-	module = append(module, section(5, vec([][]byte{{0x00, 0x01}}))...)
-
-	n := len(imports)
-	var exports [][]byte
-	for _, spec := range []struct {
+	slots := []struct {
 		name  string
 		index int
 	}{
 		{"mv_init", 0},
 		{"mv_handle", 1},
 		{"mv_shutdown", 2},
-	} {
-		if spec.name == omitExport {
+	}
+	funcTypes := [][]byte{{0x01}, {0x01}, {0x01}}
+	for i, slot := range slots {
+		if slot.name == shape.voidExport {
+			funcTypes[i] = []byte{0x02}
+		}
+	}
+	if shape.initializer != nil {
+		funcTypes = append(funcTypes, []byte{0x01})
+	}
+	module = append(module, section(3, vec(funcTypes))...)
+	module = append(module, section(5, vec([][]byte{{0x00, 0x01}}))...)
+
+	n := len(imports)
+	var exports [][]byte
+	for _, spec := range slots {
+		if spec.name == shape.omitExport {
 			continue
 		}
 		exports = append(exports, exportBytes(spec.name, 0, byte(n+spec.index)))
 	}
 	exports = append(exports, exportBytes("memory", 2, 0))
+	if shape.initializer != nil {
+		exports = append(exports, exportBytes("_initialize", 0, byte(n+3)))
+	}
 	module = append(module, section(7, vec(exports))...)
 
-	bodies := [][]byte{
-		bodyOrDefault(lifecycle.Init),
-		bodyOrDefault(lifecycle.Handle),
-		bodyOrDefault(lifecycle.Shutdown),
+	rawBodies := [][]byte{lifecycle.Init, lifecycle.Handle, lifecycle.Shutdown}
+	var bodies [][]byte
+	for i, body := range rawBodies {
+		if body == nil && slots[i].name == shape.voidExport {
+			body = []byte{0x00, 0x0b} // no locals, end: the void no-op
+		} else {
+			body = bodyOrDefault(body)
+		}
+		bodies = append(bodies, append(uleb(uint64(len(body))), body...))
 	}
-	for i, body := range bodies {
-		bodies[i] = append(uleb(uint64(len(body))), body...)
+	if shape.initializer != nil {
+		bodies = append(bodies, append(uleb(uint64(len(shape.initializer))), shape.initializer...))
 	}
 	module = append(module, section(10, vec(bodies))...)
 

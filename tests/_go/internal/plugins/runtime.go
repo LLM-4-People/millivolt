@@ -24,6 +24,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/plugincred"
+	"github.com/LLM-4-People/millivolt/internal/plugins/wasmfixture"
 )
 
 func pluginHash(code []byte) string {
@@ -400,6 +401,50 @@ func TestRuntimeNonzeroShutdownReturnsError(t *testing.T) {
 	if out := logs.String(); !strings.Contains(out, "shutdown failed") || !strings.Contains(out, "guest returned status 1") {
 		t.Fatalf("nonzero mv_shutdown was not logged with its status: %q", out)
 	}
+}
+
+// TestRuntimeInitializerResultEnforced pins the optional _initialize arm of
+// the lifecycle shape contract (A3 N3/N4): a result-bearing initializer that
+// returns nonzero fails the load before mv_init, a zero result loads, and the
+// base guest without an initializer still loads. The initializer stays out of
+// the required () -> i32 export list; its result is checked when called.
+func TestRuntimeInitializerResultEnforced(t *testing.T) {
+	t.Run("nonzero initializer fails load", func(t *testing.T) {
+		dir := t.TempDir()
+		code := wasmfixture.ModuleWithInitializer(fixtureReturnBody(2))
+		writePlugin(t, dir, "fixture", code, []string{capLog})
+		r := newTestRuntime(t)
+		err := r.LoadDir(context.Background(), dir)
+		if err == nil || !strings.Contains(err.Error(), "_initialize") || !strings.Contains(err.Error(), "guest returned status 2") {
+			t.Fatalf("LoadDir error = %v, want a classed _initialize guest failure", err)
+		}
+		if r.Enabled() || len(r.Status().Modules) != 0 {
+			t.Fatal("a guest whose _initialize failed was loaded")
+		}
+	})
+	t.Run("zero initializer loads", func(t *testing.T) {
+		dir := t.TempDir()
+		code := wasmfixture.ModuleWithInitializer(fixtureReturnBody(0))
+		writePlugin(t, dir, "fixture", code, []string{capLog})
+		r := newTestRuntime(t)
+		if err := r.LoadDir(context.Background(), dir); err != nil {
+			t.Fatalf("a zero-return _initialize must load: %v", err)
+		}
+		if !r.Enabled() {
+			t.Fatal("runtime must report the loaded guest")
+		}
+	})
+	t.Run("no initializer loads", func(t *testing.T) {
+		dir := t.TempDir()
+		writePlugin(t, dir, "fixture", fixtureModule(), []string{capLog})
+		r := newTestRuntime(t)
+		if err := r.LoadDir(context.Background(), dir); err != nil {
+			t.Fatalf("the base guest without an initializer must load: %v", err)
+		}
+		if !r.Enabled() {
+			t.Fatal("runtime must report the loaded guest")
+		}
+	})
 }
 
 func TestRuntimeDuplicateIDRejected(t *testing.T) {
