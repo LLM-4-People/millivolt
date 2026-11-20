@@ -1296,6 +1296,16 @@ class PublishedContracts(unittest.TestCase):
             self.assertTrue(any(gate in line for line in DOCS_VALIDATION_COMMANDS),
                              f"{surface} owner gate {gate!r} must run on the docs-only path")
 
+    def test_operations_pin_section_states_the_deletion_residual(self):
+        """The missing-lock tolerance has an operator-visible residual: a
+        missing document reads as empty committed state, so deleting the lock
+        file drops every pin and install record. The pin section must state
+        that residual instead of implying absence is harmless (A1 N1)."""
+        operations = re.sub(r"\s+", " ", self.read("docs/operations.md"))
+        section = operations.split("### Verify and pin", 1)[1].split("### ", 1)[0]
+        self.assertIn("Deleting the lock document drops every committed pin and install record",
+                      section)
+
     def test_authoring_guide_documents_the_verify_provider_declaration(self):
         """The producer's optional verify_provider declaration field is
         discoverable in the authoring guide's manifest section, with its

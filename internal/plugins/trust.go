@@ -246,7 +246,8 @@ type Locks struct {
 // through this one loader, so a configured lock path that the first install
 // has not created yet never blocks boot. Every document that exists is
 // fail-closed: malformed, oversized, duplicate-key and invalid shapes are
-// refused, so tolerating absence never weakens pin enforcement.
+// refused. Absence is empty committed state, so deleting the document drops
+// every pin and install record until a mutation recreates it.
 func LoadLocks(path string) (*Locks, error) {
 	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
 	if path == "" {

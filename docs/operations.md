@@ -278,6 +278,8 @@ it cannot apply. `{"action":"pin"}` records
 every module's current digest in the lock file; pin requires `plugin_lock_file`
 and is refused otherwise. Both actions are global and report every module. A
 pinned module whose digest changes fails boot until the pins are refreshed.
+Deleting the lock document drops every committed pin and install record,
+because a missing file reads as empty committed state.
 
 ### Boot-bound loading and recovery
 
