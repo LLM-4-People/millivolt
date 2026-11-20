@@ -360,11 +360,15 @@ func handleRestore(w http.ResponseWriter, r *http.Request) {
 			// config and CLI overrides take effect.
 			dbPath = configPlan.dbPath
 		} else {
-			liveMu.Lock()
-			if liveCfg != nil {
-				dbPath = liveCfg.DBPath
+			// No config member: the next boot opens the persisted document's
+			// db_path, not the live snapshot's running boot value (M1).
+			next, err := nextBootDBPath()
+			if err != nil {
+				audit("failed", "error", "database: "+err.Error())
+				adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+				return
 			}
-			liveMu.Unlock()
+			dbPath = next
 		}
 		if dbMode == backupparams.ModeMerge {
 			liveMu.Lock()
@@ -1056,12 +1060,43 @@ func applyRestoreDatabase(ctx context.Context, dbPath, source, mode string, stor
 	return true, guard, nil
 }
 
-// restoreDatabase is the standalone database-only path. It stages at the live
-// config's db_path, not the running store's boot file: the staged snapshot
-// applies at the next restart, which opens the persisted db_path
-// (startup-bound), so the restore targets the path that boot will actually
-// open - a reload that changed db_path stages the new volume while the store
-// keeps the old one. The decoded member streams into a destination-side
+// nextBootDBPath computes the db_path the next boot will open: the persisted
+// config document under the CLI overrides, the same computation
+// prepareRestoreConfig stages a combined replace against. The live snapshot
+// reports the RUNNING value for this startup-bound key (M1), so a next-boot
+// fact must come from the file, never from liveCfg: a reload that persisted a
+// new db_path stages the new volume while the store keeps the old one. With
+// no config path, or a missing document, the running boot value is the
+// process's next-boot fact (boot ran from defaults or a since-removed file,
+// and no reload can move a startup-bound key without a document). A present
+// but unreadable or invalid document fails closed rather than guessing a slot.
+func nextBootDBPath() (string, error) {
+	liveMu.Lock()
+	path, live := liveConfigPath, liveCfg
+	liveMu.Unlock()
+	if path == "" {
+		if live == nil {
+			return "", nil
+		}
+		return live.DBPath, nil
+	}
+	cfg, _, err := config.LoadFileStrict(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) && live != nil {
+			return live.DBPath, nil
+		}
+		return "", err
+	}
+	if err := applyCLIOverrides(cfg); err != nil {
+		return "", err
+	}
+	return cfg.DBPath, nil
+}
+
+// restoreDatabase is the standalone database-only path. It stages at the path
+// the next boot will open (nextBootDBPath), not the running store's boot file:
+// the staged snapshot applies at the next restart, which opens the persisted
+// db_path (startup-bound). The decoded member streams into a destination-side
 // temporary file, so the database never returns to the heap.
 func restoreDatabase(ctx context.Context, path, mode string) (restart bool, err error) {
 	// Standalone database-only restores share the admission slot with the
@@ -1069,11 +1104,11 @@ func restoreDatabase(ctx context.Context, path, mode string) (restart bool, err 
 	// reading the live config or staging anything. The caller must not already
 	// hold reloadMu.
 	defer lockRestoreTransaction()()
-	liveMu.Lock()
-	dbPath := ""
-	if liveCfg != nil {
-		dbPath = liveCfg.DBPath
+	dbPath, err := nextBootDBPath()
+	if err != nil {
+		return false, err
 	}
+	liveMu.Lock()
 	store := liveStore
 	liveMu.Unlock()
 	restart, guard, err := applyRestoreDatabase(ctx, dbPath, path, mode, store)
@@ -1187,12 +1222,21 @@ func backupStatus() map[string]any {
 	path := liveConfigPath
 	store := liveStore
 	haveCfg := liveCfg != nil
+	liveMu.Unlock()
 	dbPath := ""
 	if haveCfg {
-		dbPath = liveCfg.DBPath
-	}
-	liveMu.Unlock()
-	if !haveCfg && store != nil {
+		// This reports the NEXT boot's slot: the persisted document's db_path
+		// under the CLI overrides. The live snapshot carries the RUNNING boot
+		// value for this startup-bound key (M1), so reading it here would hide
+		// a staged restore at a persisted new path (and report a stale slot
+		// the next boot will ignore).
+		next, err := nextBootDBPath()
+		if err != nil {
+			logging.Printf("", "backup status: %v", err)
+		} else {
+			dbPath = next
+		}
+	} else if store != nil {
 		// No live config document: the running store is the only path owner.
 		// An explicit `db_path: ""` in a present document means the next boot
 		// opens no store, so it must not fall back to this one's stale slot.
@@ -1200,10 +1244,6 @@ func backupStatus() map[string]any {
 	}
 	pending := false
 	if dbPath != "" {
-		// This reports the NEXT boot's slot. liveCfg.DBPath already carries a
-		// reloaded db_path even though the running store still points at its
-		// old file, so using the store path here would hide a staged restore
-		// (and report a stale slot the next boot will ignore).
 		resolved, err := storage.ResolveDatabasePath(dbPath)
 		if err != nil {
 			logging.Printf("", "backup status: %v", err)

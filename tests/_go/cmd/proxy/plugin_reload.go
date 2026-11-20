@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -196,6 +198,152 @@ func TestReloadPackTrustRequired(t *testing.T) {
 	if len(liveCfg.ProviderAliases) != 0 {
 		t.Fatalf("failed trusted reload mutated the running config: %+v", liveCfg.ProviderAliases)
 	}
+}
+
+// TestReloadForcesEveryBootBoundPluginKey is the M1 regression: reload forced
+// only three of the nine boot-bound plugin keys back to boot values, so the
+// effective config published the other six as "effective" while the runtime,
+// routes and status kept the boot policy. Every boot-bound plugins key,
+// derived from Schema() so a new key cannot hide from the table, must keep
+// its boot value in the live snapshot and surface as restart-required.
+func TestReloadForcesEveryBootBoundPluginKey(t *testing.T) {
+	alternates := map[string]any{
+		"plugins_enabled":          true,
+		"plugin_dir":               t.TempDir(),
+		"plugin_credentials_file":  filepath.Join(t.TempDir(), "credentials.json"),
+		"plugin_trust_file":        filepath.Join(t.TempDir(), "trust.json"),
+		"plugin_lock_file":         filepath.Join(t.TempDir(), "plugins.lock.json"),
+		"plugin_inbox_dir":         filepath.Join(t.TempDir(), "inbox"),
+		"plugin_downloads_enabled": true,
+		"plugin_http_allow_hosts":  []string{"example.test:443"},
+		"plugin_boot_recovery":     false,
+	}
+	var keys []string
+	for _, f := range config.Schema() {
+		if f.Category == "plugins" && !f.HotReload {
+			keys = append(keys, f.Key)
+		}
+	}
+	if len(keys) == 0 {
+		t.Fatal("Schema() declares no boot-bound plugins keys")
+	}
+	for _, key := range keys {
+		if _, ok := alternates[key]; !ok {
+			t.Fatalf("boot-bound plugin key %q has no alternate value in the table", key)
+		}
+	}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			pluginReloadFixture(t)
+			cfg := config.Default()
+			if err := cfg.Apply(map[string]any{key: alternates[key]}); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			if err := config.WriteYAML(&buf, cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(liveConfigPath, buf.Bytes(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			skipped, err := reloadConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(skipped, key) {
+				t.Errorf("restart-required report missing %q: %v", key, skipped)
+			}
+			boot, live := bootCfg.Map()[key], liveCfg.Map()[key]
+			if !reflect.DeepEqual(boot, live) {
+				t.Errorf("live %s = %v, want the boot value %v", key, live, boot)
+			}
+		})
+	}
+}
+
+// TestReloadTrustTransitionBootParity is the M1 security arm in both
+// directions: a persisted plugin_trust_file change never moves the effective
+// trust state away from boot, and the pack merge keeps running under the
+// boot-loaded verifier. Boot development mode must not publish a configured
+// trust path it does not enforce; boot configured trust must not publish a
+// cleared path while it still refuses unsigned packs.
+func TestReloadTrustTransitionBootParity(t *testing.T) {
+	t.Run("boot development, persisted trust path", func(t *testing.T) {
+		pluginReloadFixture(t)
+		packDir := t.TempDir()
+		enablePacks(t, packDir)
+		writePluginPack(t, packDir, "unsigned.yaml", "provider_aliases:\n  fixture-alias.example: fixture-canonical.example\n")
+		trustPath := filepath.Join(t.TempDir(), "trust.json")
+		raw := "plugins_enabled: true\nplugin_dir: " + packDir + "\nplugin_trust_file: " + trustPath + "\n"
+		if err := os.WriteFile(liveConfigPath, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		skipped, err := reloadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(skipped, "plugin_trust_file") {
+			t.Errorf("restart-required report missing plugin_trust_file: %v", skipped)
+		}
+		if liveCfg.PluginTrustFile != "" {
+			t.Errorf("live trust file = %q, want the boot development state (empty)", liveCfg.PluginTrustFile)
+		}
+		// The merge ran under the boot (development) verifier: the unsigned
+		// pack merges, and the effective document honestly reports no trust
+		// file rather than a path the live process does not enforce.
+		if liveCfg.ProviderAliases["fixture-alias.example"] != "fixture-canonical.example" {
+			t.Errorf("unsigned pack not merged under the boot development verifier: %+v", liveCfg.ProviderAliases)
+		}
+	})
+	t.Run("boot configured trust, persisted clear", func(t *testing.T) {
+		pluginReloadFixture(t)
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trustPath := filepath.Join(t.TempDir(), "trust.json")
+		body, err := json.Marshal(map[string]any{
+			"keys": []map[string]string{{"id": "release", "ed25519_public": hex.EncodeToString(pub)}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(trustPath, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		trust, err := plugins.LoadTrust(trustPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		livePluginTrust = trust
+		packDir := t.TempDir()
+		enablePacks(t, packDir)
+		liveCfg.PluginTrustFile = trustPath
+		bootCfg = liveCfg.Clone()
+		raw := "plugins_enabled: true\nplugin_dir: " + packDir + "\nplugin_trust_file: \"\"\n"
+		if err := os.WriteFile(liveConfigPath, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		skipped, err := reloadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(skipped, "plugin_trust_file") {
+			t.Errorf("restart-required report missing plugin_trust_file: %v", skipped)
+		}
+		if liveCfg.PluginTrustFile != trustPath {
+			t.Errorf("live trust file = %q, want the boot configured path %q", liveCfg.PluginTrustFile, trustPath)
+		}
+		// The boot verifier still enforces trust on the next merge: an
+		// unsigned pack fails closed even though the file cleared the path.
+		writePluginPack(t, packDir, "unsigned.yaml", "provider_aliases:\n  fixture-alias.example: fixture-canonical.example\n")
+		if _, err := reloadConfig(); err == nil || !strings.Contains(err.Error(), "rule packs") {
+			t.Fatalf("unsigned pack accepted after the persisted trust clear: %v", err)
+		}
+		if liveCfg.PluginTrustFile != trustPath {
+			t.Errorf("failed reload moved the trust file: %q", liveCfg.PluginTrustFile)
+		}
+	})
 }
 
 // TestPluginDirCLIOverride follows the listen/db override pattern end to end:

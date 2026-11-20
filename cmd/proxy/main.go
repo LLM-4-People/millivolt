@@ -1038,9 +1038,12 @@ func applyCLIOverrides(cfg *config.Config) error {
 // reloadConfig re-reads the config file and hot-applies the reloadable subset
 // to the running proxy with zero dropped requests. It returns the list of
 // startup-bound fields that changed (listen, storage write pipeline, Open/AggAPI
-// query timeout, HTTP server timeouts, history size): those consumers stay at
-// boot values, but the snapshot is still swapped (GET effective shows them)
-// and they are reported as restart_required. The live cfg pointer is
+// query timeout, HTTP server timeouts, history size, the plugin platform keys):
+// those consumers stay at boot values, and ForceStartupBound keeps the published
+// snapshot at the same boot values so the effective document reports the policy
+// the process actually runs (M1). The persisted changes are reported as
+// restart_required; next-boot consumers (backup staging and status) read the
+// persisted document, not the running snapshot. The live cfg pointer is
 // repointed to a fresh clone so a second reload diffs against the latest
 // snapshot.
 //
@@ -1165,20 +1168,25 @@ func reloadConfigLocked() ([]string, error) {
 	// Compute which startup-bound fields changed (these can't move on a live
 	// process) so we can report them as restart-required. Schema().HotReload
 	// is the single source of that classification. The diff runs against the
-	// LOADED FILE before the boot-bound plugin keys are forced back to boot
-	// values below: a persisted plugins_enabled/plugin_dir/plugin_boot_recovery
-	// change must surface as restart_required even though the live snapshot
-	// keeps the boot value (R1-15).
+	// LOADED FILE before the boot-bound keys are forced back to boot values
+	// below: a persisted boot-bound change must surface as restart_required
+	// even though the live snapshot keeps the boot value (R1-15).
 	skipped := config.StartupBoundChanges(bootCfg, fresh)
 	// Rule packs re-merge on every reload under the boot-loaded trust
-	// verifier. The boot-bound plugin keys are forced to boot values first,
-	// so neither a pack nor a file edit can move the subsystem's boot shape
-	// on a live process; the merged snapshot carries RulePackOrigins for the
+	// verifier. Every boot-bound key is forced to its boot value first, so
+	// neither a pack nor a file edit can move the subsystem's boot shape on
+	// a live process, and the effective document reports the policy the
+	// process actually enforces (M1: plugin_trust_file included, so a
+	// persisted trust change cannot publish a state the boot verifier does
+	// not match). The merged snapshot carries RulePackOrigins for the
 	// Settings write-back guard. A failed merge keeps the current config.
 	packCfg := fresh.Clone()
-	packCfg.PluginsEnabled = bootCfg.PluginsEnabled
-	packCfg.PluginDir = bootCfg.PluginDir
-	packCfg.PluginBootRecovery = bootCfg.PluginBootRecovery
+	if err := config.ForceStartupBound(packCfg, bootCfg); err != nil {
+		err = fmt.Errorf("boot-bound config: %w", err)
+		logging.Printf("", "config reload failed (keeping current): %v", err)
+		recordReloadStatus(false, err.Error(), dropped, nil)
+		return nil, err
+	}
 	fresh, _, err = config.ApplyRulePacks(packCfg, livePluginTrust.RulePackVerifier(packCfg.PluginDir))
 	if err != nil {
 		err = fmt.Errorf("rule packs: %w", err)

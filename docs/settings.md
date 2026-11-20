@@ -1031,7 +1031,7 @@ Body rewrites apply to Chat Completions or Anthropic client bodies before transl
 
 Declarative YAML rule packs merged into the config at boot and on reload, plus boot-loaded sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) running in the embedded runtime under the ABI capability gates. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change.
 
-Modules are untrusted guest code, verified against trust, pins and the version floor before loading. The plugins_enabled switch and plugin_dir are boot-bound; restart to change them. A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them.
+Modules are untrusted guest code, verified against trust, pins and the version floor before loading. Every plugin key is boot-bound; restart to change them. A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them.
 
 #### `plugins_enabled`
 

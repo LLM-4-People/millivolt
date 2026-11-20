@@ -297,6 +297,53 @@ func TestPluginSchemaMetadata(t *testing.T) {
 	}
 }
 
+// TestPluginsCategoryHelpDerivedFromSchema pins the M1 summary derivation:
+// the category's reload sentence classifies every plugins key exactly as the
+// per-field HotReload flag does, never a hand-picked subset. While every
+// plugins key is boot-bound the sentence must say so; the old two-key
+// wording is the regression, whatever the surrounding prose.
+func TestPluginsCategoryHelpDerivedFromSchema(t *testing.T) {
+	var category *Category
+	for _, c := range Categories() {
+		if c.ID == "plugins" {
+			c := c
+			category = &c
+			break
+		}
+	}
+	if category == nil {
+		t.Fatal("plugins category missing from Categories()")
+	}
+	var boot, hot []string
+	for _, f := range Schema() {
+		if f.Category != "plugins" {
+			continue
+		}
+		if f.HotReload {
+			hot = append(hot, f.Key)
+		} else {
+			boot = append(boot, f.Key)
+		}
+	}
+	if len(boot) == 0 {
+		t.Fatal("Schema() declares no boot-bound plugins keys")
+	}
+	if len(hot) == 0 {
+		if !strings.Contains(category.Help, "Every plugin key is boot-bound; restart to change them.") {
+			t.Errorf("category help omits the derived all-boot-bound sentence: %s", category.Help)
+		}
+	} else {
+		for _, key := range boot {
+			if !strings.Contains(category.Help, key) {
+				t.Errorf("boot-bound key %s absent from the category summary: %s", key, category.Help)
+			}
+		}
+	}
+	if strings.Contains(category.Help, "The plugins_enabled switch and plugin_dir are boot-bound") {
+		t.Error("category help still names the hand-picked two-key subset")
+	}
+}
+
 // TestRulePackOriginsAreRuntimeMetadata pins the origins contract: excluded
 // from the exported payload, the written YAML and the config revision;
 // deep-copied by Clone; and rejected as an input key on both the YAML and

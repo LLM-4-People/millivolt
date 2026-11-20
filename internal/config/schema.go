@@ -86,8 +86,33 @@ func Categories() []Category {
 		{ID: "models", Label: "Models", Help: "Model grouping rules - an ordered rewrite pipeline merging spelling variants of the same model in every grouped surface. Records keep their exact spelling; hot-reloads."},
 		{ID: "providers", Label: "Providers", Help: "Optional per-provider JSON field-name maps: usage/cost response keys, the models metadata endpoint merged into /v1/models, ensured tool names injected into relayed chat bodies, and optional upstream wire headers. Empty = auto-detect."},
 		{ID: "overrides", Label: "Request overrides", Help: "Scoped rewrites of the upstream request: set, replace or remove HTTP headers and set output-token ceilings per client, provider and/or model. Rules match exactly, all matching rules apply in list order, and the later rule wins. Default: an empty list, the feature fully off."},
-		{ID: "plugins", Label: "Plugins", Help: "Declarative YAML rule packs merged into the config at boot and on reload, plus boot-loaded sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) running in the embedded runtime under the ABI capability gates. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change. Modules are untrusted guest code, verified against trust, pins and the version floor before loading. The plugins_enabled switch and plugin_dir are boot-bound; restart to change them. A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them."},
+		{ID: "plugins", Label: "Plugins", Help: "Declarative YAML rule packs merged into the config at boot and on reload, plus boot-loaded sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) running in the embedded runtime under the ABI capability gates. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change. Modules are untrusted guest code, verified against trust, pins and the version floor before loading. " + pluginsBootBoundHelp() + " A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them."},
 	}
+}
+
+// pluginsBootBoundHelp derives the plugins category's reload sentence from
+// Schema(), the one HotReload classification owner: the summary can never
+// name a hand-picked subset of the boot-bound keys while the per-field rows
+// and restart badges classify all of them (M1). While every plugins key is
+// boot-bound the sentence says so; a hot key added later falls back to
+// naming exactly the boot-bound set.
+func pluginsBootBoundHelp() string {
+	var keys []string
+	hot := false
+	for _, f := range Schema() {
+		if f.Category != "plugins" {
+			continue
+		}
+		if f.HotReload {
+			hot = true
+		} else {
+			keys = append(keys, f.Key)
+		}
+	}
+	if !hot {
+		return "Every plugin key is boot-bound; restart to change them."
+	}
+	return "The boot-bound plugin keys are " + strings.Join(keys, ", ") + "; restart to change them."
 }
 
 // schemaRegistry builds the schema once per process and shares it across all

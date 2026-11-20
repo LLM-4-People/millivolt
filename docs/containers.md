@@ -593,10 +593,11 @@ config restore use the same hot-reload owner. Invalid reloads preserve the
 running config. Reloadable transport/scheduler settings affect new work
 without closing active transports.
 
-Startup-bound consumers keep their boot settings until restart. Settings reports
-`restart_required`; its effective configuration snapshot can contain new values
-that those consumers have not adopted yet. The schema/example identify which
-fields require restart.
+Startup-bound consumers keep their boot settings until restart, and the
+effective configuration snapshot keeps reporting those boot values: a persisted
+startup-bound change never appears as applied. Settings reports the persisted
+change as `restart_required`; the next boot adopts it from the saved file. The
+schema/example identify which fields require restart.
 
 Rebuild & restart requires Go on PATH and the original source tree available at
 its compiled-in path. Moved/trimpath builds may report it unavailable. It builds
