@@ -254,8 +254,10 @@ curl -X POST http://127.0.0.1:8080/admin/plugins/update \
 Rollback restores the recorded previous archive after full verification and keeps
 the rolled-from version as the new previous, so it stays reversible. Uninstall
 removes the archive and its install state. Update and rollback consult the managed
-install record: a module placed directly in the plugin directory without an install
-record is refused honestly as not installed.
+install record: a verified `.mvplugin` archive placed directly in the plugin
+directory is adopted into the lock at boot (source `boot`), so it gains a record
+and the managed actions work on it; a legacy `.wasm` pair carries no record and is
+refused honestly as not installed.
 
 Two UI honesty notes. The check-driven update flow surfaces only server-verified
 newer candidates, so the downgrade confirmation is unreachable from it by design;
@@ -289,6 +291,19 @@ changes for the next restart. An invalid active archive fails boot closed unless
 archive. The recovery is logged prominently and surfaced in the status
 `recoveries` list; setting the toggle false fails boot closed so the invalid
 archive can be inspected. Recovery never bypasses trust.
+
+Boot reconciles two crash windows before loading. A verified active archive with
+no install record is adopted into the lock after the full static boot policy:
+the pin and an install state with source `boot` and an adoption-time
+`installed_at` are saved atomically, and a failed save fails boot rather than
+loading an unrecorded archive. Uninstall staging entries
+(`.<id>.mvplugin(.prev)?-uninstall-<n>`) are swept before the scan: a recorded
+original that is absent is restored by rename, other staging entries are
+removed, symlinks are never followed, and the sweep never writes the lock.
+Adoption and the sweep are lock read-modify-write steps under the same
+process-wide mutation fence as every operator mutation; run one plugin-writing
+process per plugin directory, because the lock document has no cross-process
+fence.
 
 ### Observe delivery and failures
 

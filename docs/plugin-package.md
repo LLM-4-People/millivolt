@@ -165,8 +165,18 @@ Rollback restores the recorded `.prev` archive after verifying its digest,
 signature and version floor, and verifies the active archive too. The rolled-from
 version becomes the new previous archive, so the action stays reversible. A
 tampered or untrusted archive on either side refuses the rollback. Rollback and
-update consult the managed install record; a boot-placed module without an install
-record is refused honestly as not installed.
+update consult the managed install record; a legacy `.wasm` pair carries no
+install record and is refused honestly as not installed.
+
+A verified active `.mvplugin` archive with no install record - a crash between
+an install's archive write and its lock commit, or an operator boot placement -
+is adopted at boot. Adoption runs only after the same static policy every boot
+load applies (shape, trust, committed pins, version floor, duplicate id), then
+records the archive pin and an install state with source `boot` and an
+adoption-time `installed_at`, and saves the lock atomically. A failed lock save
+fails boot: an unrecorded archive is never loaded, the archive bytes are never
+rewritten, and an existing record is never overwritten. After adoption, update,
+rollback and uninstall find the record like any managed install.
 
 On boot, if the active archive fails validation and a recorded previous archive
 exists, core may promote the previous archive only when it passes the same
@@ -175,6 +185,15 @@ logged prominently and surfaced in the plugin status. `plugin_boot_recovery`
 defaults on; setting it false fails boot closed so the operator can inspect the
 invalid archive. An invalid previous archive is never promoted, and recovery
 never bypasses trust.
+
+Boot also sweeps crashed-uninstall staging before it scans the directory. A
+`.<id>.mvplugin(.prev)?-uninstall-<n>` entry whose original the committed lock
+still records is renamed back when the original is absent (the uninstall never
+committed); any other staging entry is removed as post-commit debris. Only
+regular files are touched, a staging-named symlink is never followed, the sweep
+never writes the lock, a restore failure fails boot, and a delete failure is a
+logged warning. More staging entries than the bound (two per active plugin cap)
+refuse boot with a named error before anything is deleted.
 
 ## Management surface
 

@@ -207,7 +207,10 @@ func (r *Runtime) LoadDir(ctx context.Context, dir string) error {
 // fails the whole boot rather than loading a partial plugin set. Legacy
 // .wasm pairs and single-file .mvplugin archives share the same policy. A
 // verified previous archive is the only permitted recovery from an invalid
-// active archive, and only while plugin_boot_recovery allows it.
+// active archive, and only while plugin_boot_recovery allows it. Before the
+// scan, boot reconciles crashed-uninstall staging, and a verified active
+// archive without an install record is adopted into the lock after the full
+// static policy, so update/rollback/uninstall find a record (H2).
 func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trust, locks *Locks) error {
 	if r == nil {
 		return fmt.Errorf("nil plugin runtime")
@@ -215,6 +218,11 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 	r.trust = trust
 	if dir == "" {
 		return nil
+	}
+	// Reconcile uninstall staging before the scan so a crash-restored archive
+	// loads on this boot; no configured lock path skips the sweep (H2).
+	if err := sweepUninstallStaging(dir, r.lockPath); err != nil {
+		return err
 	}
 	scanned, err := scanPluginDir(dir)
 	if err != nil {
@@ -260,6 +268,15 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 		// wazero's module-name collision message (R1-35, H1).
 		if entry.duplicate != nil {
 			return fmt.Errorf("plugin module %q: %w", entry.name, entry.duplicate)
+		}
+		// A verified active archive without an install record is adopted into
+		// the lock before load, after the full static boot policy including
+		// the duplicate-id refusal (H2). A .wasm pair (archive == "") carries
+		// no install record by design and skips adoption.
+		if archive != "" {
+			if err := r.adoptVerifiedArchive(entry.name, manifest, digest, locks); err != nil {
+				return fmt.Errorf("plugin module %q: %w", entry.name, err)
+			}
 		}
 		if err := r.load(ctx, manifest, code, archive); err != nil {
 			return fmt.Errorf("plugin module %q: %w", entry.name, err)

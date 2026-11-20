@@ -442,14 +442,15 @@ func TestCoreRefusalVocabularyHasOneOwner(t *testing.T) {
 	})
 }
 
-// TestPostCommitCleanupHasOneOwner is the R2-C11 grep pin: both post-commit
-// cleanup sites (Uninstall and recoverArchive) call the one cleanup policy
-// owner, so the recovery failure-injection regression covers the shared
-// mechanism. A re-inlined cleanup loop reddens the pin.
+// TestPostCommitCleanupHasOneOwner is the R2-C11 grep pin: every post-commit
+// cleanup site (Uninstall, recoverArchive and the boot staging sweep) calls
+// the one cleanup policy owner, so the recovery failure-injection regression
+// covers the shared mechanism. A re-inlined cleanup loop reddens the pin.
 func TestPostCommitCleanupHasOneOwner(t *testing.T) {
 	requireSingleOwnerLine(t, map[string]string{
 		"removing staged file":                 "cleanupAfterCommit",
 		"removing the previous archive failed": "cleanupAfterCommit",
+		"removing staged entry":                "cleanupAfterCommit",
 	})
 }
 

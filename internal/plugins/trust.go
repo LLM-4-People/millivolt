@@ -359,7 +359,12 @@ func (s *PreviousInstallState) Validate(id string) error {
 	return nil
 }
 
-func previousArchiveName(id string) string { return PackageArchiveName(id) + ".prev" }
+// previousArchiveSuffix is the one rollback-artifact suffix fact:
+// previousArchiveName and the boot sweep's staging matcher compose from it,
+// so the retained name and its reconciliation cannot drift apart.
+const previousArchiveSuffix = ".prev"
+
+func previousArchiveName(id string) string { return PackageArchiveName(id) + previousArchiveSuffix }
 
 func validPinName(name string) bool {
 	return pluginModulePattern.MatchString(name) || packagePinPattern.MatchString(name)

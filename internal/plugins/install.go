@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/LLM-4-People/millivolt/internal/atomicfile"
+	"github.com/LLM-4-People/millivolt/internal/boundedread"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 )
 
@@ -36,6 +37,24 @@ var (
 func errInvalidPluginID(id string) error { return fmt.Errorf("invalid plugin id %q", id) }
 
 func errPluginNotInstalled(id string) error { return fmt.Errorf("plugin %q is not installed", id) }
+
+// Uninstall staging facts. uninstallStagingInfix is the one staging-name infix
+// fact: Uninstall's CreateTemp pattern and the boot sweep's matcher compose
+// from it, so the staged names and their reconciliation cannot drift apart.
+// maxUninstallStagingFiles caps the staging entries one boot sweep reconciles:
+// an uninstall stages at most the active and the previous archive per plugin,
+// so the bound derives from the module cap. Both are internal guardrails, not
+// operator tunables.
+const (
+	uninstallStagingInfix    = "-uninstall-"
+	maxUninstallStagingFiles = 2 * MaxPluginFiles
+)
+
+// sourceBoot is the install-source label for an archive boot adopted into the
+// lock: the bytes were placed in plugin_dir outside any operator mutation (a
+// crash between an install's archive write and its lock commit, or a documented
+// boot placement), and boot recorded them after the full static boot policy.
+const sourceBoot = "boot"
 
 // InstallReport is the non-secret result of one install operation.
 type InstallReport struct {
@@ -211,7 +230,7 @@ func Uninstall(pluginDir, lockPath, id string) error {
 		if !present {
 			continue
 		}
-		tmp, err := os.CreateTemp(pluginDir, "."+filepath.Base(path)+"-uninstall-*")
+		tmp, err := os.CreateTemp(pluginDir, "."+filepath.Base(path)+uninstallStagingInfix+"*")
 		if err != nil {
 			return commitFailure(err, restore())
 		}
@@ -234,6 +253,166 @@ func Uninstall(pluginDir, lockPath, id string) error {
 	for _, file := range staged {
 		cleanupAfterCommit(file.staged, fmt.Sprintf("plugins: uninstalled %s but removing staged file %s failed", id, filepath.Base(file.staged)))
 	}
+	return nil
+}
+
+// uninstallStagingOriginal returns the original archive filename one uninstall
+// staging entry was renamed from, or false when name is not a staging name.
+// The shape composes from the format facts: a leading dot, the active or
+// previous archive name (packagePinPattern owns the id grammar and the archive
+// suffix), the staging infix and CreateTemp's decimal sequence. The LAST infix
+// occurrence separates the sequence, so an id containing the infix still
+// parses. This is a name match only: the caller validates the entry kind
+// before touching anything, so a staging-named symlink is never followed.
+func uninstallStagingOriginal(name string) (string, bool) {
+	if !strings.HasPrefix(name, ".") {
+		return "", false
+	}
+	base := name[1:]
+	idx := strings.LastIndex(base, uninstallStagingInfix)
+	if idx < 0 {
+		return "", false
+	}
+	orig, sequence := base[:idx], base[idx+len(uninstallStagingInfix):]
+	if sequence == "" {
+		return "", false
+	}
+	for _, c := range sequence {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	if packagePinPattern.MatchString(orig) {
+		return orig, true
+	}
+	if active, ok := strings.CutSuffix(orig, previousArchiveSuffix); ok && packagePinPattern.MatchString(active) {
+		return orig, true
+	}
+	return "", false
+}
+
+// sweepUninstallStaging reconciles the private staging entries a crashed
+// uninstall left behind, immediately before the boot scan so a restored
+// archive loads on the same boot (H2). The committed lock decides each entry:
+// when it records the original and the original is absent, the staging entry
+// is renamed back (the uninstall never committed); otherwise the entry is
+// post-commit debris and is removed through the shared cleanup policy. The
+// lock document is never written. Only regular files are touched, through the
+// entry's own lstat-backed Info, so a staging-named symlink or special file is
+// left alone. A restore failure fails boot; a delete failure is a logged
+// warning. The bounded listing caps matching staging names and refuses cap+1
+// with a named error before anything is deleted. No configured lock path means
+// no committed state to reconcile against, so the sweep skips.
+func sweepUninstallStaging(pluginDir, lockPath string) error {
+	if lockPath == "" {
+		return nil
+	}
+	mutationMu.Lock()
+	defer mutationMu.Unlock()
+	tooMany := fmt.Errorf("plugin dir: more than %d uninstall staging entries", maxUninstallStagingFiles)
+	entries, err := boundedread.ListDir(pluginDir, maxUninstallStagingFiles,
+		func(entry os.DirEntry) bool {
+			_, ok := uninstallStagingOriginal(entry.Name())
+			return ok
+		},
+		func() error { return tooMany })
+	if err != nil {
+		if errors.Is(err, tooMany) {
+			return err
+		}
+		return fmt.Errorf("plugin dir %q: %w", pluginDir, err)
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		orig, _ := uninstallStagingOriginal(name)
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("uninstall staging %q: %w", name, err)
+		}
+		if !IsRegularFileInfo(info) {
+			continue
+		}
+		active := strings.TrimSuffix(orig, previousArchiveSuffix)
+		state, recorded := locks.Install(archiveID(active))
+		recordsOriginal := recorded && (state.Archive == orig ||
+			(state.Previous != nil && state.Previous.Archive == orig))
+		original := filepath.Join(pluginDir, orig)
+		present, err := installFilePresent(original)
+		if err != nil {
+			return fmt.Errorf("uninstall staging %q: %w", name, err)
+		}
+		staged := filepath.Join(pluginDir, name)
+		if recordsOriginal && !present {
+			// Undo the pre-commit staging. The rename replaces the directory
+			// entry without following anything planted at the original name.
+			if err := os.Rename(staged, original); err != nil {
+				return fmt.Errorf("uninstall staging %q: restore of %s: %w", name, orig, err)
+			}
+			continue
+		}
+		cleanupAfterCommit(staged, fmt.Sprintf("plugins: sweep removing staged entry %s failed", name))
+	}
+	return nil
+}
+
+// adoptVerifiedArchive records one verified active archive that boot found
+// without an install record: the missing second half of an install whose lock
+// commit never landed, or a documented boot placement (H2 W1). The caller
+// (LoadDirWithPolicy) has already applied the full static boot policy - shape,
+// trust, committed pins and the duplicate-id refusal - and the committed pin
+// and version floor are re-checked inside the fence before any write. Only the
+// lock document is written, atomically through Save; the archive bytes are
+// never rewritten. A failed commit fails boot: an unrecorded archive is never
+// loaded. An existing record is never overwritten, a .wasm pair never reaches
+// this helper (InstallState requires the archive name), and no configured lock
+// path means nothing to adopt into.
+func (r *Runtime) adoptVerifiedArchive(name string, manifest *PluginManifest, digest string, locks *Locks) error {
+	if r.lockPath == "" {
+		return nil
+	}
+	mutationMu.Lock()
+	defer mutationMu.Unlock()
+	committed, err := LoadLocks(r.lockPath)
+	if err != nil {
+		return err
+	}
+	id := archiveID(name)
+	if _, exists := committed.Install(id); exists {
+		return nil
+	}
+	if err := committed.Check(name, digest); err != nil {
+		return err
+	}
+	if err := CheckMinMillivolt(manifest.MinMillivolt); err != nil {
+		return err
+	}
+	next := committed.Clone()
+	if err := next.SetPin(name, digest); err != nil {
+		return err
+	}
+	if err := next.SetInstall(id, stampInstallState(InstallState{
+		Version:         manifest.Version,
+		Archive:         name,
+		Source:          sourceBoot,
+		ResolvedVersion: manifest.Version,
+		ArchiveSHA256:   digest,
+	})); err != nil {
+		return err
+	}
+	if err := next.Save(r.lockPath); err != nil {
+		return err
+	}
+	if locks != nil {
+		*locks = *next
+	}
+	logging.Printf("", "plugins: adopted boot-placed archive %s (version %s) into the install lock", name, manifest.Version)
 	return nil
 }
 
