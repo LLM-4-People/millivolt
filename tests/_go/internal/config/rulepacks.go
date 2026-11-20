@@ -3,11 +3,15 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -576,5 +580,87 @@ func TestAdminConfigDocReportsRulePackOrigins(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/config", nil))
 	if !strings.Contains(rec.Body.String(), `"rule_packs":[]`) {
 		t.Fatalf("rule_packs without the hook = %s", rec.Body.String())
+	}
+}
+
+// TestApplyRulePacksBoundaryCompleteness is the R4-C3 escape-census
+// completeness pin (the serve_error_exit AST pattern, parsed not grepped): it
+// scopes to the ApplyRulePacks boundary function and pins its declared
+// external-text boundary set, so a new unclassified raw sibling reddens. Every
+// pack-entry error return crosses rulePackEntryError (the one escape boundary
+// for entry errors), the merged-config validation wrap crosses errtext.Escape,
+// and the only fmt.Errorf that wraps a bare error identifier is the declared
+// operator-directory channel (os.ReadDir on base.PluginDir, an operator-config
+// path, not pack text). A new raw %v/%w wrap of an entry error adds a second
+// bare-error fmt.Errorf outside the escape owners and reddens here; removing
+// an escape-owner call reddens the count. Operator-authored config text is a
+// separate policy class and is not smuggled into this external-text pin.
+func TestApplyRulePacksBoundaryCompleteness(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "rulepacks.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse rulepacks.go: %v", err)
+	}
+	var body *ast.BlockStmt
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name.Name == "ApplyRulePacks" {
+			body = fn.Body
+		}
+	}
+	if body == nil {
+		t.Fatal("ApplyRulePacks not found in rulepacks.go")
+	}
+	entryErrorBoundary := 0
+	mergedValidateEscape := 0
+	bareErrorWraps := 0
+	ast.Inspect(body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			if fun.Name == "rulePackEntryError" {
+				entryErrorBoundary++
+			}
+		case *ast.SelectorExpr:
+			pkg, _ := fun.X.(*ast.Ident)
+			if pkg == nil {
+				return true
+			}
+			if pkg.Name == "errtext" && fun.Sel.Name == "Escape" {
+				mergedValidateEscape++
+			}
+			if pkg.Name == "fmt" && fun.Sel.Name == "Errorf" {
+				// A bare error identifier argument (not nested in an escape
+				// call) is a raw wrap. The only declared one is the
+				// operator-directory channel.
+				for _, arg := range call.Args[1:] {
+					if ident, ok := arg.(*ast.Ident); ok && ident.Name == "err" {
+						bareErrorWraps++
+						format, ok := call.Args[0].(*ast.BasicLit)
+						if !ok || format.Kind != token.STRING {
+							t.Errorf("bare-error fmt.Errorf without a literal format")
+							continue
+						}
+						text, err := strconv.Unquote(format.Value)
+						if err != nil || text != "plugin_dir %q: %w" {
+							t.Errorf("new raw external-text sibling in ApplyRulePacks: fmt.Errorf(%q, ..., err) must cross rulePackEntryError or errtext.Escape", text)
+						}
+					}
+				}
+			}
+		}
+		return true
+	})
+	if entryErrorBoundary != 6 {
+		t.Errorf("rulePackEntryError entry-error boundaries = %d, want the declared 6 (info, read, verify, parse, keys, merge)", entryErrorBoundary)
+	}
+	if mergedValidateEscape != 1 {
+		t.Errorf("errtext.Escape merged-validate boundaries = %d, want the declared 1", mergedValidateEscape)
+	}
+	if bareErrorWraps != 1 {
+		t.Errorf("bare-error fmt.Errorf wraps = %d, want only the declared operator-directory channel", bareErrorWraps)
 	}
 }
