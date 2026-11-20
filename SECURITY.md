@@ -63,6 +63,16 @@ second identity or per-user accounts. The platform is deny by default and
 boot-bound; see the [plugin ecosystem](docs/plugin-ecosystem.md) and
 [operations](docs/operations.md).
 
+While `plugins_enabled` is false, boot opens no plugin document: the trust,
+credentials and lock files and the rule packs are not read, so a malformed or
+missing plugin file cannot fail a disabled boot. The scoped credential store
+stays nil, so the operator gate admits no scoped credential on `/mcp` or
+anywhere else; the full operator token and MCP remain enabled. Every plugin
+management mutation answers one 403 disabled refusal before any storage or
+body check, and `GET /admin/plugins` still reports the off state. Config path
+validity still runs at load while disabled; a mistyped path stays silent until
+the status path string shows it.
+
 ### Scoped plugin credentials
 
 A scoped plugin credential is a narrowing of the operator token for an MCP

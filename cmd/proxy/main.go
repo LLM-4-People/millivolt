@@ -206,6 +206,50 @@ func fatalDrain(format string, args ...any) {
 	os.Exit(1)
 }
 
+// pluginDocuments carries the boot-loaded plugin policy: the scoped credential
+// store, the trust store, the rule-pack-merged config and the committed locks.
+// A disabled platform opens no plugin document: every store is nil and the
+// config passes through unmerged, so a malformed or missing trust, credential,
+// lock or pack file cannot fail a disabled boot, and the nil credential store
+// makes the operator gate refuse every scoped /mcp admission (H3).
+type pluginDocuments struct {
+	credentials *plugins.Credentials
+	trust       *plugins.Trust
+	locks       *plugins.Locks
+	cfg         *config.Config
+}
+
+// loadPluginDocuments is the one plugin boot-order owner: credentials -> trust
+// -> rule packs (merged under the same trust verifier) -> locks. The
+// plugins_enabled switch gates the whole order before any document is opened.
+// Every enabled failure is fail-closed with its named document class; a
+// malformed trust or lock document never boots a partially verified plugin
+// set. Config path validity is separate and still runs at load while disabled
+// (config.Validate owns it); a typo-in-path stays silent until the status
+// path string shows it.
+func loadPluginDocuments(cfg *config.Config) (*pluginDocuments, error) {
+	if !cfg.PluginsEnabled {
+		return &pluginDocuments{cfg: cfg}, nil
+	}
+	credentials, err := plugins.LoadCredentials(cfg.PluginCredentialsFile)
+	if err != nil {
+		return nil, fmt.Errorf("plugin credentials: %w", err)
+	}
+	trust, err := plugins.LoadTrust(cfg.PluginTrustFile)
+	if err != nil {
+		return nil, fmt.Errorf("plugin trust: %w", err)
+	}
+	merged, _, err := config.ApplyRulePacks(cfg, trust.RulePackVerifier(cfg.PluginDir))
+	if err != nil {
+		return nil, fmt.Errorf("rule packs: %w", err)
+	}
+	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
+	if err != nil {
+		return nil, fmt.Errorf("plugin locks: %w", err)
+	}
+	return &pluginDocuments{credentials: credentials, trust: trust, locks: locks, cfg: merged}, nil
+}
+
 func main() {
 	configPath := flag.String("config", "proxy.yaml", "path to config file (empty for built-in defaults)")
 	printConfig := flag.Bool("print-config", false, "print documented built-in defaults as YAML and exit without loading configuration")
@@ -282,27 +326,20 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 	// Plugin platform boot order: credentials -> trust -> rule packs (merged
-	// under the same trust verifier) -> locks -> runtime. Every failure is
-	// fail-closed with one log line before the fatal exit; a malformed trust
-	// or lock document never boots a partially verified plugin set.
-	credentials, err := plugins.LoadCredentials(cfg.PluginCredentialsFile)
+	// under the same trust verifier) -> locks -> runtime. The enable switch
+	// gates the whole order: a disabled platform opens no plugin document and
+	// admits no scoped credential (H3). Every enabled failure is fail-closed
+	// with one log line before the fatal exit; a malformed trust or lock
+	// document never boots a partially verified plugin set.
+	docs, err := loadPluginDocuments(cfg)
 	if err != nil {
-		log.Fatalf("plugin credentials: %v", err)
+		log.Fatalf("%v", err)
 	}
-	livePluginCredentials = credentials
-	trust, err := plugins.LoadTrust(cfg.PluginTrustFile)
-	if err != nil {
-		log.Fatalf("plugin trust: %v", err)
-	}
+	cfg = docs.cfg
+	trust := docs.trust
+	livePluginCredentials = docs.credentials
 	livePluginTrust = trust
-	cfg, _, err = config.ApplyRulePacks(cfg, trust.RulePackVerifier(cfg.PluginDir))
-	if err != nil {
-		log.Fatalf("rule packs: %v", err)
-	}
-	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
-	if err != nil {
-		log.Fatalf("plugin locks: %v", err)
-	}
+	locks := docs.locks
 	var pluginRuntime *plugins.Runtime
 	var pluginDelivery *pluginDelivery
 	if cfg.PluginsEnabled {
@@ -525,16 +562,13 @@ func main() {
 	mux.Handle(string(mcp.RouteConfig), adminConfigHandler())
 	registerBackupRoutes(mux)
 
-	// Plugin management: the boot-loaded runtime and trust store are the
-	// policy owners (every plugin key is boot-bound); the source client is
-	// the allowlisted GitHub fetcher. Verify and pin are global actions.
+	// Plugin management: the one registration owner maps every plugin route
+	// from the boot-bound enable switch. Enabled, the boot-loaded runtime and
+	// trust store are the policy owners and the source client is the
+	// allowlisted GitHub fetcher; disabled, every mutation answers the one
+	// refusal and the status document still renders the off state (H3).
 	pluginSource := plugins.NewGitHubSource()
-	mux.Handle("/admin/plugins", handlePlugins(pluginRuntime, bootCfg, pluginDelivery, trust))
-	mux.Handle("/admin/plugins/install", handlePluginInstall(bootCfg, trust, pluginSource))
-	mux.Handle("/admin/plugins/uninstall", handlePluginUninstall(bootCfg))
-	mux.Handle("/admin/plugins/updates/check", handlePluginUpdatesCheck(bootCfg, trust, pluginSource))
-	mux.Handle("/admin/plugins/update", handlePluginUpdate(bootCfg, trust, pluginSource))
-	mux.Handle("/admin/plugins/rollback", handlePluginRollback(bootCfg, trust))
+	registerPluginAdminRoutes(mux, pluginRuntime, bootCfg, pluginDelivery, trust, pluginSource)
 
 	mux.HandleFunc(string(mcp.RouteReload), reloadHandler())
 

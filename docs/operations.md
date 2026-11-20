@@ -275,8 +275,10 @@ passes every static boot check and compiles with the full lifecycle export
 surface; boot additionally instantiates each module and runs its start function
 and `mv_init`, so a guest whose initialization fails still refuses at boot.
 
-A disabled platform refuses the action explicitly instead of reporting a policy
-it cannot apply. `{"action":"pin"}` records
+While `plugins_enabled` is false, every plugin mutation (verify and pin
+included) answers one 403 disabled refusal before any storage or body check,
+and boot opens no plugin document; the status route still reports the off
+state. `{"action":"pin"}` records
 every module's current digest in the lock file; pin requires `plugin_lock_file`
 and is refused otherwise. Both actions are global and report every module. A
 pinned module whose digest changes fails boot until the pins are refreshed.
@@ -300,10 +302,10 @@ loading an unrecorded archive. Uninstall staging entries
 (`.<id>.mvplugin(.prev)?-uninstall-<n>`) are swept before the scan: a recorded
 original that is absent is restored by rename, other staging entries are
 removed, symlinks are never followed, and the sweep never writes the lock.
+
 Adoption and the sweep are lock read-modify-write steps under the same
-process-wide mutation fence as every operator mutation; run one plugin-writing
-process per plugin directory, because the lock document has no cross-process
-fence.
+process-wide mutation fence as every operator mutation. Run one plugin-writing
+process per plugin directory: the lock document has no cross-process fence.
 
 ### Observe delivery and failures
 

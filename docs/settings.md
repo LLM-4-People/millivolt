@@ -1041,7 +1041,7 @@ Default `false` · Accepted - · Restart required
 
 Boot the plugin platform from plugin_dir: YAML rule packs merged into the config, and sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) loaded into the embedded runtime. Each pack may contribute only model_rules, provider_aliases, providers, request_overrides, sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Modules are verified against trust, pins and the version floor before instantiation and run under the ABI capability gates.
 
-Pack contents are re-merged on reload; the switch itself is boot-bound. Restart required.
+Pack contents are re-merged on reload; the switch itself is boot-bound. While false, boot opens no plugin document (the trust, credentials and lock files and the rule packs are not read), no scoped plugin credential is admitted on /mcp, and every plugin management mutation answers one disabled refusal while the status route still reports the off state. Config path validity still runs at load, so a mistyped path stays silent until the status shows it. Restart required.
 
 #### `plugin_dir`
 

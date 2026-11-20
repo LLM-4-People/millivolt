@@ -36,12 +36,66 @@ var errInvalidUpload = errors.New("invalid plugin upload")
 const (
 	pluginStorageUnconfiguredMsg = "plugin_dir and plugin_lock_file must be configured"
 	pluginDownloadsDisabledMsg   = "plugin downloads are disabled"
-	// pluginDisabledVerifyMsg is the one refusal for a verify request on a
-	// disabled platform: no runtime exists, so the boot trust and committed
-	// pins cannot be applied and the action must not report a policy it
-	// cannot enforce.
-	pluginDisabledVerifyMsg = "plugins are disabled; enable and restart to verify"
+	// pluginDisabledMsg is the one refusal for every plugin mutation on a
+	// disabled platform: the enable switch is boot-bound, so the operator must
+	// enable plugins and restart. One constant answers every mutation pattern
+	// through the registration gate (H3).
+	pluginDisabledMsg = "plugins are disabled; enable and restart"
 )
+
+// pluginDisabledHandler refuses one plugin mutation on a disabled platform
+// with the one constant and one audit line naming the requested route. It
+// reads no body and touches no storage: the registration gate maps every
+// mutation pattern here before any handler precondition runs, so unconfigured
+// storage cannot answer 400 while disabled (H3).
+var pluginDisabledHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	auditLog("plugin_disabled", "route", r.URL.Path, "outcome", "refused", "reason", pluginDisabledMsg)
+	adminjson.WriteErrorJSON(w, http.StatusForbidden, pluginDisabledMsg)
+})
+
+// pluginDisabledStatusHandler answers GET /admin/plugins with the disabled
+// status document while the platform is off, so the dashboard can render the
+// off state; every other method is a mutation attempt and takes the one
+// uniform refusal.
+func pluginDisabledStatusHandler(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			writePluginsJSON(w, pluginStatusDocument(runtime, cfg, delivery, trust))
+			return
+		}
+		pluginDisabledHandler.ServeHTTP(w, r)
+	})
+}
+
+// registerPluginAdminRoutes is the one owner of the plugin admin route table:
+// every plugin route is registered here exactly once, and a new route must
+// choose a branch. Enabled, the handlers are the boot-loaded runtime's
+// management surface. Disabled, GET /admin/plugins still answers the disabled
+// status document and every mutation pattern maps to pluginDisabledHandler
+// before requirePluginStorage or any body decode (H3).
+func registerPluginAdminRoutes(mux *http.ServeMux, runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust, source plugins.SourceFetcher) {
+	if cfg.PluginsEnabled {
+		mux.Handle("/admin/plugins", handlePlugins(runtime, cfg, delivery, trust))
+		mux.Handle("/admin/plugins/install", handlePluginInstall(cfg, trust, source))
+		mux.Handle("/admin/plugins/uninstall", handlePluginUninstall(cfg))
+		mux.Handle("/admin/plugins/updates/check", handlePluginUpdatesCheck(cfg, trust, source))
+		mux.Handle("/admin/plugins/update", handlePluginUpdate(cfg, trust, source))
+		mux.Handle("/admin/plugins/rollback", handlePluginRollback(cfg, trust))
+		return
+	}
+	mux.Handle("/admin/plugins", pluginDisabledStatusHandler(runtime, cfg, delivery, trust))
+	for _, pattern := range []string{
+		"/admin/plugins/install",
+		"/admin/plugins/uninstall",
+		"/admin/plugins/updates/check",
+		"/admin/plugins/update",
+		"/admin/plugins/rollback",
+	} {
+		mux.Handle(pattern, pluginDisabledHandler)
+	}
+}
 
 func requirePluginStorage(w http.ResponseWriter, cfg *config.Config) bool {
 	if cfg.PluginDir == "" || cfg.PluginLockFile == "" {
@@ -125,7 +179,9 @@ type pluginConfig struct {
 // module in the plugin directory and pin records every module's digest; the
 // response reports every module, never one row. Enabling and disabling remain
 // boot-time config changes; there is no route that pretends to hot-swap a
-// WASM module.
+// WASM module. The registration gate installs this handler only while the
+// platform is enabled; the disabled branch answers the status document and
+// refuses every mutation uniformly (H3).
 func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -144,14 +200,6 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 			}
 			switch request.Action {
 			case "verify":
-				// A nil runtime is the disabled platform: no boot trust or
-				// committed pins are loaded, so verify refuses explicitly
-				// instead of reporting a policy it cannot apply (RB3).
-				if runtime == nil {
-					auditLog("plugin_verify", "outcome", "refused", "reason", "plugins are disabled")
-					adminjson.WriteErrorJSON(w, http.StatusBadRequest, pluginDisabledVerifyMsg)
-					return
-				}
 				report, err := runtime.Verify(r.Context(), cfg.PluginDir)
 				if err != nil {
 					auditLog("plugin_verify", "outcome", "error", "reason", err.Error())

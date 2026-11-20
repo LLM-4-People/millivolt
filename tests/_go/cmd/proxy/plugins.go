@@ -235,12 +235,11 @@ func TestAdminPluginsDocumentTrustConfigured(t *testing.T) {
 	}
 }
 
-// TestAdminPluginsVerifyRefusesDisabledPlatform is the RB3 second arm: with
-// plugins disabled the handler received a nil runtime, so Verify skipped the
-// boot trust and the committed pins and reported an unsigned archive
-// loadable even though a configured trust policy would refuse it at boot. The
-// disabled platform now refuses the action with one explicit result instead
-// of reporting a policy it cannot apply.
+// TestAdminPluginsVerifyRefusesDisabledPlatform is the RB3 second arm, now
+// owned by the H3 registration gate: with plugins disabled every mutation
+// pattern - verify included - maps to the one pluginDisabledHandler, so the
+// action refuses with the uniform 403 constant before any body or storage is
+// read, instead of reporting a policy it cannot apply.
 func TestAdminPluginsVerifyRefusesDisabledPlatform(t *testing.T) {
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -254,13 +253,15 @@ func TestAdminPluginsVerifyRefusesDisabledPlatform(t *testing.T) {
 	}
 	writePluginArchive(t, cfg.PluginDir, "unsigned", pluginArchiveBytes(t, "unsigned", "0.1.0", "", nil))
 
+	mux := http.NewServeMux()
+	registerPluginAdminRoutes(mux, nil, cfg, nil, trust, nil)
 	rec := httptest.NewRecorder()
-	handlePlugins(nil, cfg, nil, trust).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
-	if rec.Code != http.StatusBadRequest {
+	mux.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
+	if rec.Code != http.StatusForbidden {
 		t.Fatalf("disabled-platform verify status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), pluginDisabledVerifyMsg) {
-		t.Fatalf("disabled-platform verify body = %q, want %q", rec.Body.String(), pluginDisabledVerifyMsg)
+	if !strings.Contains(rec.Body.String(), pluginDisabledMsg) {
+		t.Fatalf("disabled-platform verify body = %q, want %q", rec.Body.String(), pluginDisabledMsg)
 	}
 }
 

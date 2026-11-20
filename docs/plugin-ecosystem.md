@@ -15,7 +15,9 @@ live. The [plugin system](plugin-system.md) owns the runtime contract, the
 > [!NOTE]
 > The platform is deny by default. `plugins_enabled` is false, every plugin path
 > is empty, remote downloads are off and the fetch allowlist is empty until an
-> operator configures them. See the generated [settings reference](settings.md)
+> operator configures them. While the switch is false, boot opens no plugin
+> document and admits no scoped credential, and every management mutation
+> answers one disabled refusal. See the generated [settings reference](settings.md)
 > for each field's default and reload behavior.
 
 ## What the platform adds
@@ -59,10 +61,13 @@ decoder and wire bounds are mirrored in `internal/plugins` and pinned to
 
 ## Runtime lifecycle
 
-1. **Boot.** Core loads the credential file, the trust store and the lock
-   document, merges rule packs, then verifies and pre-instantiates every active
-   module. A bad manifest, signature, pin, digest, export or version floor fails
-   the whole boot rather than loading a partial set.
+1. **Boot.** While `plugins_enabled` is true, core loads the credential file,
+   the trust store and the lock document, merges rule packs, then verifies and
+   pre-instantiates every active module. A bad manifest, signature, pin, digest,
+   export or version floor fails the whole boot rather than loading a partial
+   set. While the switch is false, no plugin document is opened and no scoped
+   credential is admitted; config path validity still runs at load, so a
+   mistyped path stays silent until the status path string shows it.
 2. **Event.** After a request is finalized and recorded, the proxy enqueues one
    redacted `request.recorded` event. The enqueue is nonblocking; a dispatcher
    goroutine fans it out to the guests off the request path.
