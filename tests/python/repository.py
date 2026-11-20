@@ -572,11 +572,10 @@ class RepositoryChecks(unittest.TestCase):
                 for name, _ in calls]
         # The forms the trailing-integer regex missed (R3-C5): positional
         # flags after the limit, nested parens, a multiline call, a variable
-        # limit, compiled patterns, an aliased re import, a from-import and
-        # the direct compile-call receiver, plus the tuple-unpacked and
-        # conditional-expression pattern bindings the assignment tracker
-        # missed (V3-2). Every one is the same deprecated positional slot
-        # filling on the pinned interpreter.
+        # limit, an aliased re import and a from-import. gh-56166 deprecates
+        # only the MODULE-LEVEL re.split/re.sub/re.subn positional maxsplit/
+        # count; the compiled Pattern methods are not deprecated, so they are
+        # clean rows below, not miss rows (R4-C4 scope correction).
         missed = [
             ("tests/python/example_flags.py",
              "import re\nx = re.split(pattern, text, " + "1, re.I)\n", 2, "re.split"),
@@ -590,37 +589,22 @@ class RepositoryChecks(unittest.TestCase):
              "import re\nx = re.split(\n    pattern,\n    text,\n    " + "1)\n", 2, "re.split"),
             ("tests/python/example_variable.py",
              "import re\nx = re.split(pattern, text, n)\n", 2, "re.split"),
-            ("tests/python/example_compiled.py",
-             "import re\np = re.compile(pattern)\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
-            ("tests/python/example_compiled_sub.py",
-             "import re\np = re.compile(pattern)\nx = p.sub(repl, text, " + "2)\n", 3, "re.Pattern.sub"),
-            ("tests/python/example_compiled_subn.py",
-             "import re\np = re.compile(pattern)\nx = p.subn(repl, text, " + "3)\n", 3, "re.Pattern.subn"),
             ("tests/python/example_alias.py",
              "import re as rx\nx = rx.split(pattern, text, " + "1)\n", 2, "re.split"),
             ("tests/python/example_fromimport.py",
              "from re import split\nx = split(pattern, text, " + "1)\n", 2, "re.split"),
-            ("tests/python/example_direct.py",
-             "import re\nx = re.compile(pattern).split(text, " + "1)\n", 2, "re.Pattern.split"),
-            ("tests/python/example_tuple_unpack.py",
-             "import re\np, q = re.compile(a), re.compile(b)\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
-            ("tests/python/example_ifexp.py",
-             "import re\np = re.compile(a) if c else re.compile(b)\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
-            ("tests/python/example_nested_tuple.py",
-             "import re\n(p, (q, r)) = (re.compile(a), (re.compile(b), re.compile(c)))\nx = q.sub(repl, text, " + "2)\n", 3, "re.Pattern.sub"),
-            ("tests/python/example_list_unpack.py",
-             "import re\n[p, q] = (re.compile(a), re.compile(b))\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
-            ("tests/python/example_list_unpack_nested.py",
-             "import re\n[p, [q, r]] = (re.compile(a), (re.compile(b), re.compile(c)))\nx = q.sub(repl, text, " + "2)\n", 3, "re.Pattern.sub"),
-            ("tests/python/example_tuple_target_list_value.py",
-             "import re\np, q = [re.compile(a), re.compile(b)]\nx = p.split(text, " + "1)\n", 3, "re.Pattern.split"),
         ]
         for name, text, line, func in missed:
             flagged.append((name, text))
             want.append(f"{name}:{line}: " + msg.format(func=func))
         self.assertEqual(check.python_positional_maxsplit_errors(flagged), sorted(set(want)))
         # Keyword spellings, no-limit calls and str.split positional limits
-        # (not deprecated) never flag, through every receiver form.
+        # (not deprecated) never flag. The compiled Pattern.split/sub/subn
+        # methods are NOT deprecated by gh-56166, so their positional
+        # maxsplit/count is clean too, through every receiver spelling: a
+        # proven compile variable, a direct re.compile(...) receiver, and the
+        # tuple/list/conditional bindings the old Pattern tracker followed
+        # (R4-C4 scope correction). The module-level functions still flag.
         clean = [("tests/python/example.py",
                   "import re\n"
                   "a = re.split(pattern, text, maxsplit=1)\n"
@@ -628,81 +612,32 @@ class RepositoryChecks(unittest.TestCase):
                   "c = re.subn(pattern, repl, text, count=0)\n"
                   "d = re.split(pattern, text)\n"
                   "e = text.split(',', 1)\n"),
-                 ("tests/python/example_clean_compiled.py",
-                  "import re\n"
-                  "p = re.compile(pattern)\n"
-                  "a = p.split(text, maxsplit=1)\n"
-                  "b = p.sub(repl, text, count=2)\n"
-                  "c = p.subn(repl, text, count=0)\n"
-                  "d = p.split(text)\n"),
                  ("tests/python/example_clean_alias.py",
                   "import re as rx\n"
                   "from re import sub\n"
                   "a = rx.split(pattern, text, maxsplit=1)\n"
                   "b = sub(pattern, repl, text, count=2)\n"),
-                 # A name reassigned to a string is no longer a compiled
-                 # pattern: its str.split positional limit stays exempt.
-                 ("tests/python/example_reassigned.py",
-                  "import re\n"
-                  "p = re.compile(pattern)\n"
-                  "p = 'text'\n"
-                  "a = p.split(',', 1)\n"),
-                 # A conditional expression with a non-compile branch is not a
-                 # proven pattern, so its str.split positional limit is exempt.
-                 ("tests/python/example_ifexp_string.py",
-                  "import re\n"
-                  "p = re.compile(a) if c else 'text'\n"
-                  "a = p.split(',', 1)\n"),
-                 # A tuple-bound pattern later reassigned to a string keeps the
-                 # str.split exemption.
-                 ("tests/python/example_tuple_reassigned.py",
-                  "import re\n"
-                  "p, q = re.compile(a), re.compile(b)\n"
-                  "p = 'text'\n"
-                  "a = p.split(',', 1)\n"),
-                 # An unprovable tuple value binds no proven pattern, so the
-                 # positional str.split limit stays exempt (deny by default).
-                 ("tests/python/example_tuple_unprovable.py",
-                  "import re\n"
-                  "p, q = factory()\n"
-                  "a = p.split(',', 1)\n"),
-                 # A list-bound pattern later reassigned to a string keeps the
-                 # str.split exemption (all-bindings deny, same as the tuple).
-                 ("tests/python/example_list_reassigned.py",
-                  "import re\n"
-                  "[p, q] = (re.compile(a), re.compile(b))\n"
-                  "p = 'text'\n"
-                  "a = p.split(',', 1)\n"),
-                 # An unprovable list value binds no proven pattern, so the
-                 # positional str.split limit stays exempt (deny by default).
-                 ("tests/python/example_list_unprovable.py",
-                  "import re\n"
-                  "[p, q] = factory()\n"
-                  "a = p.split(',', 1)\n"),
-                 # A starred list element is unprovable, so every name the list
-                 # binds denies and the str.split limit stays exempt.
-                 ("tests/python/example_list_starred.py",
-                  "import re\n"
-                  "[p, *q] = (re.compile(a), re.compile(b))\n"
-                  "a = p.split(',', 1)\n"),
-                 # A list assignment overwrites a stale compile binding with an
-                 # unprovable value, so the name denies: no false positive on
-                 # the str.split exemption. The identical tuple case denies too.
-                 ("tests/python/example_list_after_compile_deny.py",
-                  "import re\n"
-                  "p = re.compile(a)\n"
-                  "[p, q] = factory()\n"
-                  "a = p.split(',', 1)\n"),
-                 # A string binding before a compile list unpacking is still a
-                 # non-compile binding: the flow-insensitive all-bindings rule
-                 # denies the name exactly like the tuple sibling, so the
-                 # deprecated form is conservatively not flagged (a documented
-                 # limitation, not a list-specific gap).
-                 ("tests/python/example_list_after_str_deny.py",
-                  "import re\n"
-                  "p = 'text'\n"
-                  "[p, q] = (re.compile(a), re.compile(b))\n"
-                  "a = p.split(text, " + "1)\n")]
+                 # Compiled Pattern positional limits are not deprecated: the
+                 # scan must not flag them (the R3-C5/V3-2 over-broad scope).
+                 ("tests/python/example_pattern_split.py",
+                  "import re\np = re.compile(pattern)\nx = p.split(text, " + "1)\n"),
+                 ("tests/python/example_pattern_sub.py",
+                  "import re\np = re.compile(pattern)\nx = p.sub(repl, text, " + "2)\n"),
+                 ("tests/python/example_pattern_subn.py",
+                  "import re\np = re.compile(pattern)\nx = p.subn(repl, text, " + "3)\n"),
+                 ("tests/python/example_pattern_direct.py",
+                  "import re\nx = re.compile(pattern).split(text, " + "1)\n"),
+                 ("tests/python/example_pattern_tuple.py",
+                  "import re\np, q = re.compile(a), re.compile(b)\nx = p.split(text, " + "1)\n"),
+                 ("tests/python/example_pattern_list.py",
+                  "import re\n[p, q] = (re.compile(a), re.compile(b))\nx = q.sub(repl, text, " + "2)\n"),
+                 ("tests/python/example_pattern_ifexp.py",
+                  "import re\np = re.compile(a) if c else re.compile(b)\nx = p.split(text, " + "1)\n"),
+                 # A Pattern method positional flags argument is likewise not
+                 # deprecated, and str.split positional limits stay exempt.
+                 ("tests/python/example_pattern_flags.py",
+                  "import re\np = re.compile(pattern)\nx = p.split(text, " + "1, re.I)\n"
+                  "y = text.split(',', 1)\n")]
         self.assertEqual(check.python_positional_maxsplit_errors(clean), [])
 
     def test_python_hygiene_corpus_scope(self):
@@ -723,16 +658,12 @@ class RepositoryChecks(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git"), "git is required for the source inventory")
     def test_real_tree_has_no_positional_maxsplit(self):
         # The gate code runs on the interpreter pinned by .python-version.
-        # The AST scan flags any positional maxsplit/count slot filling on a
-        # proven receiver in the gate corpus - re.split/re.sub/re.subn through
-        # any alias or from-import, and compiled Pattern methods through a
-        # proven pattern variable (every binding a compile call, including
-        # tuple/list unpacking and both-branch conditional expressions) or a
-        # direct re.compile(...) receiver - so a reintroduced deprecated form on
-        # those receivers reddens here (R3-C5, V3-2, V3F-1). Receivers bound
-        # through function parameters or other unprovable bindings are not
-        # covered (no interprocedural analysis); the owner docstring states the
-        # same scope.
+        # The AST scan flags any positional maxsplit/count slot filling on the
+        # MODULE-LEVEL re.split/re.sub/re.subn functions through any alias or
+        # from-import, so a reintroduced deprecated form reddens here (R3-C5).
+        # gh-56166 deprecates only the module-level functions; the compiled
+        # Pattern methods are not deprecated and are not flagged (R4-C4 scope
+        # correction). The owner docstring states the same scope.
         _, names = check.source_inventory(check.ROOT)
         self.assertEqual(check.python_positional_maxsplit_errors(
             check.python_hygiene_corpus(check.ROOT, names)), [])

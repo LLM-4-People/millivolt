@@ -1016,77 +1016,30 @@ def raw_log_capture_errors(pairs):
     return sorted(set(errors))
 
 
-# Python 3.13 deprecates positional maxsplit/count arguments to re.split,
-# re.sub and re.subn (and the compiled Pattern methods), and a future release
-# removes the form. The gate code runs on the interpreter pinned by
-# .python-version, so the keyword spelling is the only one that keeps the
-# suite warning-clean. A -W error::DeprecationWarning gate leg is deliberately
-# NOT added: this static scan covers every positional slot filling on a
-# proven receiver (module aliases, from-imports, proven pattern variables bound
-# only by compile calls, including tuple/list unpacking and both-branch
-# conditionals, and direct compile receivers) across the whole gate corpus,
-# while a runtime leg would only execute already-scanned code and would also
-# fire on third-party deprecations the repository does not own. Receivers bound
-# through function parameters or other unprovable bindings are outside the
-# scan's proof (no interprocedural analysis), a documented limitation rather
-# than a totality claim. The pinned interpreter's warning remains the class
-# evidence; this detector is the prevention owner.
+# Python 3.13 deprecates positional maxsplit/count arguments to the
+# MODULE-LEVEL re.split, re.sub and re.subn functions (gh-56166), and a future
+# release removes the form. The compiled Pattern.split/sub/subn methods are
+# NOT deprecated, so the scan does not flag them. The gate code runs on the
+# interpreter pinned by .python-version, so the keyword spelling is the only
+# one that keeps the suite warning-clean for the module-level functions. A
+# -W error::DeprecationWarning gate leg is deliberately NOT added: this static
+# scan covers every positional slot filling on a proven module receiver
+# (module aliases and from-imports) across the whole gate corpus, while a
+# runtime leg would only execute already-scanned code and would also fire on
+# third-party deprecations the repository does not own. The pinned
+# interpreter's warning remains the class evidence; this detector is the
+# prevention owner.
 _MAXSPLIT_FUNCS = {"split": 2, "sub": 3, "subn": 3}  # module-level positional slot index
-_PATTERN_FUNCS = {"split": 1, "sub": 2, "subn": 2}  # compiled-pattern positional slot index
 
 
 def _maxsplit_receivers(tree):
-    """Collect the re-module aliases, from-imported functions and compiled
-    pattern names one file binds. A name counts as a pattern only when every
-    binding of it is proven to be a compile call, so a pattern variable later
-    reassigned to a string keeps its str.split exemption. Proven bindings are
-    a direct compile call, a conditional expression whose two branches are
-    both compile calls, and element-wise tuple/list unpacking of a matching
-    sequence literal of compile calls. Any other binding counts as non-compile
-    (deny by default): an unprovable value, a non-matching or starred
-    tuple/list, or a function parameter, which would need interprocedural
-    analysis this scan does not do."""
+    """Collect the re-module aliases and from-imported functions one file
+    binds, so the module-level re.split/re.sub/re.subn scan flags positional
+    maxsplit/count through any spelling. gh-56166 deprecates only the
+    module-level functions; the compiled Pattern methods are not deprecated,
+    so no pattern-receiver proof is collected."""
     re_aliases = set()
-    compile_aliases = set()
     from_funcs = {}
-    assignments = {}
-
-    def is_compile(node):
-        if isinstance(node, ast.IfExp):
-            return is_compile(node.body) and is_compile(node.orelse)
-        if not isinstance(node, ast.Call):
-            return False
-        fun = node.func
-        if isinstance(fun, ast.Attribute) and fun.attr == "compile":
-            return isinstance(fun.value, ast.Name) and fun.value.id in re_aliases
-        return isinstance(fun, ast.Name) and fun.id in compile_aliases
-
-    def bound_names(target):
-        if isinstance(target, ast.Name):
-            yield target.id
-        elif isinstance(target, (ast.Tuple, ast.List)):
-            for elt in target.elts:
-                yield from bound_names(elt)
-        elif isinstance(target, ast.Starred):
-            yield from bound_names(target.value)
-
-    def bind(target, value):
-        if isinstance(target, ast.Name):
-            assignments.setdefault(target.id, []).append(is_compile(value))
-        elif isinstance(target, (ast.Tuple, ast.List)):
-            # Element-wise proof only for a matching sequence literal (tuple
-            # or list, in either target/value position) with no starred
-            # element; any other shape is an unprovable binding, so every name
-            # it binds counts as non-compile.
-            if (isinstance(value, (ast.Tuple, ast.List))
-                    and len(value.elts) == len(target.elts)
-                    and not any(isinstance(e, ast.Starred) for e in target.elts + value.elts)):
-                for elt, val in zip(target.elts, value.elts):
-                    bind(elt, val)
-            else:
-                for name in bound_names(target):
-                    assignments.setdefault(name, []).append(False)
-
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -1097,32 +1050,20 @@ def _maxsplit_receivers(tree):
                 for alias in node.names:
                     if alias.name in _MAXSPLIT_FUNCS:
                         from_funcs[alias.asname or alias.name] = alias.name
-                    elif alias.name == "compile":
-                        compile_aliases.add(alias.asname or "compile")
-        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                bind(target, node.value)
-    patterns = {name for name, flags in assignments.items() if all(flags)}
-    return re_aliases, compile_aliases, from_funcs, patterns
+    return re_aliases, from_funcs
 
 
 def python_positional_maxsplit_errors(pairs):
     """Flag any call that fills the deprecated maxsplit/count slot
-    positionally: re.split/re.sub/re.subn through any module alias or
-    from-import, and the compiled Pattern.split/sub/subn methods through a
-    proven pattern variable or a direct re.compile(...) receiver. A pattern
-    variable is proven only when every binding is a compile call, including
-    element-wise tuple/list unpacking and both-branch conditional expressions; a
-    receiver bound through a function parameter or another unprovable binding
-    is not covered, since that needs interprocedural analysis the scan does
-    not do. The stdlib ast scan reads the actual call structure, so literals,
-    variables, nested calls, multiline spellings and positional flags after
-    the limit all flag alike; a starred argument at or before the slot flags
-    too, because its expansion may fill the slot. Keyword maxsplit=/count=
-    and str.split positional limits (not deprecated) never flag. A file that
-    does not parse cannot be proven clean and flags as unscannable (deny by
-    default)."""
+    positionally on the MODULE-LEVEL re.split/re.sub/re.subn functions,
+    through any module alias or from-import (gh-56166). The compiled
+    Pattern.split/sub/subn methods are not deprecated and never flag. The
+    stdlib ast scan reads the actual call structure, so literals, variables,
+    nested calls, multiline spellings and positional flags after the limit all
+    flag alike; a starred argument at or before the slot flags too, because its
+    expansion may fill the slot. Keyword maxsplit=/count= and str.split
+    positional limits (not deprecated) never flag. A file that does not parse
+    cannot be proven clean and flags as unscannable (deny by default)."""
     errors = []
     for name, text in pairs:
         try:
@@ -1130,18 +1071,7 @@ def python_positional_maxsplit_errors(pairs):
         except SyntaxError as error:
             errors.append(f"{name}:{error.lineno}: cannot parse for the positional-maxsplit scan: {error.msg}")
             continue
-        re_aliases, compile_aliases, from_funcs, patterns = _maxsplit_receivers(tree)
-
-        def is_pattern(node):
-            if isinstance(node, ast.Name):
-                return node.id in patterns
-            if isinstance(node, ast.Call):
-                fun = node.func
-                if isinstance(fun, ast.Attribute) and fun.attr == "compile":
-                    return isinstance(fun.value, ast.Name) and fun.value.id in re_aliases
-                return isinstance(fun, ast.Name) and fun.id in compile_aliases
-            return False
-
+        re_aliases, from_funcs = _maxsplit_receivers(tree)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -1151,9 +1081,6 @@ def python_positional_maxsplit_errors(pairs):
                 if isinstance(fun.value, ast.Name) and fun.value.id in re_aliases:
                     func, slot = fun.attr, _MAXSPLIT_FUNCS[fun.attr]
                     spelled = f"re.{func}"
-                elif is_pattern(fun.value):
-                    func, slot = fun.attr, _PATTERN_FUNCS[fun.attr]
-                    spelled = f"re.Pattern.{func}"
             elif isinstance(fun, ast.Name) and fun.id in from_funcs:
                 func = from_funcs[fun.id]
                 slot = _MAXSPLIT_FUNCS[func]
