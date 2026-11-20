@@ -16,6 +16,7 @@ from .. import repository_check as check
 from ..support import (PALETTE_OWNER, RETIRED_TOKENS, SITE_STYLESHEET, _template_comment_spans,
                        css_names_control, root_custom_properties, site_palette_errors,
                        token_drift_errors)
+from .workflows_docs import DOCS_SURFACE_CLASSIFICATION, DOCS_VALIDATION_COMMANDS
 
 
 MEASURED_UNIT = re.compile(
@@ -1257,6 +1258,24 @@ class PublishedContracts(unittest.TestCase):
             self.assertIn("may fetch only operator-allowlisted HTTPS hosts", surface)
         self.assertIn("no bundled analytics or telemetry", positioning)
         self.assertNotIn("no external analytics", positioning)
+
+    def test_contract_gated_root_prose_stays_covered(self):
+        """DESIGN.md and PRODUCT.md are contract-gated, not descriptive prose.
+
+        TestProseDefaultsMatchTheSettingsReference reads DESIGN.md's default
+        claims and this module pins its console-section rail copy; this module
+        also pins PRODUCT.md's positioning (R2-C30). Both owner gates run on
+        the docs-only path, so the census rows must stay covered under those
+        gates: a revert to descriptive-prose would drop the gate requirement
+        for a surface the repository actually contracts.
+        """
+        rows = {pattern: (kind, gate) for pattern, kind, gate in DOCS_SURFACE_CLASSIFICATION}
+        for surface, gate in (("DESIGN.md", "TestProseDefaultsMatchTheSettingsReference"),
+                              ("PRODUCT.md", "tests.python.repository")):
+            self.assertEqual(rows.get(surface), ("covered", gate),
+                             f"{surface} must stay covered under its owner gate")
+            self.assertTrue(any(gate in line for line in DOCS_VALIDATION_COMMANDS),
+                             f"{surface} owner gate {gate!r} must run on the docs-only path")
 
     def test_authoring_guide_documents_the_verify_provider_declaration(self):
         """The producer's optional verify_provider declaration field is
