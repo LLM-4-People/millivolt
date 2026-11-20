@@ -614,7 +614,7 @@ The view has these surfaces:
 - **Module list.** Each loaded module shows its id, version, ABI, module file and
   license, capability chips, failure and denial counts with distinct tones, and
   its latest numeric observations. Empty state: "No plugin modules are loaded."
-- **Delivery queue.** The bounded fan-out's capacity and exact drop total, so
+- **Delivery queue.** The bounded fan-out's capacity and counted drop total, so
   queue-full loss is visible instead of silent.
 - **Boot recoveries.** Any archive healed at boot from its verified previous
   archive, with the recovered version.

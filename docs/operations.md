@@ -311,7 +311,8 @@ process per plugin directory: the lock document has no cross-process fence.
 
 `GET /admin/plugins` reports the loaded modules with their failure and denial
 counts and latest observations, the guest descriptors, and the delivery queue:
-its capacity and the exact drop total. The bootstrap carries the same document,
+its capacity and the counted drop total (a send landing after the final shutdown
+sweep is neither delivered nor counted). The bootstrap carries the same document,
 so the Plugins view shows queue-full loss instead of hiding it. A drop is a
 best-effort observability loss, never an inference failure; guest failures and
 denials are counted per module and logged with the record id.

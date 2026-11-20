@@ -23,14 +23,22 @@ const (
 	// 256 * 8 KiB; a full queue drops the newest event and counts the drop
 	// instead of blocking the request path.
 	pluginEventQueueCap = 256
-	// pluginCloseBudget bounds the whole plugin shutdown after the drain
-	// cancel: in-flight guest calls terminate with the cancel, and the
-	// serialized mv_shutdown calls share one absolute deadline, so Close
-	// completes inside a drain-sized window even with a full module set.
+	// pluginCloseBudget bounds only runtime.Close after the dispatcher join:
+	// the serialized mv_shutdown calls share one absolute deadline, so Close
+	// completes inside a drain-sized window even with a full module set. The
+	// join itself (<-d.done) is unconditional and bounded by guest-call
+	// termination (WithCloseOnContextDone cancels in-flight calls), except a
+	// guest blocked in a context-ignoring host function (for example mv_log
+	// into a blocking log writer) keeps the join waiting. A deadline-aware
+	// join would break the exited-before-Close ordering, so it stays
+	// unconditional (M3).
 	pluginCloseBudget = 10 * time.Second
-	// pluginDropLogInterval rate-limits the queue-full log: the first drop
-	// and every interval-th drop afterwards emit one line. The counter stays
-	// exact and rides the plugin status document.
+	// pluginDropLogInterval rate-limits the queue-full drop log that logDrops
+	// emits OFF the request path: the first observed drop and at least every
+	// interval-th drop afterwards emit one line reporting the current total.
+	// The counter itself stays exact and rides the plugin status document; the
+	// log is deferred to the dispatcher's fan-out boundaries and the shutdown
+	// sweeps so the finalize never waits on the log sink (M3).
 	pluginDropLogInterval = 256
 )
 
@@ -63,7 +71,10 @@ type pluginDelivery struct {
 	done     chan struct{}
 	stopping atomic.Bool
 	drops    atomic.Uint64
-	stopOnce sync.Once
+	// dropLogMark is the drop total at the last emitted rate-limited line, the
+	// watermark logDrops advances so the log is emitted off the request path.
+	dropLogMark atomic.Uint64
+	stopOnce    sync.Once
 }
 
 // newPluginDelivery starts the one dispatcher goroutine for a boot-loaded
@@ -84,10 +95,12 @@ func newPluginDelivery(runtime *plugins.Runtime) *pluginDelivery {
 }
 
 // publish is the proxy's PluginHook: a NONBLOCKING enqueue. It never waits on
-// the dispatcher or a guest call; a full queue or a stopping delivery drops
-// the event and counts the drop. The credential is extracted from the carrier
-// context here so the queue holds only the bounded credential struct and the
-// record pointer, never the request context.
+// the dispatcher, a guest call or the log sink; a full queue or a stopping
+// delivery drops the event and counts the drop without logging on the caller
+// (the rate-limited line is emitted off the request path by logDrops). The
+// credential is extracted from the carrier context here so the queue holds
+// only the bounded credential struct and the record pointer, never the request
+// context.
 func (d *pluginDelivery) publish(ctx context.Context, rec *metrics.Record) {
 	if d == nil || rec == nil {
 		return
@@ -104,14 +117,36 @@ func (d *pluginDelivery) publish(ctx context.Context, rec *metrics.Record) {
 	}
 }
 
+// countDrop is pure counting on the request path: it never logs, so a drop
+// never blocks the finalize on the log sink (M3). logDrops owns the line.
 func (d *pluginDelivery) countDrop() {
-	total := d.drops.Add(1)
-	if total == 1 || total%pluginDropLogInterval == 0 {
+	d.drops.Add(1)
+}
+
+// logDrops emits the one rate-limited queue-full drop line, off the request
+// path: the dispatcher calls it between fan-outs and shutdown calls it after
+// the sweeps. The first observed drop and at least every pluginDropLogInterval
+// drops afterwards emit one line reporting the current total. The callers are
+// serialized (the dispatcher exits before shutdown sweeps), so the watermark
+// advances without a race; the counter itself is never reset.
+func (d *pluginDelivery) logDrops() {
+	total := d.drops.Load()
+	if total == 0 {
+		return
+	}
+	mark := d.dropLogMark.Load()
+	if mark != 0 && total-mark < pluginDropLogInterval {
+		return
+	}
+	if d.dropLogMark.CompareAndSwap(mark, total) {
 		logging.Printf("", "plugins: record event queue full; dropped %d events since boot", total)
 	}
 }
 
-// dropped is the exact queue-full/shutdown drop total for the status document.
+// dropped is the counted queue-full/shutdown drop total for the status
+// document. It is exact for every drop counted before the final shutdown
+// sweep; a send landing after that sweep is neither delivered nor counted
+// (see shutdown).
 func (d *pluginDelivery) dropped() uint64 {
 	if d == nil {
 		return 0
@@ -138,6 +173,9 @@ func (d *pluginDelivery) run() {
 				ctx = plugincred.With(ctx, ev.cred.Header, ev.cred.Value, ev.cred.Host)
 			}
 			d.fanOut(ctx, ev.rec)
+			// Emit the rate-limited drop line between fan-outs, off the
+			// request path (M3).
+			d.logDrops()
 		}
 	}
 }
@@ -189,5 +227,8 @@ func (d *pluginDelivery) shutdown() {
 		if late := d.drainQueue(); late > 0 {
 			d.drops.Add(uint64(late))
 		}
+		// Final rate-limited drop total after the sweeps, off the request
+		// path (M3).
+		d.logDrops()
 	})
 }

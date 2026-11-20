@@ -258,11 +258,13 @@ finalizer-before-begin registration is unchanged, so a failing sink still retire
 the pending view.
 
 A dispatcher goroutine owns the guest calls; a full bounded queue drops the
-newest event and counts the drop exactly, never blocking the request finalize,
+newest event and counts the drop, never blocking the request finalize,
 the admission slot or the capture save. The credential rides the event as
 transient queue memory bound to the request's own provider host; the dispatcher
 derives a drain-aware call context, and shutdown cancels in-flight guest calls
-and accounts every remaining queued event as dropped.
+and accounts every remaining queued event as dropped. The counted total excludes
+a send landing after the final shutdown sweep, which is neither delivered nor
+counted.
 
 ## Finalized records, pending lifecycle and replay
 
@@ -936,7 +938,7 @@ duplicate them.
 
 ### Delivery, recovery and logging
 
-The bounded async fan-out and its exact drop accounting live in
+The bounded async fan-out and its counted drop accounting live in
 [plugin_delivery.go](../cmd/proxy/plugin_delivery.go) (see the request-path
 section). Boot recovery
 ([runtime.go](../internal/plugins/runtime.go)) heals an invalid active archive

@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -93,9 +95,84 @@ func TestPluginDeliveryPublishNeverBlocks(t *testing.T) {
 	}
 }
 
+// blockingLogWriter blocks every Write until released, so a test can prove a
+// code path never logs synchronously on the caller. release is closed once.
+type blockingLogWriter struct {
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *blockingLogWriter) Write(p []byte) (int, error) {
+	<-w.release
+	return len(p), nil
+}
+
+func (w *blockingLogWriter) unblock() { w.once.Do(func() { close(w.release) }) }
+
+// TestPluginDeliveryPublishNeverBlocksOnDropLog is the M3 regression: the
+// queue-full drop arm called logging.Printf synchronously on the request
+// finalize, so a blocked log sink held the publish (and thus the finalize) for
+// as long as the sink blocked. countDrop is now pure counting and the
+// rate-limited line is emitted off the request path, so even with the log sink
+// blocked the overflow publishes return promptly.
+func TestPluginDeliveryPublishNeverBlocksOnDropLog(t *testing.T) {
+	w := &blockingLogWriter{release: make(chan struct{})}
+	oldOut, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(w)
+	log.SetFlags(0)
+	t.Cleanup(func() { log.SetOutput(oldOut); log.SetFlags(oldFlags) })
+
+	d := newPluginDelivery(newDeliveryTestRuntime(t))
+	t.Cleanup(d.shutdown)
+	// LIFO: unblock the sink BEFORE d.shutdown runs, so a shutdown sweep log
+	// line never waits on the blocked writer (also on the failure path).
+	t.Cleanup(w.unblock)
+	started := make(chan struct{}, 1)
+	d.fanOut = func(ctx context.Context, rec *metrics.Record) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+	}
+	// One event occupies the dispatcher; wait for pickup so the queue count
+	// below is exact, then fill the queue and overflow it into the drop arm.
+	d.publish(context.Background(), deliveryRecord())
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("dispatch never started")
+	}
+	const overflow = 50
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < pluginEventQueueCap+overflow; i++ {
+			d.publish(context.Background(), deliveryRecord())
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("overflow publish did not return promptly: the drop log blocks the request path")
+	}
+	if drops := d.dropped(); drops != overflow {
+		t.Fatalf("queue-full drops = %d, want %d", drops, overflow)
+	}
+	// Release the sink and shut down: the deferred drop line and the sweep
+	// accounting now run off the request path.
+	w.unblock()
+	d.shutdown()
+	if drops := d.dropped(); drops != overflow+pluginEventQueueCap {
+		t.Fatalf("shutdown drops = %d, want %d (overflow + queued)", drops, overflow+pluginEventQueueCap)
+	}
+}
+
 // TestPluginDeliveryQueueFullDropsAccounted proves the bounded queue drops
 // the newest events when full, counts every drop exactly, and logs the
-// condition rate-limited through the logging owner.
+// condition rate-limited OFF the request path: no drop line is emitted while
+// the dispatcher is blocked in a fan-out, and the line appears once the
+// dispatcher exits and shutdown sweeps (M3).
 func TestPluginDeliveryQueueFullDropsAccounted(t *testing.T) {
 	logs, restore := logtest.Capture()
 	t.Cleanup(restore)
@@ -125,12 +202,17 @@ func TestPluginDeliveryQueueFullDropsAccounted(t *testing.T) {
 	if drops := d.dropped(); drops != overflow {
 		t.Fatalf("queue-full drops = %d, want %d", drops, overflow)
 	}
-	if !strings.Contains(logs.String(), "record event queue full") {
-		t.Fatalf("queue-full condition not logged: %q", logs.String())
+	// The drop log is off the request path: nothing logged while the
+	// dispatcher is blocked in the fan-out and the drops only counted.
+	if strings.Contains(logs.String(), "record event queue full") {
+		t.Fatalf("queue-full drop log ran on the request path: %q", logs.String())
 	}
 	d.shutdown()
 	if drops := d.dropped(); drops != overflow+pluginEventQueueCap {
 		t.Fatalf("shutdown drops = %d, want %d (overflow + queued)", drops, overflow+pluginEventQueueCap)
+	}
+	if !strings.Contains(logs.String(), "record event queue full") {
+		t.Fatalf("queue-full condition not logged off the request path: %q", logs.String())
 	}
 	if !strings.Contains(logs.String(), "queued record events on shutdown") {
 		t.Fatalf("shutdown drop line missing: %q", logs.String())
