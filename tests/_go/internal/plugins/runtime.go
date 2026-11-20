@@ -562,6 +562,62 @@ func TestRuntimeInitializerResultEnforced(t *testing.T) {
 	})
 }
 
+// TestRuntimeLoadDeadlineBoundsBootLoad is the M4 regression: boot compiles
+// and instantiates on context.Background(), so a looping start section (which
+// wazero runs inside InstantiateModule) hung boot with no deadline. The named
+// pluginLoadLimit bounds both stages; a caller deadline shorter than the limit
+// wins, and the refusal is classed as a load deadline, never raw guest text.
+func TestRuntimeLoadDeadlineBoundsBootLoad(t *testing.T) {
+	t.Run("looping start section terminates at the caller deadline", func(t *testing.T) {
+		dir := t.TempDir()
+		writePlugin(t, dir, "loopstart", wasmfixture.ModuleWithStart(wasmfixture.LoopStartBody()), []string{capLog})
+		r := newTestRuntime(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		err := r.LoadDir(ctx, dir)
+		if err == nil || !strings.Contains(err.Error(), "instantiate: load deadline exceeded") {
+			t.Fatalf("LoadDir error = %v, want a classed instantiate load deadline", err)
+		}
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("looping start section was not bounded: %v", elapsed)
+		}
+		if r.Enabled() {
+			t.Fatal("a guest whose start section looped was loaded")
+		}
+	})
+	t.Run("loadStageError classifies deadline refusals for both stages", func(t *testing.T) {
+		// The looping-start arm above proves the wazero sys.ExitError deadline
+		// path end-to-end; this pins the classifier directly for both stages
+		// and the escape path for non-deadline guest text.
+		for _, stage := range []string{"compile", "instantiate"} {
+			err := loadStageError(stage, context.DeadlineExceeded)
+			if err.Error() != stage+": load deadline exceeded" {
+				t.Errorf("%s deadline classification = %q", stage, err.Error())
+			}
+		}
+		guestErr := loadStageError("compile", errors.New("evil\naudit: forged"))
+		if strings.Contains(guestErr.Error(), "\n") {
+			t.Errorf("non-deadline guest text was not escaped: %q", guestErr.Error())
+		}
+		if !strings.Contains(guestErr.Error(), `evil\naudit:`) {
+			t.Errorf("escaped diagnostic content lost: %q", guestErr.Error())
+		}
+	})
+	t.Run("a terminating start section loads", func(t *testing.T) {
+		dir := t.TempDir()
+		// A no-op () -> () start body: no locals, end.
+		writePlugin(t, dir, "startok", wasmfixture.ModuleWithStart([]byte{0x00, 0x0b}), []string{capLog})
+		r := newTestRuntime(t)
+		if err := r.LoadDir(context.Background(), dir); err != nil {
+			t.Fatalf("a terminating start section must load: %v", err)
+		}
+		if !r.Enabled() {
+			t.Fatal("runtime must report the loaded guest")
+		}
+	})
+}
+
 func TestRuntimeDuplicateIDRejected(t *testing.T) {
 	dir := t.TempDir()
 	code := fixtureModule()

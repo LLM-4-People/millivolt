@@ -97,13 +97,32 @@ func ModuleWithInitializer(initializer []byte) []byte {
 		[]DataChunk{{0, response}}, moduleShape{initializer: initializer})
 }
 
+// ModuleWithStart assembles the base guest plus a start section (id 8) running
+// the given () -> () body at instantiation, before any lifecycle export. The
+// start function is not exported; wazero executes it inside InstantiateModule,
+// so a looping body proves the load deadline bounds instantiation (M4).
+func ModuleWithStart(start []byte) []byte {
+	return buildModule([]string{"mv_write_output"},
+		Lifecycle{Handle: HandleBody(CallImport(0, 0, len(response)))},
+		[]DataChunk{{0, response}}, moduleShape{start: start})
+}
+
+// LoopStartBody spins forever as a () -> () start function: no locals, loop
+// void, br 0, end loop, end function. Only the load deadline terminates it,
+// because the start section runs inside InstantiateModule.
+func LoopStartBody() []byte {
+	return []byte{0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b}
+}
+
 // moduleShape carries the optional shape mutations a test needs beyond the
 // base guest: one omitted lifecycle export, one lifecycle export declared
-// () -> () instead of () -> i32, and an optional result-bearing _initialize.
+// () -> () instead of () -> i32, an optional result-bearing _initialize, and
+// an optional start-section body.
 type moduleShape struct {
 	omitExport  string
 	voidExport  string
 	initializer []byte
+	start       []byte
 }
 
 func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shape moduleShape) []byte {
@@ -114,10 +133,18 @@ func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shap
 	lifecycleFunc := append([]byte{0x60}, vec(nil)...)
 	lifecycleFunc = append(lifecycleFunc, vec([][]byte{{0x7f}})...)
 	types := [][]byte{writeFunc, lifecycleFunc}
+	voidTypeIdx := -1
 	if shape.voidExport != "" {
 		voidFunc := append([]byte{0x60}, vec(nil)...)
 		voidFunc = append(voidFunc, vec(nil)...)
 		types = append(types, voidFunc)
+		voidTypeIdx = len(types) - 1
+	}
+	if shape.start != nil && voidTypeIdx < 0 {
+		voidFunc := append([]byte{0x60}, vec(nil)...)
+		voidFunc = append(voidFunc, vec(nil)...)
+		types = append(types, voidFunc)
+		voidTypeIdx = len(types) - 1
 	}
 	module = append(module, section(1, vec(types))...)
 
@@ -146,6 +173,9 @@ func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shap
 	if shape.initializer != nil {
 		funcTypes = append(funcTypes, []byte{0x01})
 	}
+	if shape.start != nil {
+		funcTypes = append(funcTypes, []byte{byte(voidTypeIdx)})
+	}
 	module = append(module, section(3, vec(funcTypes))...)
 	module = append(module, section(5, vec([][]byte{{0x00, 0x01}}))...)
 
@@ -163,6 +193,16 @@ func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shap
 	}
 	module = append(module, section(7, vec(exports))...)
 
+	// The start section names one function index; it runs at instantiation,
+	// after the exports and before the code section in binary order.
+	if shape.start != nil {
+		startIdx := n + 3
+		if shape.initializer != nil {
+			startIdx++
+		}
+		module = append(module, section(8, uleb(uint64(startIdx)))...)
+	}
+
 	rawBodies := [][]byte{lifecycle.Init, lifecycle.Handle, lifecycle.Shutdown}
 	var bodies [][]byte
 	for i, body := range rawBodies {
@@ -175,6 +215,9 @@ func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shap
 	}
 	if shape.initializer != nil {
 		bodies = append(bodies, append(uleb(uint64(len(shape.initializer))), shape.initializer...))
+	}
+	if shape.start != nil {
+		bodies = append(bodies, append(uleb(uint64(len(shape.start))), shape.start...))
 	}
 	module = append(module, section(10, vec(bodies))...)
 

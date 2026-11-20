@@ -36,6 +36,15 @@ const (
 	// wins and shutdown never waits past the drain budget.
 	pluginCallLimit = maxFetchTimeout + time.Second
 
+	// pluginLoadLimit bounds one guest's compile and instantiate stages at
+	// boot and in Verify's pre-flight: a hostile module's compile, or a
+	// looping start section (which wazero runs inside InstantiateModule), must
+	// not hang boot on context.Background(). It is an internal guardrail in
+	// the same class as pluginCallLimit, not a config key, and is generous
+	// over a full-capability Go WASI guest's legitimate compile so a slow CI
+	// still loads real plugins (M4).
+	pluginLoadLimit = 30 * time.Second
+
 	// maxLogsPerCall bounds one guest call's log lines (ABI v1 MaxLogs) so a
 	// guest cannot flood the process log inside its call window.
 	maxLogsPerCall = 64
@@ -417,9 +426,13 @@ var lifecycleExports = []string{"mv_init", "mv_handle", "mv_shutdown"}
 // instantiation. A refused compile releases its compiled code through the
 // same no-op closer wazero uses for an instantiation failure.
 func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.CompiledModule, error) {
-	compiled, err := r.rt.CompileModule(ctx, code)
+	// The load deadline bounds compilation even when the caller passes
+	// context.Background() (boot): wazero's compiler observes ctx per function.
+	compileCtx, cancel := context.WithTimeout(ctx, pluginLoadLimit)
+	defer cancel()
+	compiled, err := r.rt.CompileModule(compileCtx, code)
 	if err != nil {
-		return nil, fmt.Errorf("compile: %s", guestErrorText(err))
+		return nil, loadStageError("compile", err)
 	}
 	exported := compiled.ExportedFunctions()
 	for _, name := range lifecycleExports {
@@ -435,6 +448,17 @@ func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.Compile
 		}
 	}
 	return compiled, nil
+}
+
+// loadStageError classifies one compile/instantiate refusal. A deadline
+// termination - the internal pluginLoadLimit or a shorter caller deadline - is
+// a named load refusal, never guest-derived text; every other error crosses
+// the one escape owner because wazero embeds guest names verbatim (F2).
+func loadStageError(stage string, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s: load deadline exceeded", stage)
+	}
+	return fmt.Errorf("%s: %s", stage, guestErrorText(err))
 }
 
 // checkGuest is Verify's guest pre-flight: the shared compile and export check
@@ -502,11 +526,15 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 	if err != nil {
 		return err
 	}
-	mod, err := r.rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig().
+	// The start section runs inside InstantiateModule; the load deadline
+	// bounds it (and the instantiation) even on a background caller context.
+	instCtx, cancel := context.WithTimeout(ctx, pluginLoadLimit)
+	mod, err := r.rt.InstantiateModule(instCtx, compiled, wazero.NewModuleConfig().
 		WithName(manifest.ID).
 		WithStartFunctions())
+	cancel()
 	if err != nil {
-		return fmt.Errorf("instantiate: %s", guestErrorText(err))
+		return loadStageError("instantiate", err)
 	}
 	exports := make(map[string]api.Function, len(lifecycleExports))
 	for _, name := range lifecycleExports {
