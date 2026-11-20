@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -614,6 +615,81 @@ func TestRuntimeLoadDeadlineBoundsBootLoad(t *testing.T) {
 		}
 		if !r.Enabled() {
 			t.Fatal("runtime must report the loaded guest")
+		}
+	})
+}
+
+// TestRuntimeTableSizeCap is the M5 regression: wazero's buildTables allocates
+// Min references per declared table (8 bytes each) with no host cap, and
+// table.grow can reach Max, so a few declared bytes exhausted host memory at
+// instantiate despite the linear-memory cap. compileGuest now caps declared
+// table Min and Max from the bounded bytes before instantiation; the refusal is
+// prompt and allocates nothing near the declared size, the boundary admits a
+// legitimate table, and Verify applies the same cap.
+func TestRuntimeTableSizeCap(t *testing.T) {
+	t.Run("huge minimum refused before allocation", func(t *testing.T) {
+		dir := t.TempDir()
+		// 1<<27 entries would be 1 GiB of references; the cap refuses it
+		// before wazero allocates.
+		writePlugin(t, dir, "hugetable", wasmfixture.ModuleWithTable(1<<27, 0, false), []string{capLog})
+		r := newTestRuntime(t)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		err := r.LoadDir(context.Background(), dir)
+		runtime.ReadMemStats(&after)
+		if err == nil || !strings.Contains(err.Error(), "table size cap") || !strings.Contains(err.Error(), "minimum") {
+			t.Fatalf("LoadDir error = %v, want the named table minimum cap", err)
+		}
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("huge table refusal was not prompt: %v", elapsed)
+		}
+		if delta := after.TotalAlloc - before.TotalAlloc; delta > 32<<20 {
+			t.Fatalf("refused load allocated %d bytes, want a bounded delta", delta)
+		}
+		if r.Enabled() {
+			t.Fatal("a guest with an over-cap table was loaded")
+		}
+	})
+	t.Run("huge maximum refused", func(t *testing.T) {
+		dir := t.TempDir()
+		writePlugin(t, dir, "hugegrow", wasmfixture.ModuleWithTable(1, 1<<27, true), []string{capLog})
+		r := newTestRuntime(t)
+		err := r.LoadDir(context.Background(), dir)
+		if err == nil || !strings.Contains(err.Error(), "table size cap") || !strings.Contains(err.Error(), "maximum") {
+			t.Fatalf("LoadDir error = %v, want the named table maximum cap", err)
+		}
+	})
+	t.Run("over-cap minimum refused", func(t *testing.T) {
+		dir := t.TempDir()
+		writePlugin(t, dir, "overcap", wasmfixture.ModuleWithTable(maxTableEntries+1, 0, false), []string{capLog})
+		r := newTestRuntime(t)
+		err := r.LoadDir(context.Background(), dir)
+		if err == nil || !strings.Contains(err.Error(), "table size cap") {
+			t.Fatalf("LoadDir error = %v, want the table size cap just above the boundary", err)
+		}
+	})
+	t.Run("at-cap table loads", func(t *testing.T) {
+		dir := t.TempDir()
+		writePlugin(t, dir, "atcap", wasmfixture.ModuleWithTable(maxTableEntries, maxTableEntries, true), []string{capLog})
+		r := newTestRuntime(t)
+		if err := r.LoadDir(context.Background(), dir); err != nil {
+			t.Fatalf("a table at the cap must load: %v", err)
+		}
+		if !r.Enabled() {
+			t.Fatal("runtime must report the loaded guest")
+		}
+	})
+	t.Run("verify refuses the same cap", func(t *testing.T) {
+		dir := t.TempDir()
+		writePlugin(t, dir, "hugetable", wasmfixture.ModuleWithTable(1<<27, 0, false), []string{capLog})
+		r := newTestRuntime(t)
+		report, err := r.Verify(context.Background(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.OK || len(report.Modules) != 1 || !strings.Contains(report.Modules[0].Detail, "table size cap") {
+			t.Fatalf("Verify reported loadable for an over-cap table: %+v", report)
 		}
 	})
 }

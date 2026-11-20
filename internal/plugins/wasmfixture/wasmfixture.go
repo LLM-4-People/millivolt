@@ -114,15 +114,32 @@ func LoopStartBody() []byte {
 	return []byte{0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b}
 }
 
+// ModuleWithTable assembles the base guest plus one funcref table declaring the
+// given minimum and, when hasMax, maximum. A huge minimum proves the host caps
+// declared table sizes before instantiation allocates the references (M5).
+func ModuleWithTable(min, max uint32, hasMax bool) []byte {
+	return buildModule([]string{"mv_write_output"},
+		Lifecycle{Handle: HandleBody(CallImport(0, 0, len(response)))},
+		[]DataChunk{{0, response}}, moduleShape{table: &tableSpec{min: min, max: max, hasMax: hasMax}})
+}
+
+// tableSpec is one declared funcref table's limits.
+type tableSpec struct {
+	min    uint32
+	max    uint32
+	hasMax bool
+}
+
 // moduleShape carries the optional shape mutations a test needs beyond the
 // base guest: one omitted lifecycle export, one lifecycle export declared
-// () -> () instead of () -> i32, an optional result-bearing _initialize, and
-// an optional start-section body.
+// () -> () instead of () -> i32, an optional result-bearing _initialize, an
+// optional start-section body, and an optional declared table.
 type moduleShape struct {
 	omitExport  string
 	voidExport  string
 	initializer []byte
 	start       []byte
+	table       *tableSpec
 }
 
 func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shape moduleShape) []byte {
@@ -177,6 +194,18 @@ func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shap
 		funcTypes = append(funcTypes, []byte{byte(voidTypeIdx)})
 	}
 	module = append(module, section(3, vec(funcTypes))...)
+	if shape.table != nil {
+		entry := []byte{0x70} // funcref
+		if shape.table.hasMax {
+			entry = append(entry, 0x01)
+			entry = append(entry, uleb(uint64(shape.table.min))...)
+			entry = append(entry, uleb(uint64(shape.table.max))...)
+		} else {
+			entry = append(entry, 0x00)
+			entry = append(entry, uleb(uint64(shape.table.min))...)
+		}
+		module = append(module, section(4, vec([][]byte{entry}))...)
+	}
 	module = append(module, section(5, vec([][]byte{{0x00, 0x01}}))...)
 
 	n := len(imports)

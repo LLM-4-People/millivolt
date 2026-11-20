@@ -158,6 +158,17 @@ guest never supplies HTML, CSS or JavaScript.
   so `plugin_dir` must be operator-trusted. The guest memory limit bounds
   guest linear memory, not this host allocation. Upgrade when a stable wazero
   release carries the fix.
+- Declared table sizes are capped before instantiation, closing the table
+  allocation vector: wazero's `buildTables` allocates a table's minimum
+  references (8 bytes each) with no host cap of its own, and `table.grow` can
+  reach its maximum, so a few declared bytes could otherwise exhaust host
+  memory despite the linear-memory cap. The loader pre-validates the table
+  section's minimum and maximum from the bounded module bytes against an
+  8 MiB-class entry cap and refuses an over-cap table before any host
+  allocation, at the same choke point boot load and Verify share. wazero
+  exposes no public pre-instantiate table-limit API, so this local walker is
+  the owner until an upstream table cap lands; the compile-time vector-count
+  amplification above is a separate decoder vector this cap does not cover.
 
 ## Client identity is a claim, not an authentication
 

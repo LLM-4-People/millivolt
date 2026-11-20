@@ -29,6 +29,13 @@ import (
 const (
 	maxOutputBytes = 256 << 10 // ABI v1 MaxMessageBytes
 	maxMemoryPages = 128       // 8 MiB linear memory for full-capability Go WASI guests
+	// maxTableEntries caps a guest's declared table minimum and maximum before
+	// instantiation: wazero's buildTables allocates Min references (8 bytes
+	// each) with no host cap of its own, and table.grow can reach Max, so a few
+	// declared bytes could exhaust host memory despite the linear-memory cap.
+	// 1<<20 entries is 8 MiB of references, the same class as maxMemoryPages
+	// (M5).
+	maxTableEntries = 1 << 20
 	// pluginCallLimit bounds mv_init, mv_handle and mv_shutdown alike: the
 	// bounded http:fetch cap plus one second of guest work, derived from the
 	// fetch owner so the two bounds cannot drift. PublishRecord derives it
@@ -426,6 +433,14 @@ var lifecycleExports = []string{"mv_init", "mv_handle", "mv_shutdown"}
 // instantiation. A refused compile releases its compiled code through the
 // same no-op closer wazero uses for an instantiation failure.
 func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.CompiledModule, error) {
+	// Cap declared table sizes before wazero decodes or instantiates them:
+	// buildTables allocates Min references per table with no host cap, so this
+	// pre-flight (the one choke point load and Verify share) refuses an
+	// over-cap table from the bounded module bytes before any host allocation
+	// (M5).
+	if err := capTableSizes(code); err != nil {
+		return nil, err
+	}
 	// The load deadline bounds compilation even when the caller passes
 	// context.Background() (boot): wazero's compiler observes ctx per function.
 	compileCtx, cancel := context.WithTimeout(ctx, pluginLoadLimit)
@@ -459,6 +474,124 @@ func loadStageError(stage string, err error) error {
 		return fmt.Errorf("%s: load deadline exceeded", stage)
 	}
 	return fmt.Errorf("%s: %s", stage, guestErrorText(err))
+}
+
+// capTableSizes pre-validates the module's table section (id 4) from the
+// bounded module bytes, capping every declared table's minimum AND maximum at
+// maxTableEntries before wazero allocates references at instantiation or grows
+// a table toward Max. It is the single owner of this cap for both boot load and
+// Verify's pre-flight (compileGuest). The walk is minimal and deny-by-default:
+// it understands the plain funcref/externref table encodings every supported
+// producer emits and refuses exotic forms (initializer-expression tables,
+// typed reference prefixes, shared limits) and malformed framing rather than
+// skipping validation. Imported tables need no cap: wazero shares the exported
+// instance without allocating, and the host modules export no tables, so a
+// table import cannot resolve. Sections are ordered, so the walk stops at the
+// first id above 4; a malformed module is refused here or by wazero's decoder.
+func capTableSizes(code []byte) error {
+	// Only parse a module carrying the WASM magic and version-1 header;
+	// anything else is wazero's compile refusal (invalid magic), not a
+	// table-cap concern, so the walker stays out of that diagnostic.
+	if len(code) < 8 || !bytes.Equal(code[:8], []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}) {
+		return nil
+	}
+	pos := 8
+	for pos < len(code) {
+		id := code[pos]
+		pos++
+		size, n, err := readULEB32(code[pos:])
+		if err != nil {
+			return fmt.Errorf("table size cap: malformed section size: %w", err)
+		}
+		pos += n
+		if size > uint64(len(code)-pos) {
+			return fmt.Errorf("table size cap: section %d size exceeds module bytes", id)
+		}
+		payload := code[pos : pos+int(size)]
+		pos += int(size)
+		switch {
+		case id == 0:
+			// Custom sections may appear anywhere; skip.
+		case id == 4:
+			return capTableSection(payload)
+		case id > 4:
+			// Ordered sections: no table section can follow.
+			return nil
+		}
+	}
+	return nil
+}
+
+// capTableSection caps each table entry in one table section payload.
+func capTableSection(payload []byte) error {
+	count, n, err := readULEB32(payload)
+	if err != nil {
+		return fmt.Errorf("table size cap: malformed table count: %w", err)
+	}
+	rest := payload[n:]
+	// Every entry needs at least a reference type, a limits flag and a minimum
+	// (3 bytes). Bounding the count by the remaining bytes keeps the walk
+	// proportional to the module rather than the declared count, and refuses a
+	// count that could never decode.
+	if count > uint64(len(rest))/3 {
+		return fmt.Errorf("table size cap: table count %d exceeds module bytes", count)
+	}
+	for i := uint64(0); i < count; i++ {
+		if len(rest) < 2 {
+			return fmt.Errorf("table size cap: truncated table entry")
+		}
+		ref := rest[0]
+		if ref != 0x70 && ref != 0x6F {
+			return fmt.Errorf("table size cap: unsupported table reference type %#x", ref)
+		}
+		flags := rest[1]
+		if flags != 0x00 && flags != 0x01 {
+			return fmt.Errorf("table size cap: unsupported table limits flags %#x", flags)
+		}
+		rest = rest[2:]
+		min, n, err := readULEB32(rest)
+		if err != nil {
+			return fmt.Errorf("table size cap: malformed table minimum: %w", err)
+		}
+		rest = rest[n:]
+		if min > maxTableEntries {
+			return fmt.Errorf("table size cap: table minimum %d exceeds %d entries", min, maxTableEntries)
+		}
+		if flags == 0x01 {
+			max, n, err := readULEB32(rest)
+			if err != nil {
+				return fmt.Errorf("table size cap: malformed table maximum: %w", err)
+			}
+			rest = rest[n:]
+			if max > maxTableEntries {
+				return fmt.Errorf("table size cap: table maximum %d exceeds %d entries", max, maxTableEntries)
+			}
+		}
+	}
+	return nil
+}
+
+// readULEB32 reads one unsigned LEB128 value bounded to 32 bits (the wasm
+// count/limits width), returning the value and the bytes consumed. Truncation
+// and overflow are errors: deny by default rather than reading a partial value.
+func readULEB32(b []byte) (uint64, int, error) {
+	var val uint64
+	var shift uint
+	for i := 0; i < 5; i++ {
+		if i >= len(b) {
+			return 0, 0, fmt.Errorf("truncated")
+		}
+		part := b[i]
+		val |= uint64(part&0x7f) << shift
+		if part&0x80 == 0 {
+			if i == 4 && part > 0x0f {
+				return 0, 0, fmt.Errorf("overflow")
+			}
+			return val, i + 1, nil
+		}
+		shift += 7
+	}
+	return 0, 0, fmt.Errorf("overflow")
 }
 
 // checkGuest is Verify's guest pre-flight: the shared compile and export check
