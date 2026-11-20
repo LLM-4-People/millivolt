@@ -271,14 +271,26 @@ func TestSkillCapabilityListMatchesSchema(t *testing.T) {
 	}
 }
 
+// buildModeProseCopies is the hand-written prose copy set the build-mode pin
+// reads from the repository root. The completeness census
+// (TestBuildModeCopyCompleteness) shares it, so a new hand-written copy joins
+// both the pin and the census deliberately rather than drifting unpinned.
+var buildModeProseCopies = []string{
+	"skills/millivolt-plugin/SKILL.md",
+	"sdk/README.md",
+	"docs/plugin-authoring.md",
+	"demo-plugins/README.md",
+}
+
 // TestSkillBuildModeMatchesProducer pins the build-mode token to its one
 // behavioral owner (R3-C8, the R2-C14 residual): cmd/pluginpkg/build.go's
 // GuestBuildMode constant is what the producer actually builds with, and
-// every prose copy - the hand-written SKILL.md, README and authoring guide,
-// the derived skill references and the standalone contract - must carry the
-// same token. The standalone contract renderer works outside the repository
-// and cannot read the producer, so its token is contract-pinned here rather
-// than derived; the in-repo skill references derive it at render time.
+// every prose copy - the hand-written SKILL.md, the sdk and demo READMEs and
+// the authoring guide, the derived skill references and the standalone
+// contract - must carry the same token. The standalone contract renderer
+// works outside the repository and cannot read the producer, so its token is
+// contract-pinned here rather than derived; the in-repo skill references
+// derive it at render time.
 func TestSkillBuildModeMatchesProducer(t *testing.T) {
 	root, err := gen.SkillRepoRoot("schema.json")
 	if err != nil {
@@ -318,11 +330,7 @@ func TestSkillBuildModeMatchesProducer(t *testing.T) {
 		"references/build-and-publish.md": string(build),
 		"abi/v1/contract.md":              string(contract),
 	}
-	for _, rel := range []string{
-		"skills/millivolt-plugin/SKILL.md",
-		"sdk/README.md",
-		"docs/plugin-authoring.md",
-	} {
+	for _, rel := range buildModeProseCopies {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatal(err)
@@ -339,6 +347,68 @@ func TestSkillBuildModeMatchesProducer(t *testing.T) {
 				t.Errorf("%s carries %q, the producer builds %q", name, found, token)
 			}
 		}
+	}
+}
+
+// TestBuildModeCopyCompleteness is the build-mode-copy completeness census
+// (R4-C5, the R3-C8 class extended to a missed copy): every literal
+// -buildmode=<mode> prose copy in the tree must be a pinned texts-map member
+// or a declared generated/renderer owner, so a ninth hand-written copy cannot
+// drift unpinned. The hand-written set is shared with the pin
+// (buildModeProseCopies); the derived skill references and standalone contract
+// are byte-gated by gen -skill -check / gen -check, the standalone renderer
+// produces the contract, and the embedded docs.json twin is site-byte-gated.
+// A new literal copy outside this covered set reddens here.
+func TestBuildModeCopyCompleteness(t *testing.T) {
+	root, err := gen.SkillRepoRoot("schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := map[string]bool{}
+	for _, rel := range buildModeProseCopies {
+		covered[rel] = true
+	}
+	for _, rel := range []string{
+		"skills/millivolt-plugin/references/abi.md",
+		"skills/millivolt-plugin/references/build-and-publish.md",
+		"sdk/abi/v1/contract.md",
+		"sdk/internal/gen/gen.go",
+		"internal/docs/docs.json",
+	} {
+		covered[rel] = true
+	}
+	spelling := regexp.MustCompile(`-buildmode=[A-Za-z0-9-]+`)
+	skipDirs := map[string]bool{".git": true, "node_modules": true, "site": true, ".venv": true, "agents": true}
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch filepath.Ext(path) {
+		case ".md", ".go", ".json":
+		default:
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if spelling.Match(raw) && !covered[filepath.ToSlash(rel)] {
+			t.Errorf("unpinned build-mode prose copy: %s (add it to buildModeProseCopies or declare it generated)", filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
