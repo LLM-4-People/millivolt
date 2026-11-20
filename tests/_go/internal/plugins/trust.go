@@ -513,6 +513,49 @@ func TestLoadLocksRejectionBranches(t *testing.T) {
 	}
 }
 
+// TestLoadLocksMissingDocumentIsEmptyCommittedState is the RB2 regression: a
+// configured plugin_lock_file that does not exist yet failed the boot loader
+// with the raw read error, so the documented first install could not start.
+// The one committed-lock loader now treats absence as empty state, exactly as
+// the install and pin mutation paths always did, while a document that exists
+// with any invalid shape stays fail-closed.
+func TestLoadLocksMissingDocumentIsEmptyCommittedState(t *testing.T) {
+	for _, path := range []string{
+		filepath.Join(t.TempDir(), "plugins.lock.json"),
+		filepath.Join(t.TempDir(), "missing-parent", "plugins.lock.json"),
+	} {
+		locks, err := LoadLocks(path)
+		if err != nil {
+			t.Fatalf("LoadLocks(%q) = %v, want empty committed state for the missing document boot reads", path, err)
+		}
+		if locks == nil || locks.Pins == nil || locks.Installs == nil || len(locks.Pins) != 0 || len(locks.Installs) != 0 {
+			t.Fatalf("LoadLocks(%q) = %+v, want zero pins and installs", path, locks)
+		}
+	}
+
+	// Fail-closed is unchanged for a document that exists.
+	for _, test := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"malformed", `{"pins":`, "invalid JSON"},
+		{"duplicate json key", `{"pins":{},"pins":{}}`, "duplicate JSON key"},
+		{"oversized", `{"pins":{}}` + strings.Repeat(" ", maxLockBytes), "byte cap"},
+		{"invalid pin", `{"pins":{"../escape.wasm":"` + strings.Repeat("a", 64) + `"}}`, "invalid pin"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "plugins.lock.json")
+			if err := os.WriteFile(path, []byte(test.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadLocks(path); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("LoadLocks error = %v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestSetPinRejectsInvalidArchiveName(t *testing.T) {
 	locks := &Locks{}
 	if err := locks.SetPin("../escape.mvplugin", strings.Repeat("a", 64)); err == nil {

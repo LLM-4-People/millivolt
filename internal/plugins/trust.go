@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"strings"
 	"time"
@@ -240,7 +241,12 @@ type Locks struct {
 }
 
 // LoadLocks reads one bounded pin document through the strict adminjson
-// boundary. An empty path means no pins.
+// boundary. An empty path means no pins. A missing document is empty
+// committed state: boot, the operator mutations and Verify all read the lock
+// through this one loader, so a configured lock path that the first install
+// has not created yet never blocks boot. Every document that exists is
+// fail-closed: malformed, oversized, duplicate-key and invalid shapes are
+// refused, so tolerating absence never weakens pin enforcement.
 func LoadLocks(path string) (*Locks, error) {
 	locks := &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}
 	if path == "" {
@@ -248,6 +254,9 @@ func LoadLocks(path string) (*Locks, error) {
 	}
 	raw, err := ReadBoundedFile(path, maxLockBytes)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return locks, nil
+		}
 		return nil, fmt.Errorf("plugin locks %q: %w", path, err)
 	}
 	var file lockFile

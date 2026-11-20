@@ -236,7 +236,7 @@ func (r *Runtime) Verify(dir string) (VerifyReport, error) {
 	if r != nil {
 		trust = r.trust
 		if r.lockPath != "" {
-			locks, err = loadLocksForInstall(r.lockPath)
+			locks, err = LoadLocks(r.lockPath)
 			if err != nil {
 				return report, err
 			}

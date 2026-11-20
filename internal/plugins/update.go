@@ -70,7 +70,7 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 	if !pluginIDPattern.MatchString(id) {
 		return nil, errInvalidPluginID(id)
 	}
-	locks, err := loadLocksForInstall(lockPath)
+	locks, err := LoadLocks(lockPath)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	}
 	// Resolve the default source from the committed state before the fetch.
 	// The fence re-reads the state below, so this read only chooses the URL.
-	locks, err := loadLocksForInstall(lockPath)
+	locks, err := LoadLocks(lockPath)
 	if err != nil {
 		return report, err
 	}
@@ -160,7 +160,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
-	locks, err = loadLocksForInstall(lockPath)
+	locks, err = LoadLocks(lockPath)
 	if err != nil {
 		return report, err
 	}
@@ -280,7 +280,7 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	if !pluginIDPattern.MatchString(id) {
 		return report, errInvalidPluginID(id)
 	}
-	locks, err := loadLocksForInstall(lockPath)
+	locks, err := LoadLocks(lockPath)
 	if err != nil {
 		return report, err
 	}

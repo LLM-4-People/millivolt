@@ -107,7 +107,7 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 		return InstallReport{}, err
 	}
 
-	locks, err := loadLocksForInstall(lockPath)
+	locks, err := LoadLocks(lockPath)
 	if err != nil {
 		return InstallReport{}, err
 	}
@@ -178,7 +178,7 @@ func Uninstall(pluginDir, lockPath, id string) error {
 		return err
 	}
 
-	locks, err := loadLocksForInstall(lockPath)
+	locks, err := LoadLocks(lockPath)
 	if err != nil {
 		return err
 	}
@@ -261,17 +261,6 @@ func installSignature(manifest *PluginManifest, trust *Trust, allowUnsigned bool
 		return signatureUnverified, nil
 	}
 	return signatureUnsigned, nil
-}
-
-func loadLocksForInstall(path string) (*Locks, error) {
-	locks, err := LoadLocks(path)
-	if err == nil {
-		return locks, nil
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return &Locks{Pins: map[string]string{}, Installs: map[string]InstallState{}}, nil
-	}
-	return nil, err
 }
 
 // RequirePlainDir refuses a path that is not a plain directory: a symlink,

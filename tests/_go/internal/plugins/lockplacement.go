@@ -123,7 +123,7 @@ func TestLockPlacementGateRefusesDanglingArm(t *testing.T) {
 	if err := os.Symlink(absent, lockPath); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	loaded, err := loadLocksForInstall(lockPath)
+	loaded, err := LoadLocks(lockPath)
 	if err != nil {
 		t.Fatalf("dangling read must yield empty locks: %v", err)
 	}
@@ -311,7 +311,7 @@ func TestLockPlacementGateRefusesDanglingIntoArm(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	// The dangling read tolerates absence (the install/pin tolerance).
-	if _, err := loadLocksForInstall(lockPath); err != nil {
+	if _, err := LoadLocks(lockPath); err != nil {
 		t.Fatalf("dangling read must yield empty locks: %v", err)
 	}
 	victim := filepath.Join(root, "victim.txt")

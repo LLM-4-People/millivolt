@@ -353,7 +353,7 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	// pin cannot overwrite newer install metadata with the boot snapshot. A
 	// missing document is empty committed state: the global pin action works
 	// before the first install creates the file.
-	pins, err := loadLocksForInstall(lockPath)
+	pins, err := LoadLocks(lockPath)
 	if err != nil {
 		return nil, err
 	}
