@@ -136,6 +136,27 @@ func TestVerifyPackageRefusesShutdownOnlyFailure(t *testing.T) {
 	}
 }
 
+// TestVerifyPackagePrimaryErrorWinsOverCloseError pins the N2 priority arm:
+// when the guest fails mv_handle AND mv_shutdown, the primary publish error
+// refuses the package and the deferred close error never masks it. The
+// shutdown-only arm above proves the close error refuses on its own; this
+// arm proves the two failures report the first cause, not the last.
+func TestVerifyPackagePrimaryErrorWinsOverCloseError(t *testing.T) {
+	key := testKey(t)
+	failing := wasmfixture.ModuleWithLifecycle([]string{"mv_write_output"}, wasmfixture.Lifecycle{
+		Handle:   wasmfixture.ReturnBody(6),
+		Shutdown: wasmfixture.ReturnBody(1),
+	}, nil)
+	raw, name := fixturePackage(t, failing, []string{"declare_ui_panel"}, "", key)
+	_, err := verifyPackage(raw, name, "release", key.Public().(ed25519.PublicKey), "")
+	if err == nil || !strings.Contains(err.Error(), "guest failed 1 calls") {
+		t.Fatalf("the primary publish error must refuse the package, got %v", err)
+	}
+	if strings.Contains(err.Error(), "mv_shutdown") {
+		t.Fatalf("the close error masked the primary error: %v", err)
+	}
+}
+
 func TestVerifyPackageRefusesMismatchedArchiveName(t *testing.T) {
 	key := testKey(t)
 	raw, _ := fixturePackage(t, wasmfixture.Module(), []string{"declare_ui_panel"}, "", key)

@@ -175,8 +175,10 @@ load applies (shape, trust, committed pins, version floor, duplicate id), then
 records the archive pin and an install state with source `boot` and an
 adoption-time `installed_at`, and saves the lock atomically. A failed lock save
 fails boot: an unrecorded archive is never loaded, the archive bytes are never
-rewritten, and an existing record is never overwritten. After adoption, update,
-rollback and uninstall find the record like any managed install.
+rewritten, and an existing record is never overwritten. A record whose digest
+disagrees with the on-disk archive, with no committed pin to refuse the load,
+is therefore left as-is. After adoption, update, rollback and uninstall find
+the record like any managed install.
 
 On boot, if the active archive fails validation and a recorded previous archive
 exists, core may promote the previous archive only when it passes the same

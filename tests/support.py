@@ -1067,13 +1067,13 @@ def python_positional_maxsplit_errors(pairs):
     through any module alias, absolute from-import or star import
     (gh-56166); a relative from-import binds a different module and never
     flags. The compiled Pattern.split/sub/subn methods are not deprecated
-    and never flag. The
-    stdlib ast scan reads the actual call structure, so literals, variables,
-    nested calls, multiline spellings and positional flags after the limit all
-    flag alike; a starred argument at or before the slot flags too, because its
-    expansion may fill the slot. Keyword maxsplit=/count= and str.split
-    positional limits (not deprecated) never flag. A file that does not parse
-    cannot be proven clean and flags as unscannable (deny by default)."""
+    and never flag. The stdlib ast scan reads the actual call structure, so
+    literals, variables, nested calls, multiline spellings and positional
+    flags after the limit all flag alike; a starred argument at or before the
+    slot flags too, because its expansion may fill the slot. Keyword
+    maxsplit=/count= and str.split positional limits (not deprecated) never
+    flag. A file that does not parse cannot be proven clean and flags as
+    unscannable (deny by default)."""
     errors = []
     for name, text in pairs:
         try:

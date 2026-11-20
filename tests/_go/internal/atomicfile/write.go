@@ -122,6 +122,45 @@ func TestWriteFileFollowsSymlinkChain(t *testing.T) {
 	}
 }
 
+// TestWriteFileTrailingSeparatorNormalization pins the accepted trailing-
+// separator contract: the shared resolver drops the empty final component, so
+// WriteFile("f/") writes f, matching the placement gate's normalization rather
+// than kernel-exact ENOTDIR semantics. Both spellings name one regular file,
+// and a write through either replaces the same entry.
+func TestWriteFileTrailingSeparatorNormalization(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "document.yaml")
+	if err := WriteFile(path+"/", []byte("first\n"), 0o600); err != nil {
+		t.Fatalf("trailing-separator write refused: %v", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("landing mode = %v, want a regular file at the clean spelling", info.Mode())
+	}
+	if got := readFile(t, path); got != "first\n" {
+		t.Fatalf("clean-spelling content = %q, want the trailing-separator write", got)
+	}
+	if err := WriteFile(path, []byte("second\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(path+"/", []byte("third\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); got != "third\n" {
+		t.Fatalf("replaced content = %q, want both spellings to name one entry", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "document.yaml" {
+		t.Fatalf("directory entries = %v, want only the clean spelling", entries)
+	}
+}
+
 // TestWriteFileReportsUnusableTarget pins the diagnostic: a resolution failure
 // or a target that cannot be replaced names the requested path and, when one
 // was resolved, the target.
