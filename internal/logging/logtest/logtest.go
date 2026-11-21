@@ -54,3 +54,48 @@ func Capture() (*Buffer, func()) {
 		log.SetFlags(oldFlags)
 	}
 }
+
+// BlockingBuffer is a synchronized log sink whose Write blocks until Release
+// is called, so a test can prove a code path never logs synchronously on the
+// caller (for example a nonblocking enqueue whose drop arm must not wait on the
+// log sink). After release it retains lines like Buffer. The caller must
+// Release before any shutdown or restore that itself logs, so no write waits
+// forever; Release is idempotent.
+type BlockingBuffer struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *BlockingBuffer) Write(p []byte) (int, error) {
+	<-b.release
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// Release unblocks every current and future Write. Safe to call more than once.
+func (b *BlockingBuffer) Release() { b.once.Do(func() { close(b.release) }) }
+
+func (b *BlockingBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// CaptureBlocking points the standard logger at a fresh blocking sink and
+// clears the timestamp flags, returning the sink and the same restore closure
+// Capture uses. It is the one owner for a blocking test sink, so no test
+// installs a raw log.SetOutput. Register Release ahead of any logging shutdown
+// in cleanup order (LIFO) so a failure path never waits on a blocked write.
+func CaptureBlocking() (*BlockingBuffer, func()) {
+	buf := &BlockingBuffer{release: make(chan struct{})}
+	oldOut, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(buf)
+	log.SetFlags(0)
+	return buf, func() {
+		log.SetOutput(oldOut)
+		log.SetFlags(oldFlags)
+	}
+}

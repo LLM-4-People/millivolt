@@ -6,11 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -95,20 +93,6 @@ func TestPluginDeliveryPublishNeverBlocks(t *testing.T) {
 	}
 }
 
-// blockingLogWriter blocks every Write until released, so a test can prove a
-// code path never logs synchronously on the caller. release is closed once.
-type blockingLogWriter struct {
-	release chan struct{}
-	once    sync.Once
-}
-
-func (w *blockingLogWriter) Write(p []byte) (int, error) {
-	<-w.release
-	return len(p), nil
-}
-
-func (w *blockingLogWriter) unblock() { w.once.Do(func() { close(w.release) }) }
-
 // TestPluginDeliveryPublishNeverBlocksOnDropLog is the M3 regression: the
 // queue-full drop arm called logging.Printf synchronously on the request
 // finalize, so a blocked log sink held the publish (and thus the finalize) for
@@ -116,17 +100,14 @@ func (w *blockingLogWriter) unblock() { w.once.Do(func() { close(w.release) }) }
 // rate-limited line is emitted off the request path, so even with the log sink
 // blocked the overflow publishes return promptly.
 func TestPluginDeliveryPublishNeverBlocksOnDropLog(t *testing.T) {
-	w := &blockingLogWriter{release: make(chan struct{})}
-	oldOut, oldFlags := log.Writer(), log.Flags()
-	log.SetOutput(w)
-	log.SetFlags(0)
-	t.Cleanup(func() { log.SetOutput(oldOut); log.SetFlags(oldFlags) })
+	logs, restore := logtest.CaptureBlocking()
+	t.Cleanup(restore)
 
 	d := newPluginDelivery(newDeliveryTestRuntime(t))
 	t.Cleanup(d.shutdown)
-	// LIFO: unblock the sink BEFORE d.shutdown runs, so a shutdown sweep log
+	// LIFO: release the sink BEFORE d.shutdown runs, so a shutdown sweep log
 	// line never waits on the blocked writer (also on the failure path).
-	t.Cleanup(w.unblock)
+	t.Cleanup(logs.Release)
 	started := make(chan struct{}, 1)
 	d.fanOut = func(ctx context.Context, rec *metrics.Record) {
 		select {
@@ -161,7 +142,7 @@ func TestPluginDeliveryPublishNeverBlocksOnDropLog(t *testing.T) {
 	}
 	// Release the sink and shut down: the deferred drop line and the sweep
 	// accounting now run off the request path.
-	w.unblock()
+	logs.Release()
 	d.shutdown()
 	if drops := d.dropped(); drops != overflow+pluginEventQueueCap {
 		t.Fatalf("shutdown drops = %d, want %d (overflow + queued)", drops, overflow+pluginEventQueueCap)
