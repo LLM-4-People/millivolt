@@ -623,7 +623,9 @@ The view has these surfaces:
   `restart pending` when the server document's `restart_pending` is set.
 - **Module list.** Each loaded module shows its id, version, ABI, module file and
   license, capability chips, failure and denial counts with distinct tones, and
-  its latest numeric observations. Empty state: "No plugin modules are loaded."
+  its latest numeric observations. Every card is a labelled group (`Module <id>`)
+  with an h3 heading; staged rows carry the same group and heading treatment.
+  Empty state: "No plugin modules are loaded."
 - **Staged installs.** Committed-not-settled installs render as their own rows
   from the document's `installs` entries: a staged load shows the committed
   version with "restart to load", a staged unload shows the running version
@@ -644,8 +646,12 @@ The view has these surfaces:
   update" checkbox, and the verified update candidates.
 - **Per-module actions.** Check updates, Roll back and Uninstall. Roll back and
   Uninstall confirm through the shared destructive dialog with cancel focused
-  first; the update dialog names the added-capability allowance.
+  first; the update dialog names the added-capability allowance. Every action's
+  accessible name carries a visually-hidden `for <id>` suffix (the candidate
+  Update button too), so two modules never expose identical button names.
 - **Plugin panels card.** Guest descriptors render as declared tools and panels.
+  Each descriptor is a labelled group with an h3 naming the plugin; each panel
+  is a labelled group with an h4 title.
   Structured numeric quota keys render as core-owned meters with an honest
   unavailable state; every other key renders as bounded key/value text. Empty
   states: "No plugin panels have been declared." and "empty panel".

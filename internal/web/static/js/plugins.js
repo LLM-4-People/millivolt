@@ -133,10 +133,10 @@ function plugModuleHTML(m) {
     .map(x => `<span class="plug-metric">${escapeHtml(x.name)} <b>${vt(fmt(x.value), fmtFull(x.value))}</b></span>`)
     .join('');
   const id = escapeHtml(String(m.id));
-  return `<div class="plug-module" data-plugin-id="${id}">` +
-    `<div class="plug-module-hd"><span class="plug-id">${id}</span>` +
+  return `<div class="plug-module" data-plugin-id="${id}" role="group" aria-label="Module ${id}">` +
+    `<h3 class="plug-module-hd"><span class="plug-id">${id}</span>` +
     `<span class="plug-ver">v${escapeHtml(String(m.version))}</span>` +
-    `<span class="plug-abi">${escapeHtml(String(m.abi))}</span></div>` +
+    `<span class="plug-abi">${escapeHtml(String(m.abi))}</span></h3>` +
     `<div class="plug-module-meta"><span class="plug-file">${vt(String(m.module || ''))}</span>` +
     (m.license ? `<span class="plug-license">${vt(String(m.license))}</span>` : '') + `</div>` +
     `<div class="plug-caps">${caps || '<span class="plug-none">no capabilities</span>'}</div>` +
@@ -144,9 +144,9 @@ function plugModuleHTML(m) {
     `<span class="${denials ? 'plug-warn' : ''}">${countPhrase(denials, 'denial')}</span></div>` +
     (metrics ? `<div class="plug-metrics">${metrics}</div>` : '') +
     `<div class="plug-actions">` +
-    `<button type="button" class="btn" data-operator="plugin-check" data-value="${id}" data-focus-key="check-${id}">Check updates</button>` +
-    `<button type="button" class="btn" data-operator="plugin-rollback" data-value="${id}" data-focus-key="rollback-${id}">Roll back</button>` +
-    `<button type="button" class="btn btn-danger" data-operator="plugin-uninstall" data-value="${id}" data-focus-key="uninstall-${id}">Uninstall</button>` +
+    `<button type="button" class="btn" data-operator="plugin-check" data-value="${id}" data-focus-key="check-${id}">Check updates<span class="visually-hidden"> for ${id}</span></button>` +
+    `<button type="button" class="btn" data-operator="plugin-rollback" data-value="${id}" data-focus-key="rollback-${id}">Roll back<span class="visually-hidden"> for ${id}</span></button>` +
+    `<button type="button" class="btn btn-danger" data-operator="plugin-uninstall" data-value="${id}" data-focus-key="uninstall-${id}">Uninstall<span class="visually-hidden"> for ${id}</span></button>` +
     `</div></div>`;
 }
 
@@ -162,10 +162,10 @@ function plugStagedInstallHTML(entry) {
   const unload = entry.staged === 'unload';
   const version = String((unload ? entry.loaded_version : entry.version) || '');
   const source = String(entry.source || '');
-  return `<div class="plug-module plug-staged" data-plugin-id="${id}" data-staged="${escapeHtml(String(entry.staged))}">` +
-    `<div class="plug-module-hd"><span class="plug-id">${id}</span>` +
+  return `<div class="plug-module plug-staged" data-plugin-id="${id}" data-staged="${escapeHtml(String(entry.staged))}" role="group" aria-label="Staged install ${id}">` +
+    `<h3 class="plug-module-hd"><span class="plug-id">${id}</span>` +
     (version ? `<span class="plug-ver">v${escapeHtml(version)}</span>` : '') +
-    `<span class="plug-staged-marker">${unload ? 'restart to unload' : 'restart to load'}</span></div>` +
+    `<span class="plug-staged-marker">${unload ? 'restart to unload' : 'restart to load'}</span></h3>` +
     (!unload && source ? `<div class="plug-module-meta"><span class="plug-file">${vt(source)}</span></div>` : '') +
     `</div>`;
 }
@@ -308,16 +308,17 @@ function plugPanelDataHTML(data) {
 
 function plugPanelHTML(p) {
   const data = (p.data && typeof p.data === 'object') ? p.data : {};
-  return `<div class="plug-panel" data-panel-id="${escapeHtml(String(p.id))}">` +
-    `<div class="plug-panel-hd">${escapeHtml(String(p.title || p.id))}</div>` +
+  const label = escapeHtml(String(p.title || p.id));
+  return `<div class="plug-panel" data-panel-id="${escapeHtml(String(p.id))}" role="group" aria-label="Panel ${label}">` +
+    `<h4 class="plug-panel-hd">${label}</h4>` +
     plugPanelDataHTML(data) + `</div>`;
 }
 
 function plugDescriptorHTML(d) {
   const tools = (Array.isArray(d.tools) ? d.tools : []).map(plugToolHTML).join('');
   const panels = (Array.isArray(d.panels) ? d.panels : []).map(plugPanelHTML).join('');
-  return `<div class="plug-descriptor" data-plugin-id="${escapeHtml(String(d.plugin_id))}">` +
-    `<div class="plug-descriptor-hd">${escapeHtml(String(d.plugin_id))}</div>` +
+  return `<div class="plug-descriptor" data-plugin-id="${escapeHtml(String(d.plugin_id))}" role="group" aria-label="Descriptor ${escapeHtml(String(d.plugin_id))}">` +
+    `<h3 class="plug-descriptor-hd">${escapeHtml(String(d.plugin_id))}</h3>` +
     (tools ? `<div class="plug-tools-list">${tools}</div>` : '') +
     (panels ? `<div class="plug-panels">${panels}</div>` : '') +
     `</div>`;
@@ -506,7 +507,7 @@ function renderPluginCandidates() {
       `<span class="plug-ver">${from} → ${to}</span>` +
       `<button type="button" class="btn btn-accent" data-operator="plugin-update" data-value="${id}"` +
       ` data-source="${escapeHtml(String(c.source || ''))}" data-from="${from}" data-to="${to}"` +
-      ` data-focus-key="update-${id}">Update</button></div>`;
+      ` data-focus-key="update-${id}">Update<span class="visually-hidden"> for ${id}</span></button></div>`;
   }).join('');
   syncPluginControls();
 }

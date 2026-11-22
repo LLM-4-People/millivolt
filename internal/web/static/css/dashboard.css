@@ -476,7 +476,9 @@
   .plugin-status[data-tone="err"] { color: var(--err); }
   .plug-empty { color: var(--muted); font: 11px var(--mono); margin: 6px 0; }
   .plug-module { border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); padding: 10px 12px; margin-bottom: 8px; }
-  .plug-module-hd { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  /* Module/descriptor headers are h3 and panel headers h4 (M14): reset the UA
+     heading margins so the card rhythm stays exactly the div layout's. */
+  .plug-module-hd { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0; }
   .plug-id { font: 650 12px var(--mono); color: var(--text); overflow-wrap: anywhere; }
   .plug-ver { font: 10.5px var(--mono); color: var(--accent); overflow-wrap: anywhere; }
   .plug-abi { font: 10px var(--mono); color: var(--muted); }
@@ -501,14 +503,14 @@
   .plug-recoveries ul { margin: 4px 0 0; padding-left: 16px; }
   .plug-recoveries li { overflow-wrap: anywhere; }
   .plug-descriptor { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
-  .plug-descriptor-hd { font: 650 11px var(--mono); color: var(--accent); margin-bottom: 6px; overflow-wrap: anywhere; }
+  .plug-descriptor-hd { font: 650 11px var(--mono); color: var(--accent); margin: 0 0 6px; overflow-wrap: anywhere; }
   .plug-tools-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
   .plug-tool { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font: 10.5px var(--mono); }
   .plug-tool-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
   .plug-tool-desc { color: var(--muted); min-width: 0; }
   .plug-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
   .plug-panel { border: 1px solid var(--border); border-radius: 7px; background: var(--panel2); padding: 8px 10px; min-width: 0; }
-  .plug-panel-hd { font: 600 10.5px var(--mono); color: var(--text); margin-bottom: 6px; overflow-wrap: anywhere; }
+  .plug-panel-hd { font: 600 10.5px var(--mono); color: var(--text); margin: 0 0 6px; overflow-wrap: anywhere; }
   .plug-kv { margin: 0; display: flex; flex-direction: column; gap: 3px; }
   .plug-kv-row { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 8px; font: 10.5px var(--mono); }
   .plug-kv-row dt { color: var(--muted); overflow-wrap: anywhere; }

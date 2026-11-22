@@ -163,6 +163,70 @@ async def plugins_wrap_checks(page, results):
         await page.wait_for_function('() => currentDashView === "traffic"')
 
 
+async def plugins_ax_checks(page, results):
+    """M14: the accessibility tree binds every action to its module.
+
+    Two loaded modules, one staged install and a two-panel descriptor: the
+    real aria snapshot must show labelled groups, descending heading levels
+    and unique per-module action names, with the id suffix visually hidden.
+    """
+    saved_hash = await page.evaluate('location.hash')
+    doc = fixture_doc(
+        status={
+            'modules': [
+                {'id': 'example-plugin', 'version': '1.0.0', 'abi': 'v1',
+                 'module': 'example-plugin.mvplugin', 'license': 'MIT',
+                 'capabilities': ['log'], 'failures': 0, 'denials': 0,
+                 'metrics': [], 'managed': True},
+                {'id': 'second-plugin', 'version': '1.0.0', 'abi': 'v1',
+                 'module': 'second-plugin.mvplugin', 'license': 'MIT',
+                 'capabilities': ['log'], 'failures': 0, 'denials': 0,
+                 'metrics': [], 'managed': True},
+            ],
+            'descriptors': [{
+                'plugin_id': 'example-plugin', 'tools': [],
+                'panels': [{'id': 'usage', 'title': 'Usage', 'data': {'note': 'ok'}},
+                           {'id': 'limits', 'title': 'Limits', 'data': {'note': 'ok'}}],
+            }],
+        },
+        installs=[{'id': 'new-plugin', 'version': '2.0.0',
+                   'source': 'github:owner/repo@v2.0.0',
+                   'loaded': False, 'loaded_version': '', 'staged': 'load'}])
+    await inject_plugin_doc(page, doc)
+    try:
+        await open_plugins_view(page)
+        await page.wait_for_function(
+            '() => document.querySelectorAll("#plugin-modules .plug-module").length === 3')
+        modules = await page.locator('#plugin-modules').aria_snapshot()
+        descriptors = await page.locator('#plugin-descriptors').aria_snapshot()
+        for needle in ('group "Module example-plugin"',
+                       'group "Module second-plugin"',
+                       'group "Staged install new-plugin"',
+                       'button "Check updates for example-plugin"',
+                       'button "Roll back for second-plugin"',
+                       'button "Uninstall for example-plugin"',
+                       '[level=3]'):
+            require(needle in modules, {'modules': modules, 'needle': needle})
+        for needle in ('group "Descriptor example-plugin"',
+                       'group "Panel Usage"', 'group "Panel Limits"',
+                       'heading "Usage" [level=4]', 'heading "Limits" [level=4]'):
+            require(needle in descriptors, {'descriptors': descriptors, 'needle': needle})
+        hidden = await page.evaluate('''() => {
+            const suffixes = [...document.querySelectorAll('#plugin-modules button .visually-hidden')];
+            return {
+                count: suffixes.length,
+                clipped: suffixes.every(s => s.getBoundingClientRect().width <= 1),
+            };
+        }''')
+        require(hidden['count'] == 6 and hidden['clipped'], hidden)
+        results.append({'plugins_ax': {'modules': modules, 'descriptors': descriptors,
+                                       'hidden': hidden}})
+    finally:
+        await uninject_plugin_doc(page)
+        await page.evaluate('location.hash = ' + json.dumps(saved_hash))
+        await page.wait_for_function('() => currentDashView === "traffic"')
+
+
 async def open_plugins_view(page):
     """Select the Plugins view through the real tab and force one real tick."""
     await page.click('#view-tab-plugins')
