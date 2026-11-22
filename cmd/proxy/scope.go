@@ -23,12 +23,20 @@ func isInternalMCP(ctx context.Context) bool {
 	return marked
 }
 
-// internalRouteScope maps one internal operator call to the capability it
+// internalRouteScope maps one internal operator call to the capability set it
 // requires. It is a thin read of the MCP capability owner's route table, the
 // single source the tool-level boundary is derived from, so admission and
-// registration cannot disagree. Unknown routes and methods are unmapped and
-// the gate denies them fail-closed rather than letting a scoped credential
-// inherit a broader surface.
-func internalRouteScope(r *http.Request) (mcp.Capability, bool) {
-	return mcp.RouteRequirement(r.Method, mcp.Route(r.URL.Path))
+// registration cannot disagree. The selector is read from the request's own
+// query through the same owner, so a bootstrap fields view or an explorer dim
+// facet is enforced at the class that shape actually returns. Unknown routes,
+// methods and selectors (and an ambiguous query) are unmapped and the gate
+// denies them fail-closed rather than letting a scoped credential inherit a
+// broader surface.
+func internalRouteScope(r *http.Request) (mcp.CapabilitySet, bool) {
+	route := mcp.Route(r.URL.Path)
+	selector, ok := mcp.CallSelector(route, r.URL.RawQuery)
+	if !ok {
+		return nil, false
+	}
+	return mcp.RouteRequirement(r.Method, route, selector)
 }

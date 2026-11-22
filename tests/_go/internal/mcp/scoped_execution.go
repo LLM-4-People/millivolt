@@ -97,12 +97,20 @@ func scopedExecutionArguments(t *testing.T, session *sdk.ClientSession, name str
 // TestScopedToolExecutionReconcilesRoutes is the GAP1 execution contract:
 // EVERY registered tool runs end to end under exactly its derived capability
 // grant, and the routes it actually calls reconcile with its toolRoutes
-// declaration in BOTH directions. An implementation that calls an
-// undeclared route re-creates the R1-10 hard-fail class (the derived grant
-// misses the route's capability and the gate refuses the call); a
-// declaration that keeps a route the tool no longer calls is a dead policy
-// row. Either drift reddens here instead of shipping green. The local-only
-// docs tools must reach the proxy zero times.
+// declaration. An implementation that calls an undeclared route or selector
+// re-creates the R1-10 hard-fail class (the derived grant misses the shape's
+// capability and the gate refuses the call); a declaration that keeps a route
+// the tool no longer calls is a dead policy row. Either drift reddens here
+// instead of shipping green. The local-only docs tools must reach the proxy
+// zero times.
+//
+// Reconciliation is exact in the call direction (every observed method, route
+// AND selector is declared) and route-level in the reverse direction: a
+// selector-shaped tool (explore) declares a fan of selector shapes for one
+// route and exercises one of them per execution, so requiring every declared
+// selector to be observed would flag the fan as dead rows. The route-level
+// reverse still catches a dead route, and the selector totality contract
+// (TestSelectorShapesAreTotalAndClassified) owns the per-selector coverage.
 func TestScopedToolExecutionReconcilesRoutes(t *testing.T) {
 	for _, name := range registeredToolNames {
 		t.Run(name, func(t *testing.T) {
@@ -121,22 +129,31 @@ func TestScopedToolExecutionReconcilesRoutes(t *testing.T) {
 					name, toolCapabilities[name].Strings(), textOf(t, result))
 			}
 			observed := map[RouteCall]bool{}
+			observedRoutes := map[RouteCall]bool{}
 			for _, request := range proxy.requests()[before:] {
 				assertAuth(t, request)
-				observed[RouteCall{Method: request.Method, Route: Route(request.Path)}] = true
+				route := Route(request.Path)
+				selector, ok := CallSelector(route, request.Query.Encode())
+				if !ok {
+					t.Fatalf("%s produced an ambiguous selector query on %s: %q", name, route, request.Query.Encode())
+				}
+				observed[RouteCall{Method: request.Method, Route: route, Selector: selector}] = true
+				observedRoutes[RouteCall{Method: request.Method, Route: route}] = true
 			}
 			declared := map[RouteCall]bool{}
+			declaredRoutes := map[RouteCall]bool{}
 			for _, routeCall := range toolRoutes[name] {
 				declared[routeCall] = true
+				declaredRoutes[RouteCall{Method: routeCall.Method, Route: routeCall.Route}] = true
 			}
 			for routeCall := range observed {
 				if !declared[routeCall] {
-					t.Errorf("%s called %s %s, which its declaration omits; the derived grant would miss the route's capability",
-						name, routeCall.Method, routeCall.Route)
+					t.Errorf("%s called %s %s (selector %q), which its declaration omits; the derived grant would miss the shape's capability",
+						name, routeCall.Method, routeCall.Route, routeCall.Selector)
 				}
 			}
-			for routeCall := range declared {
-				if !observed[routeCall] {
+			for routeCall := range declaredRoutes {
+				if !observedRoutes[routeCall] {
 					t.Errorf("%s declares %s %s, which this execution never called; the declaration carries a dead route",
 						name, routeCall.Method, routeCall.Route)
 				}

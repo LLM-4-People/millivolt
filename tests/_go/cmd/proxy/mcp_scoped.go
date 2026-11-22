@@ -59,13 +59,19 @@ func scopedSurface(t *testing.T, grant mcp.CapabilitySet) map[string]bool {
 func TestMCPHTTPEndpointScopedCredentials(t *testing.T) {
 	const metricsToken = "scoped-metrics-fixture-credential"
 	const recordsToken = "scoped-records-fixture-credential"
-	entry := func(id, token, scope string) string {
+	const bothToken = "scoped-metrics-records-fixture-credential"
+	entry := func(id, token string, scopes ...string) string {
 		sum := sha256.Sum256([]byte(token))
-		return fmt.Sprintf(`{"id":%q,"hash":%q,"scopes":[%q]}`, id, hex.EncodeToString(sum[:]), scope)
+		encoded, err := json.Marshal(scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"id":%q,"hash":%q,"scopes":%s}`, id, hex.EncodeToString(sum[:]), encoded)
 	}
 	store := scopeTestStoreFromJSON(t, `{"credentials":[`+
 		entry("metrics", metricsToken, "read:metrics")+`,`+
-		entry("records", recordsToken, "read:records")+`]}`)
+		entry("records", recordsToken, "read:records")+`,`+
+		entry("both", bothToken, "read:metrics", "read:records")+`]}`)
 	gate := newOperatorGateWithCredentials(mcpEndpointToken, store, nil)
 	mux, handler := newOperatorMux(gate, config.Default())
 
@@ -91,6 +97,10 @@ func TestMCPHTTPEndpointScopedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordsGrant, err := mcp.ParseCapabilities([]string{"read:records"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bothGrant, err := mcp.ParseCapabilities([]string{"read:metrics", "read:records"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +141,7 @@ func TestMCPHTTPEndpointScopedCredentials(t *testing.T) {
 		{metricsToken, metricsGrant},
 		{mcpEndpointToken, mcp.AllCapabilities()},
 		{recordsToken, recordsGrant},
+		{bothToken, bothGrant},
 		{metricsToken, metricsGrant},
 	} {
 		session := connectMCPHTTP(t, endpoint.URL+"/mcp", tc.token)
@@ -145,19 +156,38 @@ func TestMCPHTTPEndpointScopedCredentials(t *testing.T) {
 
 	// A granted tool executes through the marked internal path: the gate
 	// re-validates the scoped Bearer and the derived route table admits the
-	// call. prometheus and snapshot need read:metrics, which the grant holds.
+	// call. prometheus needs read:metrics, which the metrics grant holds.
 	session := connectMCPHTTP(t, endpoint.URL+"/mcp", metricsToken)
 	document := mcpStructured(t, mcpCall(t, session, "prometheus", map[string]any{}))
 	if lines, ok := document["lines"].(float64); !ok || lines < 1 {
 		t.Fatalf("scoped prometheus result = %v, want at least one line", document)
 	}
-	snapshot := mcpStructured(t, mcpCall(t, session, "snapshot", map[string]any{}))
-	if _, ok := snapshot["seq"]; !ok {
-		t.Fatalf("scoped snapshot result = %v, want the live snapshot", snapshot)
+	// snapshot returns record rows, so it needs read:records too: the
+	// metrics-only surface does not register it and the SDK refuses the call.
+	if _, err := session.CallTool(context.Background(), &sdk.CallToolParams{Name: "snapshot", Arguments: map[string]any{}}); err == nil {
+		t.Fatal("snapshot must not be callable on a read:metrics-only surface (it returns record rows)")
 	}
 	// An ungranted tool is not registered: the SDK refuses the call.
 	if _, err := session.CallTool(context.Background(), &sdk.CallToolParams{Name: "query", Arguments: map[string]any{"sql": "SELECT 1"}}); err == nil {
 		t.Fatal("an ungranted tool must not be callable on the scoped surface")
+	}
+	// explore IS registered for metrics-only (its admission is the aggregate
+	// surface), but the key facet groups by key_hash, a records-class elevation:
+	// the gate refuses the internal call at call time, so the tool returns an
+	// error result and no key hash ever reaches the caller.
+	keyFacet, err := session.CallTool(context.Background(), &sdk.CallToolParams{Name: "explore", Arguments: map[string]any{"dim": "key"}})
+	if err != nil {
+		t.Fatalf("explore dim=key transport: %v", err)
+	}
+	if !keyFacet.IsError {
+		t.Fatalf("explore dim=key must be refused for read:metrics-only, got: %+v", keyFacet)
+	}
+	// With read:metrics AND read:records the snapshot executes end to end: the
+	// gate admits the bootstrap fields=live internal call under the combined grant.
+	bothSession := connectMCPHTTP(t, endpoint.URL+"/mcp", bothToken)
+	snapshot := mcpStructured(t, mcpCall(t, bothSession, "snapshot", map[string]any{}))
+	if _, ok := snapshot["seq"]; !ok {
+		t.Fatalf("scoped snapshot result = %v, want the live snapshot", snapshot)
 	}
 	if escaped.Load() {
 		t.Fatal("a scoped internal call escaped to the inference catch-all")

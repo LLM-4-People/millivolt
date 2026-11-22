@@ -90,16 +90,120 @@ func TestRouteCapabilityTableIsTotal(t *testing.T) {
 		}
 	}
 	vocabulary := Vocabulary()
-	for call, capability := range routeCapabilities {
+	for call, set := range routeCapabilities {
 		if !constants[call.Route] {
 			t.Errorf("requirement names %q, which is outside the closed route set", call.Route)
 		}
-		if !slices.Contains(vocabulary, capability) {
-			t.Errorf("%s %s requires %q, which is outside the vocabulary", call.Method, call.Route, capability)
+		if len(set) == 0 {
+			t.Errorf("%s %s (selector %q) maps an empty requirement", call.Method, call.Route, call.Selector)
+		}
+		for capability := range set {
+			if !slices.Contains(vocabulary, capability) {
+				t.Errorf("%s %s requires %q, which is outside the vocabulary", call.Method, call.Route, capability)
+			}
 		}
 		if call.Method != http.MethodGet && call.Method != http.MethodPost {
 			t.Errorf("%s %s: the client only issues GET and POST", call.Method, call.Route)
 		}
+	}
+}
+
+// TestSelectorShapesAreTotalAndClassified pins the data-class selector contract:
+// every closed bootstrap fields view and every explorer dim facet is mapped, the
+// identity-bearing shapes require read:records, the aggregate shapes require
+// read:metrics, and an unknown selector is unmapped (fail-closed). The selector
+// vocabularies are read from their owners (the bootstrap view set the handler
+// accepts and Dimensions), not hand-picked.
+func TestSelectorShapesAreTotalAndClassified(t *testing.T) {
+	// bootstrap views: default and live return record rows; storage and
+	// model_canon return aggregates.
+	for _, tc := range []struct {
+		fields string
+		want   CapabilitySet
+	}{
+		{"", capabilitySet(CapabilityMetrics, CapabilityRecords)},
+		{"live", capabilitySet(CapabilityMetrics, CapabilityRecords)},
+		{"storage", capabilitySet(CapabilityMetrics)},
+		{"model_canon", capabilitySet(CapabilityMetrics)},
+	} {
+		got, ok := RouteRequirement(http.MethodGet, RouteBootstrap, tc.fields)
+		if !ok || !equalCapabilitySets(got, tc.want) {
+			t.Errorf("bootstrap fields=%q maps %v (ok=%v), want %v", tc.fields, got.Strings(), ok, tc.want.Strings())
+		}
+	}
+	// explorer facets: key is the records-class identity elevation, every other
+	// closed dimension is aggregates.
+	for _, dim := range Dimensions {
+		want := capabilitySet(CapabilityMetrics)
+		if dim == explorerKeyDim {
+			want = capabilitySet(CapabilityRecords)
+		}
+		got, ok := RouteRequirement(http.MethodGet, RouteExplorer, dim)
+		if !ok || !equalCapabilitySets(got, want) {
+			t.Errorf("explorer dim=%q maps %v (ok=%v), want %v", dim, got.Strings(), ok, want.Strings())
+		}
+	}
+	// Unknown selectors and the empty explorer selector are unmapped: the gate
+	// denies them rather than inheriting a class.
+	for _, tc := range []struct {
+		route    Route
+		selector string
+	}{
+		{RouteBootstrap, "bogus"},
+		{RouteExplorer, "bogus"},
+		{RouteExplorer, ""},
+	} {
+		if _, ok := RouteRequirement(http.MethodGet, tc.route, tc.selector); ok {
+			t.Errorf("%s selector=%q must stay unmapped", tc.route, tc.selector)
+		}
+	}
+}
+
+// equalCapabilitySets compares two required sets by membership.
+func equalCapabilitySets(a, b CapabilitySet) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for capability := range a {
+		if !b[capability] {
+			return false
+		}
+	}
+	return true
+}
+
+// TestDataClassesAreOneCapabilityEach pins the model the whole boundary rests
+// on: read:metrics is aggregates, read:records is record rows (key_hash,
+// client_ip), read:audit is captured bodies. The shapes that return each class
+// require exactly that capability, and the body path is audit-only.
+func TestDataClassesAreOneCapabilityEach(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call RouteCall
+		want CapabilitySet
+	}{
+		{"snapshot reads record rows", RouteCall{http.MethodGet, RouteBootstrap, "live"}, capabilitySet(CapabilityMetrics, CapabilityRecords)},
+		{"durable log rows", RouteCall{http.MethodGet, RouteLog, ""}, capabilitySet(CapabilityRecords)},
+		{"ad-hoc SQL rows", RouteCall{http.MethodGet, RouteQuery, ""}, capabilitySet(CapabilityRecords)},
+		{"key facet is identity", RouteCall{http.MethodGet, RouteExplorer, explorerKeyDim}, capabilitySet(CapabilityRecords)},
+		{"chart aggregates", RouteCall{http.MethodGet, RouteChart, ""}, capabilitySet(CapabilityMetrics)},
+		{"storage probe aggregates", RouteCall{http.MethodGet, RouteBootstrap, "storage"}, capabilitySet(CapabilityMetrics)},
+		{"capture body is audit", RouteCall{http.MethodGet, RouteDebugCapture, ""}, capabilitySet(CapabilityAudit)},
+	} {
+		got, ok := routeCapabilities[tc.call]
+		if !ok || !equalCapabilitySets(got, tc.want) {
+			t.Errorf("%s: %s %s (selector %q) maps %v (ok=%v), want %v",
+				tc.name, tc.call.Method, tc.call.Route, tc.call.Selector, got.Strings(), ok, tc.want.Strings())
+		}
+	}
+	// explore's admission is the aggregate surface, so a metrics-only caller
+	// keeps the tool; the key facet is enforced at call time, not admission.
+	if !equalCapabilitySets(toolCapabilities["explore"], capabilitySet(CapabilityMetrics)) {
+		t.Errorf("explore admission = %v, want the aggregate {read:metrics} surface", toolCapabilities["explore"].Strings())
+	}
+	// snapshot's admission includes records, so metrics-only loses it.
+	if !toolCapabilities["snapshot"].Allows(CapabilityRecords) {
+		t.Errorf("snapshot admission = %v, want it to require read:records", toolCapabilities["snapshot"].Strings())
 	}
 }
 
@@ -135,11 +239,13 @@ func TestToolCapabilitiesAreTheDerivedUnion(t *testing.T) {
 	for tool, calls := range toolRoutes {
 		want := CapabilitySet{}
 		for _, call := range calls {
-			capability, ok := requirements[call]
+			required, ok := requirements[call]
 			if !ok {
-				t.Fatalf("tool %q declares %s %s with no requirement", tool, call.Method, call.Route)
+				t.Fatalf("tool %q declares %s %s (selector %q) with no requirement", tool, call.Method, call.Route, call.Selector)
 			}
-			want[capability] = true
+			for capability := range required {
+				want[capability] = true
+			}
 		}
 		got := toolCapabilities[tool]
 		if len(got) != len(want) {
@@ -240,8 +346,10 @@ func TestCapabilityVocabularyHasConsumers(t *testing.T) {
 		t.Fatal("the credential parser must refuse plugin:manage")
 	}
 	routeConsumers := map[Capability]bool{}
-	for _, capability := range routeCapabilities {
-		routeConsumers[capability] = true
+	for _, set := range routeCapabilities {
+		for capability := range set {
+			routeConsumers[capability] = true
+		}
 	}
 	toolConsumers := map[Capability]bool{}
 	for _, set := range toolCapabilities {

@@ -781,14 +781,16 @@ func protectOperatorRequests(next http.Handler, gate *operatorGate) http.Handler
 				// internal calls the MCP transport marks in process, never
 				// for the dashboard plane, and it never mints a session
 				// cookie. The capability check reads the same route table
-				// the tool registration is derived from; an unmapped route
+				// the tool registration is derived from, keyed by the call's
+				// method, route and selector, and requires the whole data-class
+				// set that shape returns; an unmapped route, method or selector
 				// or a missing capability is a 403, not a fall-through.
 				if mcpNamespace(r.URL.Path) {
 					sameOrigin.ServeHTTP(w, r)
 					return
 				}
 				if isInternalMCP(r.Context()) {
-					if required, mapped := internalRouteScope(r); mapped && scopes.Allows(required) {
+					if required, mapped := internalRouteScope(r); mapped && scopes.AllowsAll(required) {
 						sameOrigin.ServeHTTP(w, r)
 						return
 					}
