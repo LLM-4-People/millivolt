@@ -718,8 +718,12 @@ type SetConfigOutput struct {
 	Saved           bool           `json:"saved" jsonschema:"true when the config file was written"`
 	RestartRequired []string       `json:"restart_required" jsonschema:"keys whose new value needs a process restart to take effect"`
 	Values          map[string]any `json:"values,omitempty" jsonschema:"the saved config values"`
-	Error           string         `json:"error,omitempty" jsonschema:"set when the file was saved but the reload failed; the file already changed"`
-	Warning         string         `json:"warning,omitempty" jsonschema:"the proxy's last-reload warning"`
+	// PackKeysSkipped names the pack-owned keys the patch carried that the
+	// proxy left unchanged: rule packs own those keys at merge time, so
+	// writing them back would bake pack data into the file.
+	PackKeysSkipped []string `json:"pack_keys_skipped" jsonschema:"pack-owned keys present in the patch that were left unchanged; empty when none"`
+	Error           string   `json:"error,omitempty" jsonschema:"set when the file was saved but the reload failed; the file already changed"`
+	Warning         string   `json:"warning,omitempty" jsonschema:"the proxy's last-reload warning"`
 }
 
 // configPatch is the POST /admin/config response body, and the single owner of
@@ -730,6 +734,7 @@ type configPatch struct {
 	Revision        string         `json:"revision"`
 	RestartRequired []string       `json:"restart_required"`
 	Values          map[string]any `json:"values"`
+	PackKeysSkipped []string       `json:"pack_keys_skipped"`
 	// Error is the proxy's flat failure text as well as its saved-but-not-
 	// reloaded text, because both arrive in the same field.
 	Error string `json:"error"`
@@ -776,7 +781,8 @@ func (c *Client) SetConfig(ctx context.Context, in SetConfigInput) (*SetConfigOu
 	}
 	out := &SetConfigOutput{
 		Saved: saved.Saved, RestartRequired: list(saved.RestartRequired),
-		Values: object(saved.Values), Error: c.redact(saved.Error),
+		Values: object(saved.Values), PackKeysSkipped: list(saved.PackKeysSkipped),
+		Error: c.redact(saved.Error),
 	}
 	if out.Error != "" {
 		out.Warning = "the config file was written but the reload failed: " + out.Error

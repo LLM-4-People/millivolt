@@ -11,6 +11,7 @@ let settingsDoc = null;
 // belong to these values, so a no-op refill must compare against them.
 let settingsFormRevision = '';
 let settingsFormWritable = null;
+let settingsFormPacks = '';
 
 let settingsCat = '';
 let settingsSnap = '';
@@ -159,7 +160,8 @@ function settingsClose(force) {
 // rows, and the document identity matches the one the form was built from.
 function settingsCanSkipFill(doc) {
   return !!(settingsIsOpen() && settingsDoc && settingsSnap && settingsKeyEls.size &&
-    doc.revision === settingsFormRevision && doc.writable === settingsFormWritable);
+    doc.revision === settingsFormRevision && doc.writable === settingsFormWritable &&
+    JSON.stringify(doc.rule_packs || []) === settingsFormPacks);
 }
 
 function fetchSettings(discard = false) {
@@ -227,6 +229,7 @@ function fillSettingsForm(doc) {
     settingsKeyEls = new Map();
     settingsFormRevision = '';
     settingsFormWritable = null;
+    settingsFormPacks = '';
     settingsStatus(SETTINGS_LOAD_FAIL);
     updateSettingsActions();
     return;
@@ -234,6 +237,7 @@ function fillSettingsForm(doc) {
   settingsDoc = doc;
   settingsFormRevision = doc.revision;
   settingsFormWritable = doc.writable;
+  settingsFormPacks = JSON.stringify(doc.rule_packs || []);
   const values = doc.values || {};
   const defaults = doc.defaults || {};
   const overrides = doc.overrides || {};
@@ -254,7 +258,8 @@ function fillSettingsForm(doc) {
   // innerHTML rebuild as every field and the backup rows, inserted after
   // the storage fields so DOM order follows category order - least
   // destructive first.
-  const rows = doc.fields.map(f => settingsFieldHTML(f, values[f.key], defaults[f.key], overrides[f.key]));
+  const packOwners = settingsPackOwners(doc);
+  const rows = doc.fields.map(f => settingsFieldHTML(f, values[f.key], defaults[f.key], overrides[f.key], packOwners.get(f.key)));
   const purgeAt = doc.fields.reduce((at, f, i) => f.category === 'storage' ? i + 1 : at, -1);
   if (purgeAt >= 0) rows.splice(purgeAt, 0, settingsDeleteRowHTML(), settingsPurgeRowHTML());
   box.innerHTML = rows.join('') + settingsBackupHTML(doc);
@@ -286,6 +291,15 @@ function fillSettingsForm(doc) {
   box.querySelectorAll('.mr-wrap').forEach(wrap => { validateModelRulesDraft(wrap); mrPreview(wrap); });
   box.querySelectorAll('.ro-wrap').forEach(wrap => { validateRequestOverridesDraft(wrap); roSyncCount(wrap); });
   box.querySelectorAll('.sc-wrap').forEach(wrap => { validateSubConversationsDraft(wrap); scSyncCount(wrap); });
+  // Pack-owned rows are read-only inside a writable document: the wrapper's
+  // aria-disabled is the collector's fence, and every inner control of the
+  // structured editors is disabled for interaction and assistive technology.
+  // This runs after the editor validation passes, which set their own mode
+  // controls' disabled state and would otherwise re-enable pack-row inputs.
+  for (const key of packOwners.keys()) {
+    const row = box.querySelector(`.st-row[data-key="${key}"]`);
+    if (row) row.querySelectorAll('input, select, textarea, button').forEach(el => { el.disabled = true; });
+  }
   fillSettingsLive(doc);
   settingsStatus(settingsBaseStatus(doc));
   // Cache each rendered row's search haystack beside the value snapshot: the

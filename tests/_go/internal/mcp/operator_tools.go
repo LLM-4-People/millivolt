@@ -1653,3 +1653,32 @@ func TestConfigGetCarriesRulePackOrigins(t *testing.T) {
 		t.Fatalf("a null rule_packs section must normalize to an empty list: %s", raw)
 	}
 }
+
+// TestSetConfigSurfacesPackKeysSkipped pins the M8 fact through MCP: the save
+// answer names the pack-owned keys the proxy left unchanged, and an absent
+// skip list normalizes to empty like the sibling list vocabularies.
+func TestSetConfigSurfacesPackKeysSkipped(t *testing.T) {
+	proxy := newFakeProxy(t)
+	proxy.json(http.MethodPost, configPath, `{"saved":true,"revision":"abc","values":{"history_size":7},`+
+		`"pack_keys_skipped":["model_rules","providers"]}`)
+	service := newTestService(t, proxy, Limits{})
+	out, err := service.setConfig(context.Background(), SetConfigInput{
+		Values: map[string]any{"history_size": 7}, Revision: "abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.PackKeysSkipped) != 2 || out.PackKeysSkipped[0] != "model_rules" || out.PackKeysSkipped[1] != "providers" {
+		t.Fatalf("pack_keys_skipped lost: %+v", out)
+	}
+	proxy.json(http.MethodPost, configPath, `{"saved":true,"revision":"def","values":{"history_size":8}}`)
+	plain, err := service.setConfig(context.Background(), SetConfigInput{
+		Values: map[string]any{"history_size": 8}, Revision: "abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.PackKeysSkipped == nil || len(plain.PackKeysSkipped) != 0 {
+		t.Fatalf("an absent skip list must normalize to empty: %+v", plain)
+	}
+}

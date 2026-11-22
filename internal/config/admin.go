@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"sort"
 	"sync"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
@@ -180,7 +181,13 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	// them back would bake them into the file, so the next pack merge would
 	// duplicate labels or double-append rules. Keep the persisted file's own
 	// entries for those keys, the same form-value exclusion as CLI overrides.
+	// Name the keys this POST actually carried so the save answer reports what
+	// was left unchanged instead of silently dropping it (M8).
+	packSkipped := make(map[string]bool)
 	for _, key := range h.packOriginKeys() {
+		if _, present := body.Values[key]; present {
+			packSkipped[key] = true
+		}
 		delete(body.Values, key)
 	}
 	if err := cur.Apply(body.Values); err != nil {
@@ -206,6 +213,14 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	}
 	result := h.state(file)
 	result["saved"] = true
+	if len(packSkipped) > 0 {
+		keys := make([]string, 0, len(packSkipped))
+		for key := range packSkipped {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		result["pack_keys_skipped"] = keys
+	}
 	if h.ReloadStatus != nil {
 		if s := h.ReloadStatus(); s != nil {
 			result["last_reload"] = s

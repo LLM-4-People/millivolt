@@ -24,6 +24,7 @@ module.exports = [
   require('./sections/chart_registry'),
   require('./sections/operator_menus'),
   require('./sections/settings_search'),
+  require('./sections/settings_packs'),
   require('./sections/live_invariants'),
   require('./sections/reload_paths'),
   require('./sections/restart_bootstrap'),

@@ -31,3 +31,49 @@ async def settings_checks(page, results):
     await page.evaluate('settingsModule.close(true)')
     results.append({'settings_controls': probe})
     return probe
+
+
+async def settings_pack_checks(page, results):
+    """M8: a pack-owned row renders read-only naming the owning pack file.
+
+    The dev instance merges no packs, so the origins are injected durably
+    into GET /admin/config through a page route; the real schema renders the
+    model_rules editor and the marking must disable it and name the pack.
+    """
+    async def handle(route):
+        if route.request.method != 'GET':
+            await route.fallback()
+            return
+        response = await route.fetch(max_redirects=0)
+        try:
+            body = await response.json()
+            body['rule_packs'] = [{'file': 'packs/example.yaml', 'keys': ['model_rules']}]
+            await route.fulfill(response=response, json=body)
+        finally:
+            await response.dispose()
+    await page.route('**/admin/config', handle)
+    try:
+        await page.click('#btn-settings')
+        await page.wait_for_function(
+            "() => window.settingsModule && "
+            "document.querySelectorAll('#settings-fields .st-row').length > 0")
+        await page.evaluate('fetchSettings(true)')
+        await page.wait_for_function(
+            "() => { const el = document.querySelector("
+            "'#settings-fields [data-key=\"model_rules\"][data-kind]');"
+            "return el && el.getAttribute('aria-disabled') === 'true'; }")
+        state = await page.evaluate("""() => {
+            const row = document.querySelector('#settings-fields .st-row[data-key="model_rules"]');
+            const wrap = row.querySelector('[data-kind]');
+            return {
+                hint: row.textContent.includes('packs/example.yaml'),
+                disabled: [...row.querySelectorAll('input, select, textarea, button')]
+                    .every(el => el.disabled),
+                aria: wrap.getAttribute('aria-disabled'),
+            };
+        }""")
+        require(state['hint'] and state['disabled'] and state['aria'] == 'true', state)
+        results.append({'settings_pack_row': state})
+        await page.evaluate('settingsModule.close(true)')
+    finally:
+        await page.unroute('**/admin/config')

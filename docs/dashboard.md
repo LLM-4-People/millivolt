@@ -748,6 +748,12 @@ instead of only a category banner.
 Closed vocabularies render as selects from the schema's `choices`, and
 duration/byte values are parsed and checked against the schema's numeric band
 before Apply. A read-only config disables its field controls, not only Apply.
+Rule-pack-owned keys are read-only even in a writable config: their rows carry
+a `pack` marker and a hint naming the owning pack file(s), their controls are
+disabled, and the save collector omits them. When a save nonetheless carried
+pack-owned keys (a stale draft or an API patch), the response names them in
+`pack_keys_skipped` and the status line says `saved · N pack-owned keys
+unchanged`.
 
 The category rail right-aligns its row counts beside the label; on a phone it
 becomes one horizontally scrollable chip strip so the field pane keeps the

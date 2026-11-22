@@ -148,7 +148,7 @@ by `internal/mcp/tools_docs.go`.
 | `set_pause` | Create, edit or resume pause holds. |
 | `set_throttle` | Set, merge or clear one provider's caps, including the optional anti-burst pair. |
 | `resume_quota` | Close one provider's open retry-mode quota gate. |
-| `set_config` | Revision-checked partial configuration patch. |
+| `set_config` | Revision-checked partial configuration patch. Pack-owned keys present in the patch are left unchanged and named in `pack_keys_skipped`. |
 | `config_get` | The live configuration document: values, running overrides (the keys the process pins outside the file, which `set_config` strips), the merged rule packs (whose keys `set_config` skips), the canonical usage and model metadata field names, defaults, per-key schema, restart-required set and the revision a patch must echo. Credential-class provider headers and last-reload error text are redacted; use the operator CLI with `--reveal` for the raw bytes. |
 | `reload_config` | Re-read the configuration file. |
 | `purge_preview` | Count what a filter would delete, without deleting. |

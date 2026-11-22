@@ -531,3 +531,49 @@ func TestSettingsMissingConfigUsesDefaults(t *testing.T) {
 		t.Fatalf("missing file config = %+v, want the built-in defaults", got)
 	}
 }
+
+// TestSettingsSaveNamesPackOwnedKeysSkipped pins the M8 save answer: pack-owned
+// keys actually present in the POST are skipped and named once each in sorted
+// order, the non-pack keys still save, and a POST without pack keys carries no
+// skip list at all.
+func TestSettingsSaveNamesPackOwnedKeysSkipped(t *testing.T) {
+	packCfg := Default()
+	packCfg.RulePackOrigins = []RulePackOrigin{
+		{File: "packs/example.yaml", Keys: []string{"model_rules", "providers"}},
+		{File: "packs/second.yaml", Keys: []string{"model_rules"}},
+	}
+	h := &Handler{
+		Path:      filepath.Join(t.TempDir(), "config.yaml"),
+		Effective: func() *Config { return packCfg },
+	}
+	rr := settingsPost(h, configRevision(Default()), `{"model_rules":[],"providers":{},"max_retries":2}`)
+	var result struct {
+		Saved           bool           `json:"saved"`
+		Revision        string         `json:"revision"`
+		PackKeysSkipped []string       `json:"pack_keys_skipped"`
+		Values          map[string]any `json:"values"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Code != 200 || !result.Saved {
+		t.Fatalf("save failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if len(result.PackKeysSkipped) != 2 || result.PackKeysSkipped[0] != "model_rules" || result.PackKeysSkipped[1] != "providers" {
+		t.Fatalf("pack-owned keys not named once each in order: %s", rr.Body.String())
+	}
+	if result.Values["max_retries"] != float64(2) {
+		t.Fatalf("the non-pack key must still save: %s", rr.Body.String())
+	}
+	next := settingsPost(h, result.Revision, `{"max_retries":3}`)
+	var plain struct {
+		Saved           bool     `json:"saved"`
+		PackKeysSkipped []string `json:"pack_keys_skipped"`
+	}
+	if err := json.Unmarshal(next.Body.Bytes(), &plain); err != nil {
+		t.Fatal(err)
+	}
+	if next.Code != 200 || !plain.Saved || len(plain.PackKeysSkipped) != 0 {
+		t.Fatalf("a POST without pack keys must carry no skip list: %d %s", next.Code, next.Body.String())
+	}
+}

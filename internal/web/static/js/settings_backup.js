@@ -639,17 +639,25 @@ function validateSettingsScalar(input) {
   return valid;
 }
 
-function settingsFieldHTML(f, val, def, override) {
+function settingsFieldHTML(f, val, def, override, packFiles) {
   const locked = override != null && String(override) !== '';
+  // Pack-owned keys are read-only inside a writable document: the packs own
+  // them at merge time, so the form must not write them back into the file.
+  const packOwned = Array.isArray(packFiles) && packFiles.length > 0;
   const structured = f.kind === 'providers' || f.kind === 'aliases' || f.kind === 'model_rules' || f.kind === 'request_overrides' || f.kind === 'sub_conversations';
   const fieldId = settingsFieldID(f.key, 'field');
   const helpId = settingsFieldID(f.key, 'help');
   const errorId = settingsFieldID(f.key, 'error');
-  const dis = (locked ? ' disabled' : '') + ` aria-label="${escapeHtml(f.label)}"`;
+  const dis = (locked || packOwned ? ' disabled' : '') + ` aria-label="${escapeHtml(f.label)}"`;
+  // The structured wrapper carries aria-disabled: the shared collector reads
+  // it as the read-only fence for composite editors, whose inner controls
+  // are disabled separately for interaction and assistive technology.
+  const ro = packOwned ? ' aria-disabled="true"' : '';
   // data-st-zero-means carries the schema's own sentence for zero, which is
   // what tells the range check that zero is a setting rather than a lapse.
   const scalarAttrs = ` data-st-scalar="1" data-st-kind="${escapeHtml(f.kind || '')}" data-st-min="${f.min == null ? '' : escapeHtml(String(f.min))}" data-st-max="${f.max == null ? '' : escapeHtml(String(f.max))}" data-st-min-label="${escapeHtml(f.min_label || '')}" data-st-max-label="${escapeHtml(f.max_label || '')}"${f.zero_means ? ` data-st-zero-means="${escapeHtml(f.zero_means)}"` : ''} data-st-error-id="${escapeHtml(errorId)}"${f.help ? ` data-st-help-id="${escapeHtml(helpId)}" aria-describedby="${escapeHtml(helpId)}"` : ''}`;
   const pills = (locked ? '<span class="st-pill lock">flag</span>' : '') +
+    (packOwned ? '<span class="st-pill lock" title="owned by a rule pack">pack</span>' : '') +
     (f.hot_reload ? '' : '<span class="st-pill restart" title="takes a process restart">restart</span>');
   let hint = '';
   if (f.zero_means && (val === 0 || val === '0' || (f.zero_token && val === f.zero_token))) hint = `<span class="st-hint">${escapeHtml(f.zero_means)}</span>`;
@@ -660,6 +668,7 @@ function settingsFieldHTML(f, val, def, override) {
     hint = `<span class="st-hint">default ${escapeHtml(String(def))}</span>`;
   }
   if (locked) hint += `<span class="st-hint">via flag · ${escapeHtml(String(override))}</span>`;
+  if (packOwned) hint += `<span class="st-hint">via rule pack · ${escapeHtml(packFiles.join(' · '))}</span>`;
   let control = '';
   const unit = f.unit ? `<span class="st-unit">${escapeHtml(f.unit)}</span>` : '';
   const nameExtra = f.kind === 'providers' ? providersAddHTML() : '';
@@ -670,15 +679,15 @@ function settingsFieldHTML(f, val, def, override) {
     const text = Array.isArray(val) ? val.join('\n') : (val || '');
     control = `<textarea id="${escapeHtml(fieldId)}" data-key="${escapeHtml(f.key)}" rows="3" placeholder="one per line"${scalarAttrs}${dis}>${escapeHtml(text)}</textarea>`;
   } else if (f.kind === 'providers') {
-    control = `<div data-key="${escapeHtml(f.key)}" data-kind="providers">${providersEditorHTML(val)}</div>`;
+    control = `<div data-key="${escapeHtml(f.key)}" data-kind="providers"${ro}>${providersEditorHTML(val)}</div>`;
   } else if (f.kind === 'aliases') {
-    control = `<div data-key="${escapeHtml(f.key)}" data-kind="aliases">${aliasesEditorHTML(val)}</div>`;
+    control = `<div data-key="${escapeHtml(f.key)}" data-kind="aliases"${ro}>${aliasesEditorHTML(val)}</div>`;
   } else if (f.kind === 'model_rules') {
-    control = `<div data-key="${escapeHtml(f.key)}" data-kind="model_rules">${modelRulesEditorHTML(val)}</div>`;
+    control = `<div data-key="${escapeHtml(f.key)}" data-kind="model_rules"${ro}>${modelRulesEditorHTML(val)}</div>`;
   } else if (f.kind === 'request_overrides') {
-    control = `<div data-key="${escapeHtml(f.key)}" data-kind="request_overrides">${requestOverridesEditorHTML(val)}</div>`;
+    control = `<div data-key="${escapeHtml(f.key)}" data-kind="request_overrides"${ro}>${requestOverridesEditorHTML(val)}</div>`;
   } else if (f.kind === 'sub_conversations') {
-    control = `<div data-key="${escapeHtml(f.key)}" data-kind="sub_conversations">${subConversationsEditorHTML(val)}</div>`;
+    control = `<div data-key="${escapeHtml(f.key)}" data-kind="sub_conversations"${ro}>${subConversationsEditorHTML(val)}</div>`;
   } else if (f.kind === 'int') {
     const min = f.min != null ? ` min="${escapeHtml(String(f.min))}"` : '';
     const max = f.max != null ? ` max="${escapeHtml(String(f.max))}"` : '';
