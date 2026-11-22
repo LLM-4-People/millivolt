@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -308,5 +310,62 @@ func TestLoadPluginManifestFileBounds(t *testing.T) {
 	}
 	if m.ID != "fixture" || m.Version != "0.1.0" || m.Module != "module.wasm" {
 		t.Fatalf("round trip = %+v", m)
+	}
+}
+
+// TestPluginManifestHostContract pins the install manifest to its host owner
+// (M16). The manifest never crosses the guest wire: sdk/abi/v1/schema.json
+// owns the capability vocabulary and the guest messages and has no Manifest
+// definition. The JSON field names and order, the signing payload order
+// (byte-compatible with the published packages) and the documented field list
+// are one host contract; a unilateral field drift reddens here instead of
+// silently invalidating every published package's signature.
+func TestPluginManifestHostContract(t *testing.T) {
+	wantFields := []string{"id", "version", "abi", "min_millivolt", "capabilities", "module", "module_sha256", "license", "signer", "signature"}
+	typ := reflect.TypeOf(PluginManifest{})
+	if typ.NumField() != len(wantFields) {
+		t.Fatalf("manifest has %d fields, the contract pins %d", typ.NumField(), len(wantFields))
+	}
+	for i, want := range wantFields {
+		field := typ.Field(i)
+		name, opts, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name != want {
+			t.Errorf("field %d JSON name = %q, the contract pins %q", i, name, want)
+		}
+		wantOmit := want == "signer" || want == "signature"
+		if strings.Contains(opts, "omitempty") != wantOmit {
+			t.Errorf("field %q omitempty placement drifted from the contract", want)
+		}
+	}
+	// The signing payload order is byte-compatible with published packages:
+	// id, version, abi, min_millivolt, module, module_sha256, comma-joined
+	// capabilities, license, newline-separated. The literal pins the canonical
+	// fixture's exact bytes (module digest of "module bytes"), not a
+	// re-derivation of the owner.
+	m := fixtureManifest()
+	wantPayload := "fixture\n0.1.0\nv1\n0.1.0\nmodule.wasm\n5c073b6de205a83e4df87dcd07111be224ad4435a8c08ca0ba10e68dcf38fe92\nlog\nMIT"
+	if got := string(m.SigningPayload()); got != wantPayload {
+		t.Errorf("SigningPayload = %q, the contract pins %q", got, wantPayload)
+	}
+	multi := fixtureManifest()
+	multi.Capabilities = []string{"log", "emit_metric", "http:fetch"}
+	if !strings.Contains(string(multi.SigningPayload()), "\nlog,emit_metric,http:fetch\n") {
+		t.Errorf("capability join lost its declaration order: %q", multi.SigningPayload())
+	}
+	// The documented field list is the same contract in prose.
+	raw, err := os.ReadFile("../../docs/plugin-package.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentence := regexp.MustCompile(`The manifest fields are ([^.]+)\.`).FindSubmatch(raw)
+	if sentence == nil {
+		t.Fatal("docs/plugin-package.md no longer states the manifest field list")
+	}
+	var documented []string
+	for _, match := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(string(sentence[1]), -1) {
+		documented = append(documented, match[1])
+	}
+	if strings.Join(documented, ",") != strings.Join(wantFields, ",") {
+		t.Errorf("docs field list = %v, the contract pins %v", documented, wantFields)
 	}
 }

@@ -77,9 +77,12 @@ generated [wire types](../sdk/abi/v1/messages.go) and
 - one event, `request.recorded`, carrying a redacted `Record`;
 - six bounded host imports: `mv_read_input`, `mv_write_output`, `mv_log`,
   `mv_emit_metric`, `mv_http_fetch_request` and `mv_http_fetch_response`;
-- a closed six-capability vocabulary gating those imports;
-- a manifest with `id`, `version`, `abi`, `min_millivolt`, `capabilities`,
-  `module`, `module_sha256`, `license`, and optional `signer` and `signature`.
+- a closed six-capability vocabulary gating those imports.
+
+The install manifest never crosses the guest wire: it is a host-owned install
+declaration in `internal/plugins/manifest.go`, pinned by a host contract test
+to the field list in the [package contract](plugin-package.md). Only the
+capability vocabulary is shared with the schema.
 
 Every host import checks the guest's granted capability and message size on each
 call. A refused call returns the denial sentinel; a guest tolerates denial

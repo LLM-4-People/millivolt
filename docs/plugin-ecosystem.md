@@ -55,9 +55,12 @@ guests supply only bounded data.
 | Demos | [demo-plugins](../demo-plugins/README.md) | two working guests with source, tests and READMEs |
 
 The SDK is an in-repo Go module, `github.com/LLM-4-People/millivolt/sdk`. There
-is no separate SDK repository to clone. Core never imports it: the manifest
-decoder and wire bounds are mirrored in `internal/plugins` and pinned to
-`sdk/abi/v1/schema.json` by a contract test, so the two cannot drift silently.
+is no separate SDK repository to clone. Core never imports it: the capability
+vocabulary and guest message shapes are mirrored in `internal/plugins` and
+pinned to `sdk/abi/v1/schema.json` by the ABI contract test, so the two cannot
+drift silently. The install manifest is host-owned
+(`internal/plugins/manifest.go`) and pinned by its own contract test; it never
+crosses the guest wire.
 
 ## Runtime lifecycle
 

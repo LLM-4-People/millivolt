@@ -17,10 +17,14 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/boundedread"
 )
 
-// Plugin manifests are data-only install declarations. The field names and
-// capability vocabulary mirror the canonical ABI owner sdk/abi/v1/schema.json
-// (pinned by the ABI contract tests); keeping the decoder here avoids a
-// source dependency from the proxy image to the SDK module.
+// Plugin manifests are data-only install declarations owned by the host: the
+// manifest never crosses the guest wire, and sdk/abi/v1/schema.json has no
+// Manifest definition. Only the capability vocabulary mirrors the canonical
+// ABI owner (pinned by the ABI contract tests); the field names, their order
+// and the signing payload are pinned to this host owner by the manifest
+// contract test and the package contract's field list (M16). Keeping the
+// decoder here avoids a source dependency from the proxy image to the SDK
+// module.
 const (
 	// MaxManifestBytes bounds one manifest document. A manifest is a small
 	// install declaration; the cap leaves room for long license identifiers
