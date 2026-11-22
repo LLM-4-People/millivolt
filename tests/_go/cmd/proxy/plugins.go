@@ -15,8 +15,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
@@ -179,7 +181,7 @@ func TestPluginUploadCapsReferenceTheArchiveOwner(t *testing.T) {
 
 func TestAdminPluginsGetWithoutRuntime(t *testing.T) {
 	rec := httptest.NewRecorder()
-	handlePlugins(nil, pluginHandlerConfig(), nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+	handlePlugins(nil, pluginHandlerConfig(), nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -200,7 +202,7 @@ func TestAdminPluginsDocumentTrustConfigured(t *testing.T) {
 	cfg, trust, key := trustedPluginUpdateFixture(t)
 	docFact := func(store *plugins.Trust) bool {
 		rec := httptest.NewRecorder()
-		handlePlugins(nil, cfg, nil, store).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+		handlePlugins(nil, cfg, nil, store, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("document status = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -254,7 +256,7 @@ func TestAdminPluginsVerifyRefusesDisabledPlatform(t *testing.T) {
 	writePluginArchive(t, cfg.PluginDir, "unsigned", pluginArchiveBytes(t, "unsigned", "0.1.0", "", nil))
 
 	mux := http.NewServeMux()
-	registerPluginAdminRoutes(mux, nil, cfg, nil, trust, nil)
+	registerPluginAdminRoutes(mux, nil, cfg, nil, trust, nil, nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
 	if rec.Code != http.StatusForbidden {
@@ -279,7 +281,7 @@ func TestAdminPluginsVerifyAppliesGuestShape(t *testing.T) {
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
 
 	rec := httptest.NewRecorder()
-	handlePlugins(runtime, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
+	handlePlugins(runtime, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -304,7 +306,7 @@ func TestAdminPluginsVerifyAndPinAreGlobal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
-	h := handlePlugins(runtime, cfg, nil, nil)
+	h := handlePlugins(runtime, cfg, nil, nil, nil)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
@@ -344,7 +346,7 @@ func TestAdminPluginsVerifyAndPinAreGlobal(t *testing.T) {
 }
 
 func TestAdminPluginsRejectsUnknownActionAndMethod(t *testing.T) {
-	h := handlePlugins(nil, pluginHandlerConfig(), nil, nil)
+	h := handlePlugins(nil, pluginHandlerConfig(), nil, nil, nil)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"enable"}`))
@@ -363,7 +365,7 @@ func TestAdminPluginsRejectsUnknownActionAndMethod(t *testing.T) {
 }
 
 func TestAdminPluginsRejectsMalformedAndOversizedAction(t *testing.T) {
-	h := handlePlugins(nil, pluginHandlerConfig(), nil, nil)
+	h := handlePlugins(nil, pluginHandlerConfig(), nil, nil, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":`))
 	if rec.Code != http.StatusBadRequest {
@@ -380,7 +382,7 @@ func TestAdminPluginsPinRequiresLockFile(t *testing.T) {
 	cfg := pluginHandlerConfig()
 	cfg.PluginDir = t.TempDir()
 	rec := httptest.NewRecorder()
-	handlePlugins(nil, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+	handlePlugins(nil, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "plugin_lock_file") {
 		t.Fatalf("pin without lock file: %d %s", rec.Code, rec.Body.String())
 	}
@@ -394,7 +396,7 @@ func TestAdminPluginsPinRequiresLockFile(t *testing.T) {
 func TestAdminPluginsPinNilRuntimeRefuses(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	rec := httptest.NewRecorder()
-	handlePlugins(nil, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+	handlePlugins(nil, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "plugin dir is required") {
 		t.Fatalf("nil-runtime pin with configured storage: %d %s", rec.Code, rec.Body.String())
 	}
@@ -950,12 +952,12 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
 	rec = httptest.NewRecorder()
-	handlePlugins(runtime, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+	handlePlugins(runtime, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pin: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	handlePlugins(runtime, cfg, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
+	handlePlugins(runtime, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", rec.Code, rec.Body.String())
 	}
@@ -982,5 +984,224 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	// configuration, but a token value must never appear.
 	if strings.Contains(logged, "ed25519_public") {
 		t.Errorf("audit lines leaked key material:\n%s", logged)
+	}
+}
+
+// pluginInstallDoc decodes the H4/M7 management-document contract through its
+// JSON shape, so the test pins what the dashboard consumes.
+type pluginInstallDoc struct {
+	Status struct {
+		Modules []struct {
+			ID      string `json:"id"`
+			Managed bool   `json:"managed"`
+		} `json:"modules"`
+	} `json:"status"`
+	Config struct {
+		RulePacks []config.RulePackOrigin `json:"rule_packs"`
+	} `json:"config"`
+	Installs []struct {
+		ID            string `json:"id"`
+		Version       string `json:"version"`
+		Source        string `json:"source"`
+		Loaded        bool   `json:"loaded"`
+		LoadedVersion string `json:"loaded_version"`
+		Staged        string `json:"staged"`
+	} `json:"installs"`
+	RestartPending bool   `json:"restart_pending"`
+	InstallsError  string `json:"installs_error"`
+}
+
+// TestAdminPluginsDocumentCommittedInstalls is the H4 status-document
+// regression: the management document projects the committed install set
+// against the boot-loaded modules, one fresh lock read per request. A
+// committed-but-not-loaded install stages a load, a version change stages the
+// new version over the loaded one, and a removed record stages the unload of
+// the still-running managed module. A corrupt lock document is installs_error
+// (never a silent empty set), a missing document is empty committed state,
+// and a disabled platform opens no plugin document at all (H3).
+func TestAdminPluginsDocumentCommittedInstalls(t *testing.T) {
+	cfg := pluginDirConfig(t)
+	cfg.PluginsEnabled = true
+	writePluginArchive(t, cfg.PluginDir, "alpha", pluginArchiveBytes(t, "alpha", "0.1.0", "", nil))
+	runtime, err := plugins.NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime.SetLockPath(cfg.PluginLockFile)
+	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.LoadDirWithPolicy(context.Background(), cfg.PluginDir, nil, locks); err != nil {
+		t.Fatal(err)
+	}
+	h := handlePlugins(runtime, cfg, nil, nil, nil)
+	getDoc := func() pluginInstallDoc {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status GET = %d: %s", rec.Code, rec.Body.String())
+		}
+		var doc pluginInstallDoc
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	install := func(id, version string) plugins.InstallState {
+		return plugins.InstallState{
+			Version: version, Archive: plugins.PackageArchiveName(id),
+			Source: "github:owner/repo@v" + version, ResolvedVersion: version,
+			ArchiveSHA256: strings.Repeat("b", 64), InstalledAt: time.Now().UTC().Format(time.RFC3339),
+		}
+	}
+
+	// Boot adoption recorded alpha: loaded, managed, settled, no pending.
+	doc := getDoc()
+	if len(doc.Installs) != 1 || doc.RestartPending || doc.InstallsError != "" {
+		t.Fatalf("settled document = %+v", doc)
+	}
+	a := doc.Installs[0]
+	if a.ID != "alpha" || !a.Loaded || a.LoadedVersion != "0.1.0" || a.Version != "0.1.0" || a.Staged != "" {
+		t.Fatalf("settled install = %+v", a)
+	}
+	if len(doc.Status.Modules) != 1 || !doc.Status.Modules[0].Managed {
+		t.Fatalf("boot-loaded module must be managed: %+v", doc.Status.Modules)
+	}
+
+	// A committed-but-not-loaded install stages a load; the document follows
+	// the lock on the next request (a fresh read, never a boot cache).
+	if err := locks.SetInstall("beta", install("beta", "0.2.0")); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(cfg.PluginLockFile); err != nil {
+		t.Fatal(err)
+	}
+	doc = getDoc()
+	if !doc.RestartPending || len(doc.Installs) != 2 {
+		t.Fatalf("staged-load document = %+v", doc)
+	}
+	b := doc.Installs[1]
+	if b.ID != "beta" || b.Loaded || b.Staged != "load" || b.Version != "0.2.0" || b.Source != "github:owner/repo@v0.2.0" {
+		t.Fatalf("staged install = %+v", b)
+	}
+
+	// An update stages the committed version over the loaded one.
+	state, _ := locks.Install("alpha")
+	state.Version = "0.3.0"
+	if err := locks.SetInstall("alpha", state); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(cfg.PluginLockFile); err != nil {
+		t.Fatal(err)
+	}
+	doc = getDoc()
+	a = doc.Installs[0]
+	if a.Staged != "load" || a.Version != "0.3.0" || a.LoadedVersion != "0.1.0" || !a.Loaded || !doc.RestartPending {
+		t.Fatalf("staged-update install = %+v (pending %v)", a, doc.RestartPending)
+	}
+
+	// Removing the record stages the unload of the still-loaded module; the
+	// boot-captured managed fact survives the removal.
+	locks.RemoveInstall("alpha")
+	if err := locks.Save(cfg.PluginLockFile); err != nil {
+		t.Fatal(err)
+	}
+	doc = getDoc()
+	a = doc.Installs[0]
+	if a.ID != "alpha" || a.Staged != "unload" || !a.Loaded || a.LoadedVersion != "0.1.0" || a.Version != "" || !doc.RestartPending {
+		t.Fatalf("staged-uninstall install = %+v (pending %v)", a, doc.RestartPending)
+	}
+	if !doc.Status.Modules[0].Managed {
+		t.Fatalf("managed must stay boot-captured after the record removal: %+v", doc.Status.Modules)
+	}
+
+	// A corrupt lock document is a named read failure, never a silent empty
+	// set; the loaded modules still render.
+	if err := os.WriteFile(cfg.PluginLockFile, []byte(`{"pins":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc = getDoc()
+	if !strings.Contains(doc.InstallsError, "plugin locks") || len(doc.Installs) != 0 || doc.RestartPending {
+		t.Fatalf("corrupt-lock document = %+v", doc)
+	}
+	if len(doc.Status.Modules) != 1 {
+		t.Fatalf("a lock read failure must not hide the loaded modules: %+v", doc.Status)
+	}
+
+	// A missing lock document is empty committed state, not an error.
+	if err := os.Remove(cfg.PluginLockFile); err != nil {
+		t.Fatal(err)
+	}
+	empty := handlePlugins(nil, cfg, nil, nil, nil)
+	rec := httptest.NewRecorder()
+	empty.ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+	var nilDoc pluginInstallDoc
+	if err := json.Unmarshal(rec.Body.Bytes(), &nilDoc); err != nil {
+		t.Fatal(err)
+	}
+	if nilDoc.InstallsError != "" || len(nilDoc.Installs) != 0 || nilDoc.RestartPending {
+		t.Fatalf("missing-lock document = %+v", nilDoc)
+	}
+
+	// A disabled platform opens no plugin document: even an unreadable lock
+	// path answers the off state with no installs and no read error (H3).
+	disabledCfg := pluginDirConfig(t)
+	disabledCfg.PluginLockFile = t.TempDir() // a directory: a real read would fail
+	mux := http.NewServeMux()
+	registerPluginAdminRoutes(mux, nil, disabledCfg, nil, nil, nil, nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disabled status GET = %d: %s", rec.Code, rec.Body.String())
+	}
+	var offDoc pluginInstallDoc
+	if err := json.Unmarshal(rec.Body.Bytes(), &offDoc); err != nil {
+		t.Fatal(err)
+	}
+	if offDoc.InstallsError != "" || len(offDoc.Installs) != 0 || offDoc.RestartPending {
+		t.Fatalf("disabled platform opened a plugin document: %+v", offDoc)
+	}
+}
+
+// TestAdminPluginsDocumentRulePackOrigins is the M7 status-document half: the
+// pack origins come from the live provider on every request (a reload
+// re-merges packs, so a boot-captured slice would go stale), and a nil
+// provider answers an empty array, never null.
+func TestAdminPluginsDocumentRulePackOrigins(t *testing.T) {
+	cfg := pluginDirConfig(t)
+	cfg.PluginsEnabled = true
+	origins := []config.RulePackOrigin{{File: "pack.yaml", Keys: []string{"model_rules"}}}
+	mux := http.NewServeMux()
+	registerPluginAdminRoutes(mux, nil, cfg, nil, nil, nil, func() []config.RulePackOrigin { return origins })
+	getPacks := func(m *http.ServeMux) []config.RulePackOrigin {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status GET = %d: %s", rec.Code, rec.Body.String())
+		}
+		var doc pluginInstallDoc
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Config.RulePacks
+	}
+	packs := getPacks(mux)
+	if len(packs) != 1 || packs[0].File != "pack.yaml" || !slices.Equal(packs[0].Keys, []string{"model_rules"}) {
+		t.Fatalf("rule_packs = %+v", packs)
+	}
+	// The provider is read per request: the next GET sees the re-merged set.
+	origins = append(origins, config.RulePackOrigin{File: "two.yaml", Keys: []string{"provider_aliases"}})
+	if packs = getPacks(mux); len(packs) != 2 {
+		t.Fatalf("a re-merge must be visible on the next request: %+v", packs)
+	}
+	// A nil provider answers an empty array, never null.
+	nilMux := http.NewServeMux()
+	registerPluginAdminRoutes(nilMux, nil, cfg, nil, nil, nil, nil)
+	if packs = getPacks(nilMux); packs == nil || len(packs) != 0 {
+		t.Fatalf("nil provider rule_packs = %+v, want an empty array", packs)
 	}
 }

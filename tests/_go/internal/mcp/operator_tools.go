@@ -1598,3 +1598,58 @@ func TestPurgeFilterTrimsNames(t *testing.T) {
 		t.Fatalf("purge with a blank filter = %v, want the empty-filter refusal", err)
 	}
 }
+
+// TestConfigGetCarriesRulePackOrigins is the M7 regression: config_get must
+// surface the rule packs merged into the effective values, and its note must
+// name the pack-key exclusion, so a model can tell why a patched pack-owned
+// key did not change (set_config skips those keys). The contract is read
+// through the JSON shape the tool emits.
+func TestConfigGetCarriesRulePackOrigins(t *testing.T) {
+	proxy := newFakeProxy(t)
+	proxy.json(http.MethodGet, configPath, `{"revision":"abc","values":{},"effective":{},"defaults":{},`+
+		`"fields":[],"restart_required":[],"writable":true,`+
+		`"rule_packs":[{"file":"pack.yaml","keys":["model_rules","provider_aliases"]}]}`)
+	service := newTestService(t, proxy, Limits{})
+	out, err := service.configGet(context.Background(), ConfigGetInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		RulePacks []config.RulePackOrigin `json:"rule_packs"`
+		Note      string                  `json:"note"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.RulePacks) != 1 || doc.RulePacks[0].File != "pack.yaml" ||
+		!slices.Equal(doc.RulePacks[0].Keys, []string{"model_rules", "provider_aliases"}) {
+		t.Fatalf("rule_packs must survive the decode: %+v", doc.RulePacks)
+	}
+	if !strings.Contains(doc.Note, "rule_packs") {
+		t.Fatalf("the note must name the pack-key exclusion: %q", doc.Note)
+	}
+	// A null or absent section normalizes to an empty list, never a typed nil:
+	// the emitted contract always carries an array.
+	proxy.json(http.MethodGet, configPath, `{"revision":"abc","values":{},"rule_packs":null}`)
+	out, err = service.configGet(context.Background(), ConfigGetInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var normalized struct {
+		RulePacks []config.RulePackOrigin `json:"rule_packs"`
+	}
+	if err := json.Unmarshal(raw, &normalized); err != nil {
+		t.Fatal(err)
+	}
+	if normalized.RulePacks == nil {
+		t.Fatalf("a null rule_packs section must normalize to an empty list: %s", raw)
+	}
+}

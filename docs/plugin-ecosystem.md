@@ -164,8 +164,11 @@ demo module, pins the core host mirror to the schema, and proves producer
 reproducibility. Core behavior is covered by `scripts/check.sh go test` against
 `internal/plugins`, `internal/plugincred` and `cmd/proxy`.
 
-Runtime diagnostics: `GET /admin/plugins` reports modules, descriptors, delivery
-and recoveries; the bootstrap carries the same document; `POST /admin/plugins`
+Runtime diagnostics: `GET /admin/plugins` reports modules (each with its
+boot-captured `managed` install fact), descriptors, delivery and recoveries,
+plus the committed install set (`installs`) with the server-authoritative
+`restart_pending` and the live rule-pack origins (`config.rule_packs`); the
+bootstrap carries the same document; `POST /admin/plugins`
 with `{"action":"verify"}` re-reads and verifies the committed files; host logs
 record capability denials, fetch refusals and guest failures.
 

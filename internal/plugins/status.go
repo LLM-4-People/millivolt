@@ -27,6 +27,13 @@ type ModuleStatus struct {
 	Failures     uint64              `json:"failures"`
 	Denials      uint64              `json:"denials"`
 	Metrics      []MetricObservation `json:"metrics,omitempty"`
+	// Managed is the boot-captured fact that this instance loaded from a
+	// committed install record (LoadDirWithPolicy marks it once, after boot
+	// adoption). It is never re-derived from the current lock document: a
+	// post-boot uninstall removes the record while the module keeps running,
+	// and only the boot fact can tell that staged unload apart from a legacy
+	// .wasm pair that never had a record (H4).
+	Managed bool `json:"managed"`
 }
 
 // MetricObservation is one bounded numeric observation a guest recorded
@@ -172,6 +179,7 @@ func (r *Runtime) Status() Status {
 			Failures:     inst.failures.Load(),
 			Denials:      inst.denials.Load(),
 			Metrics:      inst.metricSnapshot(),
+			Managed:      inst.managed,
 		})
 		if value := inst.lastOutput.Load(); value != nil {
 			doc := value.(*outputDocument).doc
@@ -201,6 +209,84 @@ func (i *instance) metricSnapshot() []MetricObservation {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out
+}
+
+// The staged vocabulary: what a process restart will do to one install.
+// stagedLoad covers a committed archive that is not loaded yet and a
+// committed version that differs from the loaded one (update/rollback);
+// stagedUnload covers a boot-managed module whose install record is gone.
+const (
+	stagedLoad   = "load"
+	stagedUnload = "unload"
+)
+
+// InstallStatus is one committed install projected against the boot-loaded
+// set, so the operator sees what a restart will change instead of inferring
+// it from a session receipt (H4). Version and Source come from the lock
+// record; LoadedVersion is the running module's version. Staged is "load",
+// "unload" or "" (settled).
+type InstallStatus struct {
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	Source        string `json:"source"`
+	Loaded        bool   `json:"loaded"`
+	LoadedVersion string `json:"loaded_version,omitempty"`
+	Staged        string `json:"staged"`
+}
+
+// InstallStatuses projects the committed install set (the lock document)
+// against the boot-loaded status: one entry per id in the union of recorded
+// installs and managed loaded modules, sorted by id, plus whether any entry
+// is staged. A recorded install whose archive is not loaded - or whose
+// committed version differs from the loaded one - stages a load; a managed
+// loaded module whose record is gone stages an unload. A legacy .wasm pair
+// or a lockless boot load carries Managed=false and never stages an unload:
+// without a boot record there is no committed state to remove. The caller
+// reads the lock document once per status request; a missing document is
+// empty committed state (LoadLocks), never an error.
+func InstallStatuses(status Status, locks *Locks) ([]InstallStatus, bool) {
+	loaded := make(map[string]ModuleStatus, len(status.Modules))
+	for _, m := range status.Modules {
+		loaded[m.ID] = m
+	}
+	ids := make(map[string]bool)
+	if locks != nil {
+		for id := range locks.Installs {
+			ids[id] = true
+		}
+	}
+	for id, m := range loaded {
+		if m.Managed {
+			ids[id] = true
+		}
+	}
+	out := make([]InstallStatus, 0, len(ids))
+	pending := false
+	for id := range ids {
+		entry := InstallStatus{ID: id}
+		state, recorded := locks.Install(id)
+		if recorded {
+			entry.Version = state.Version
+			entry.Source = state.Source
+		}
+		m, isLoaded := loaded[id]
+		entry.Loaded = isLoaded
+		if isLoaded {
+			entry.LoadedVersion = m.Version
+		}
+		switch {
+		case recorded && (!isLoaded || state.Version != m.Version):
+			entry.Staged = stagedLoad
+		case !recorded && isLoaded && m.Managed:
+			entry.Staged = stagedUnload
+		}
+		if entry.Staged != "" {
+			pending = true
+		}
+		out = append(out, entry)
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].ID < out[b].ID })
+	return out, pending
 }
 
 // VerifyReport is the result of re-reading plugin files without loading them.

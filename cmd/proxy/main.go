@@ -512,8 +512,11 @@ func main() {
 	// The plugin status view rides the bootstrap with the same document as
 	// GET /admin/plugins. A nil runtime answers the disabled, empty status,
 	// so the section is safe when plugins are off; the config half reads the
-	// boot snapshot because every plugin key is boot-bound.
-	agg.Plugins = func() any { return pluginStatusDocument(pluginRuntime, bootCfg, pluginDelivery, trust) }
+	// boot snapshot because every plugin key is boot-bound, while the pack
+	// origins read the LIVE merged snapshot (a reload re-merges packs).
+	agg.Plugins = func() any {
+		return pluginStatusDocument(pluginRuntime, bootCfg, pluginDelivery, trust, liveRulePackOrigins)
+	}
 	// Model canonicalization rules (config.CanonicalModel semantics) ride the
 	// bootstrap so the client mirror groups identically to the server fold;
 	// read live per request so a Settings save hot-applies on the next tick.
@@ -568,7 +571,7 @@ func main() {
 	// allowlisted GitHub fetcher; disabled, every mutation answers the one
 	// refusal and the status document still renders the off state (H3).
 	pluginSource := plugins.NewGitHubSource()
-	registerPluginAdminRoutes(mux, pluginRuntime, bootCfg, pluginDelivery, trust, pluginSource)
+	registerPluginAdminRoutes(mux, pluginRuntime, bootCfg, pluginDelivery, trust, pluginSource, liveRulePackOrigins)
 
 	mux.HandleFunc(string(mcp.RouteReload), reloadHandler())
 
@@ -933,6 +936,18 @@ func lastReloadDropped() []string {
 	return append([]string{}, reloadStatus.droppedKeys...)
 }
 
+// liveRulePackOrigins reads the merged live snapshot's rule-pack origins
+// under liveMu, the one read owner shared by the Settings write-back guard
+// and the plugin status document's three call sites. The snapshot is
+// immutable after publication (a reload swaps the pointer, never the
+// object), so the returned slice is safe to encode after the lock is
+// released. A reload re-merges packs, so a boot-only read would go stale.
+func liveRulePackOrigins() []config.RulePackOrigin {
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	return liveCfg.RulePackOrigins
+}
+
 // adminConfigHandler wires the /admin/config handler. Boot and the reload
 // status tests share this one constructor so the ReloadStatus wiring
 // cannot silently drift out of main.
@@ -958,16 +973,14 @@ func adminConfigHandler() *config.Handler {
 		Overrides: ov,
 		// RulePacks reports the live snapshot's pack origins so the Settings
 		// write-back guard keeps pack-contributed keys out of the persisted
-		// file. The snapshot is immutable after publication (reload swaps the
-		// pointer), so the origins slice is safe to read under liveMu and
-		// encode after it.
+		// file. The shared liveRulePackOrigins owner reads under liveMu; an
+		// empty set answers nil so serveGet keeps its empty-array default.
 		RulePacks: func() any {
-			liveMu.Lock()
-			defer liveMu.Unlock()
-			if len(liveCfg.RulePackOrigins) == 0 {
+			origins := liveRulePackOrigins()
+			if len(origins) == 0 {
 				return nil
 			}
-			return liveCfg.RulePackOrigins
+			return origins
 		},
 		// Settings POST holds Handler.mu then reloadMu (Serialize), so its
 		// read/validate/write/reload cannot interleave with a backup restore

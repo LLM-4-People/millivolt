@@ -87,12 +87,19 @@ function renderPluginSurface() {
 
 function renderPluginSummary() {
   const st = pluginDoc.status || {};
+  const cfg = pluginDoc.config || {};
   const modules = Array.isArray(st.modules) ? st.modules : [];
-  const state = st.enabled ? 'enabled' : 'disabled';
+  const packs = Array.isArray(cfg.rule_packs) ? cfg.rule_packs : [];
+  // The platform word is the boot switch (config.enabled), never module
+  // presence: an enabled platform with zero loaded modules - a fresh install
+  // or a pack-only deployment - is not "disabled" (F1/M7). The pack count
+  // renders beside the switch so merged rule packs are visible state.
+  const parts = [];
+  if (modules.length) parts.push(countPhrase(modules.length, 'module'));
+  parts.push(cfg.enabled ? 'enabled' : 'disabled');
+  if (packs.length) parts.push(countPhrase(packs.length, 'rule pack'));
   const sum = $('plugin-summary');
-  if (sum) setText(sum, modules.length
-    ? countPhrase(modules.length, 'module') + ' · ' + state
-    : state);
+  if (sum) setText(sum, parts.join(' · '));
   const note = $('plugin-note');
   if (note) setText(note, 'Plugins load at boot and run isolated per request. Configure paths, switches and trust in Settings, then restart to apply. Management actions stage changes for the next restart.');
 }

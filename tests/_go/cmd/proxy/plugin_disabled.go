@@ -176,7 +176,7 @@ func TestDisabledPluginAdminRoutesRefuseEveryMutation(t *testing.T) {
 	t.Cleanup(restore)
 	cfg := pluginHandlerConfig()
 	mux := http.NewServeMux()
-	registerPluginAdminRoutes(mux, nil, cfg, nil, nil, nil)
+	registerPluginAdminRoutes(mux, nil, cfg, nil, nil, nil, nil)
 
 	mutations := []struct{ method, target, body string }{
 		{http.MethodPost, "/admin/plugins", `{"action":"verify"}`},
@@ -259,7 +259,7 @@ func TestDisabledPluginMutationsRefuseFullOperatorToken(t *testing.T) {
 	cfg := pluginHandlerConfig()
 	gate := newOperatorGate(mcpEndpointToken, nil)
 	mux, handler := newOperatorMux(gate, cfg)
-	registerPluginAdminRoutes(mux, nil, cfg, nil, nil, nil)
+	registerPluginAdminRoutes(mux, nil, cfg, nil, nil, nil, nil)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
@@ -319,7 +319,7 @@ func TestDisabledPluginScopedCredentialRefused(t *testing.T) {
 	}
 	gate := newOperatorGateWithCredentials(mcpEndpointToken, docs.credentials, nil)
 	mux, handler := newOperatorMux(gate, cfg)
-	registerPluginAdminRoutes(mux, nil, cfg, nil, nil, nil)
+	registerPluginAdminRoutes(mux, nil, cfg, nil, nil, nil, nil)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
@@ -365,7 +365,7 @@ func TestEnabledPluginAdminRoutesUnchanged(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
 	mux := http.NewServeMux()
-	registerPluginAdminRoutes(mux, runtime, cfg, nil, nil, nil)
+	registerPluginAdminRoutes(mux, runtime, cfg, nil, nil, nil, nil)
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))

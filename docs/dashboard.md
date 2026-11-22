@@ -611,6 +611,10 @@ polite live region.
 
 The view has these surfaces:
 
+- **Summary.** The header readout renders the module count (when any are
+  loaded), the platform switch from `config.enabled` - never module presence,
+  so an enabled platform with zero loaded modules or a pack-only deployment
+  reads `enabled`, not `disabled` - and the merged rule-pack count.
 - **Module list.** Each loaded module shows its id, version, ABI, module file and
   license, capability chips, failure and denial counts with distinct tones, and
   its latest numeric observations. Empty state: "No plugin modules are loaded."

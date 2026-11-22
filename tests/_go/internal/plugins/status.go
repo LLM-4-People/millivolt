@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -556,5 +558,155 @@ func TestValidateGuestOutput(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestStatusManagedIsBootCaptured pins the H4 boot fact: an archive loaded
+// with a committed install record is managed, a legacy .wasm pair never is,
+// and the fact survives a post-boot record removal (uninstall). It is
+// captured at boot in LoadDirWithPolicy, never re-derived from the current
+// lock document, so a staged unload stays distinguishable from a boot-placed
+// module that never had a record.
+func TestStatusManagedIsBootCaptured(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
+	writeRuntimeArchive(t, dir, "managed", "0.1.0", fixtureModule(), []string{"log"}, "", nil)
+	writePlugin(t, dir, "legacy", fixtureModule(), []string{"log"})
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LoadDirWithPolicy(context.Background(), dir, nil, locks); err != nil {
+		t.Fatal(err)
+	}
+	// The projection is read through its JSON contract so the wire shape is
+	// what the test pins, not the Go field name.
+	managedOf := func() map[string]bool {
+		raw, err := json.Marshal(r.Status())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Modules []struct {
+				ID      string `json:"id"`
+				Managed bool   `json:"managed"`
+			} `json:"modules"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, m := range doc.Modules {
+			out[m.ID] = m.Managed
+		}
+		return out
+	}
+	managed := managedOf()
+	if !managed["managed"] || managed["legacy"] {
+		t.Fatalf("boot managed facts = %v, want the recorded archive managed and the .wasm pair not", managed)
+	}
+	// A post-boot uninstall removes the record; the running instance keeps
+	// its boot fact so the install projection can stage the unload.
+	locks.RemoveInstall("managed")
+	if err := locks.Save(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if managed = managedOf(); !managed["managed"] {
+		t.Fatalf("managed was re-derived from the current lock: %v", managed)
+	}
+}
+
+// TestInstallStatusesProjection is the H4 projection table: the committed
+// install set and the boot-loaded managed modules project onto one sorted
+// entry per id, with the staged fact and the server-authoritative pending
+// flag. A nil lock document is empty committed state, never a panic.
+func TestInstallStatusesProjection(t *testing.T) {
+	module := func(id, version string, managed bool) ModuleStatus {
+		return ModuleStatus{ID: id, Version: version, Managed: managed}
+	}
+	record := func(version string) InstallState {
+		return InstallState{Version: version, Source: "github:owner/repo@v" + version}
+	}
+	for _, tc := range []struct {
+		name     string
+		status   Status
+		installs map[string]InstallState
+		want     []InstallStatus
+		pending  bool
+	}{
+		{
+			name:   "empty set",
+			status: Status{Modules: []ModuleStatus{}},
+			want:   []InstallStatus{},
+		},
+		{
+			name:     "settled loaded install",
+			status:   Status{Modules: []ModuleStatus{module("alpha", "0.1.0", true)}},
+			installs: map[string]InstallState{"alpha": record("0.1.0")},
+			want: []InstallStatus{
+				{ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0", Loaded: true, LoadedVersion: "0.1.0"},
+			},
+		},
+		{
+			name:     "committed not loaded stages a load",
+			status:   Status{Modules: []ModuleStatus{}},
+			installs: map[string]InstallState{"beta": record("0.2.0")},
+			want: []InstallStatus{
+				{ID: "beta", Version: "0.2.0", Source: "github:owner/repo@v0.2.0", Staged: "load"},
+			},
+			pending: true,
+		},
+		{
+			name:     "version change stages the committed version over the loaded one",
+			status:   Status{Modules: []ModuleStatus{module("alpha", "0.1.0", true)}},
+			installs: map[string]InstallState{"alpha": record("0.3.0")},
+			want: []InstallStatus{
+				{ID: "alpha", Version: "0.3.0", Source: "github:owner/repo@v0.3.0", Loaded: true, LoadedVersion: "0.1.0", Staged: "load"},
+			},
+			pending: true,
+		},
+		{
+			name:   "removed record stages the unload of a managed module",
+			status: Status{Modules: []ModuleStatus{module("alpha", "0.1.0", true)}},
+			want: []InstallStatus{
+				{ID: "alpha", Loaded: true, LoadedVersion: "0.1.0", Staged: "unload"},
+			},
+			pending: true,
+		},
+		{
+			name:   "unmanaged loaded module without a record never stages an unload",
+			status: Status{Modules: []ModuleStatus{module("legacy", "0.1.0", false)}},
+			want:   []InstallStatus{},
+		},
+		{
+			name:     "entries sort by id across both sources",
+			status:   Status{Modules: []ModuleStatus{module("zeta", "0.1.0", true), module("alpha", "0.1.0", true)}},
+			installs: map[string]InstallState{"beta": record("0.2.0")},
+			want: []InstallStatus{
+				{ID: "alpha", Loaded: true, LoadedVersion: "0.1.0", Staged: "unload"},
+				{ID: "beta", Version: "0.2.0", Source: "github:owner/repo@v0.2.0", Staged: "load"},
+				{ID: "zeta", Loaded: true, LoadedVersion: "0.1.0", Staged: "unload"},
+			},
+			pending: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			locks := &Locks{Pins: map[string]string{}, Installs: tc.installs}
+			got, pending := InstallStatuses(tc.status, locks)
+			if pending != tc.pending {
+				t.Fatalf("pending = %v, want %v", pending, tc.pending)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("installs = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	// A nil lock document is empty committed state: only managed loaded
+	// modules project, and the result is always a non-nil slice.
+	got, pending := InstallStatuses(Status{Modules: []ModuleStatus{}}, nil)
+	if got == nil || len(got) != 0 || pending {
+		t.Fatalf("nil locks projection = %+v (pending %v), want an empty non-nil slice", got, pending)
 	}
 }

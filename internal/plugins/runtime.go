@@ -129,6 +129,11 @@ type instance struct {
 	shutdown api.Function
 	module   api.Module
 	archive  string
+	// managed is captured once at boot (LoadDirWithPolicy): the instance
+	// loaded from an archive with a committed install record. It never
+	// changes afterwards, so a post-boot uninstall stays distinguishable
+	// from a legacy .wasm pair that never had a record (H4).
+	managed bool
 
 	// callMu serializes every guest call on this instance: mv_init,
 	// mv_handle and mv_shutdown. wazero's call engine keeps per-instance
@@ -296,12 +301,17 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 		// the lock before load, after the full static boot policy including
 		// the duplicate-id refusal (H2). A .wasm pair (archive == "") carries
 		// no install record by design and skips adoption.
+		managed := false
 		if archive != "" {
 			if err := r.adoptVerifiedArchive(entry.name, manifest, digest, locks); err != nil {
 				return fmt.Errorf("plugin module %q: %w", entry.name, err)
 			}
+			// The boot-captured managed fact: after adoption a verified
+			// archive always has a record, but it is read from the lock, not
+			// assumed, and a .wasm pair never reaches this branch (H4).
+			_, managed = locks.Install(archiveID(archive))
 		}
-		if err := r.load(ctx, manifest, code, archive); err != nil {
+		if err := r.load(ctx, manifest, code, archive, managed); err != nil {
 			return fmt.Errorf("plugin module %q: %w", entry.name, err)
 		}
 	}
@@ -651,7 +661,8 @@ func guestStatus(status uint64) error {
 // load compiles and instantiates exactly the verified in-memory bytes. The
 // version floor is enforced here, the one choke point every boot load passes
 // (R1-20). The guest's start function runs exactly once before mv_init.
-func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byte, archive string) error {
+// managed is the boot-captured install-fact from LoadDirWithPolicy (H4).
+func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byte, archive string, managed bool) error {
 	if err := CheckMinMillivolt(manifest.MinMillivolt); err != nil {
 		return err
 	}
@@ -685,6 +696,7 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 		manifest: manifest,
 		module:   mod,
 		archive:  archive,
+		managed:  managed,
 		initFn:   exports["mv_init"],
 		handle:   exports["mv_handle"],
 		shutdown: exports["mv_shutdown"],

@@ -57,12 +57,12 @@ var pluginDisabledHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http
 // status document while the platform is off, so the dashboard can render the
 // off state; every other method is a mutation attempt and takes the one
 // uniform refusal.
-func pluginDisabledStatusHandler(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust) http.Handler {
+func pluginDisabledStatusHandler(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust, rulePacks func() []config.RulePackOrigin) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
-			writePluginsJSON(w, pluginStatusDocument(runtime, cfg, delivery, trust))
+			writePluginsJSON(w, pluginStatusDocument(runtime, cfg, delivery, trust, rulePacks))
 			return
 		}
 		pluginDisabledHandler.ServeHTTP(w, r)
@@ -74,10 +74,11 @@ func pluginDisabledStatusHandler(runtime *plugins.Runtime, cfg *config.Config, d
 // choose a branch. Enabled, the handlers are the boot-loaded runtime's
 // management surface. Disabled, GET /admin/plugins still answers the disabled
 // status document and every mutation pattern maps to pluginDisabledHandler
-// before requirePluginStorage or any body decode (H3).
-func registerPluginAdminRoutes(mux *http.ServeMux, runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust, source plugins.SourceFetcher) {
+// before requirePluginStorage or any body decode (H3). rulePacks reads the
+// live snapshot's pack origins for the status document (M7); nil omits them.
+func registerPluginAdminRoutes(mux *http.ServeMux, runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust, source plugins.SourceFetcher, rulePacks func() []config.RulePackOrigin) {
 	if cfg.PluginsEnabled {
-		mux.Handle("/admin/plugins", handlePlugins(runtime, cfg, delivery, trust))
+		mux.Handle("/admin/plugins", handlePlugins(runtime, cfg, delivery, trust, rulePacks))
 		mux.Handle("/admin/plugins/install", handlePluginInstall(cfg, trust, source))
 		mux.Handle("/admin/plugins/uninstall", handlePluginUninstall(cfg))
 		mux.Handle("/admin/plugins/updates/check", handlePluginUpdatesCheck(cfg, trust, source))
@@ -85,7 +86,7 @@ func registerPluginAdminRoutes(mux *http.ServeMux, runtime *plugins.Runtime, cfg
 		mux.Handle("/admin/plugins/rollback", handlePluginRollback(cfg, trust))
 		return
 	}
-	mux.Handle("/admin/plugins", pluginDisabledStatusHandler(runtime, cfg, delivery, trust))
+	mux.Handle("/admin/plugins", pluginDisabledStatusHandler(runtime, cfg, delivery, trust, rulePacks))
 	for _, pattern := range []string{
 		"/admin/plugins/install",
 		"/admin/plugins/uninstall",
@@ -126,11 +127,18 @@ type inboxInstallReport struct {
 }
 
 // pluginStatusDoc is the management view. It carries no credential material:
-// the credential file path is configuration, never a token.
+// the credential file path is configuration, never a token. Installs is the
+// committed install set projected against the boot-loaded modules, with the
+// server-authoritative restart-pending fact beside it (H4); InstallsError
+// names a real lock read/parse failure only - a missing lock document is
+// empty committed state, never an error.
 type pluginStatusDoc struct {
-	Status   plugins.Status        `json:"status"`
-	Config   pluginConfig          `json:"config"`
-	Delivery *pluginDeliveryStatus `json:"delivery,omitempty"`
+	Status         plugins.Status          `json:"status"`
+	Config         pluginConfig            `json:"config"`
+	Delivery       *pluginDeliveryStatus   `json:"delivery,omitempty"`
+	Installs       []plugins.InstallStatus `json:"installs"`
+	RestartPending bool                    `json:"restart_pending"`
+	InstallsError  string                  `json:"installs_error,omitempty"`
 }
 
 // pluginDeliveryStatus surfaces the async fan-out's bounded queue and its
@@ -146,10 +154,29 @@ type pluginDeliveryStatus struct {
 // the disabled, empty status; a nil delivery omits the delivery section. The
 // trust store is the boot-loaded policy the install and check handlers gate
 // on, so the document's availability facts come from the same owner.
-func pluginStatusDocument(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust) pluginStatusDoc {
+// rulePacks reads the LIVE merged snapshot's pack origins (a reload re-merges
+// packs, so a boot-only read would go stale); nil means no pack facts. The
+// committed install set is read once per request, and only while the platform
+// is enabled: a disabled platform opens no plugin document (H3).
+func pluginStatusDocument(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust, rulePacks func() []config.RulePackOrigin) pluginStatusDoc {
 	doc := pluginStatusDoc{
-		Status: runtime.Status(),
-		Config: pluginConfigFrom(cfg, trust),
+		Status:   runtime.Status(),
+		Config:   pluginConfigFrom(cfg, trust),
+		Installs: []plugins.InstallStatus{},
+	}
+	if rulePacks != nil {
+		doc.Config.RulePacks = rulePacks()
+	}
+	if doc.Config.RulePacks == nil {
+		doc.Config.RulePacks = []config.RulePackOrigin{}
+	}
+	if cfg.PluginsEnabled {
+		locks, err := plugins.LoadLocks(cfg.PluginLockFile)
+		if err != nil {
+			doc.InstallsError = err.Error()
+		} else {
+			doc.Installs, doc.RestartPending = plugins.InstallStatuses(doc.Status, locks)
+		}
 	}
 	if delivery != nil {
 		doc.Delivery = &pluginDeliveryStatus{
@@ -172,6 +199,11 @@ type pluginConfig struct {
 	LockFile        string `json:"lock_file"`
 	InboxDir        string `json:"inbox_dir"`
 	Downloads       bool   `json:"downloads_enabled"`
+	// RulePacks are the live merged snapshot's pack origins: which packs
+	// contributed which keys. The summary renders the platform switch and
+	// the pack count from these facts, so a pack-only deployment (enabled,
+	// zero modules) never reads as "disabled" (M7).
+	RulePacks []config.RulePackOrigin `json:"rule_packs"`
 }
 
 // handlePlugins serves GET /admin/plugins and POST /admin/plugins with
@@ -182,13 +214,13 @@ type pluginConfig struct {
 // WASM module. The registration gate installs this handler only while the
 // platform is enabled; the disabled branch answers the status document and
 // refuses every mutation uniformly (H3).
-func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust) http.Handler {
+func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust, rulePacks func() []config.RulePackOrigin) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		switch r.Method {
 		case http.MethodGet:
-			writePluginsJSON(w, pluginStatusDocument(runtime, cfg, delivery, trust))
+			writePluginsJSON(w, pluginStatusDocument(runtime, cfg, delivery, trust, rulePacks))
 		case http.MethodPost:
 			r.Body = http.MaxBytesReader(w, r.Body, pluginActionBodyCap)
 			var request struct {

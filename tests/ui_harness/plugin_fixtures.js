@@ -9,11 +9,20 @@
 const neutralModule = (id, over = {}) => ({
   id, version: '1.0.0', abi: 'v1', module: id + '.mvplugin', license: 'MIT',
   capabilities: ['log', 'emit_metric'], failures: 0, denials: 0, metrics: [],
+  managed: true,
+  ...over,
+});
+
+// neutralInstall is one committed install entry in the server's InstallStatus
+// shape: committed-not-loaded by default, staging a load.
+const neutralInstall = (id, over = {}) => ({
+  id, version: '1.1.0', source: 'github:owner/repo@v1.1.0',
+  loaded: false, loaded_version: '', staged: 'load',
   ...over,
 });
 
 // pluginDocFixture is the management document (GET /admin/plugins and the
-// bootstrap Plugins section): status + config + delivery.
+// bootstrap Plugins section): status + config + committed installs + delivery.
 const pluginDocFixture = (over = {}) => ({
   status: {
     enabled: true,
@@ -25,8 +34,11 @@ const pluginDocFixture = (over = {}) => ({
   config: {
     enabled: true, dir: '/plugins', credentials_file: '', trust_file: '/trust.json',
     trust_configured: true, lock_file: '/locks.json', inbox_dir: '/inbox', downloads_enabled: true,
+    rule_packs: [],
     ...(over.config || {}),
   },
+  installs: over.installs || [],
+  restart_pending: over.restart_pending === true,
   delivery: { queue_capacity: 256, dropped: 0, ...(over.delivery || {}) },
 });
 
@@ -102,4 +114,4 @@ async function pluginControlsReady(H, state = {}) {
 // postsTo reads the recorded POSTs for one route out of the stub's request log.
 const postsTo = (state, route) => state.requests.filter(r => r.route === route && r.method === 'POST');
 
-module.exports = { neutralModule, pluginDocFixture, installPluginStub, pluginPage, pluginControlsReady, postsTo };
+module.exports = { neutralModule, neutralInstall, pluginDocFixture, installPluginStub, pluginPage, pluginControlsReady, postsTo };

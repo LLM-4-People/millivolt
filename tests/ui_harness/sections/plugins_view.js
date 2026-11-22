@@ -186,15 +186,38 @@ module.exports = async function pluginsView(H) {
     }
   }
 
-  // ---- empty and disabled states ----
+  // ---- empty and disabled states: the summary reads the platform switch
+  // (config.enabled), never module presence (F1/M7). An enabled platform with
+  // zero loaded modules - a fresh install or a pack-only deployment - is not
+  // "disabled". ----
   {
     const { sw, sd } = await pluginPage(H, { doc: pluginDocFixture({ status: { enabled: false, modules: [], descriptors: [] } }) });
     sw.setDashView('plugins');
     await settleUntil(() => sd.getElementById('plugin-summary').textContent.length > 0);
-    check('an empty disabled plugin set says so honestly',
-      sd.getElementById('plugin-summary').textContent === 'disabled' &&
+    check('an enabled platform with zero loaded modules says enabled, not disabled',
+      sd.getElementById('plugin-summary').textContent === 'enabled' &&
       sd.getElementById('plugin-modules').textContent.includes('No plugin modules are loaded') &&
       sd.getElementById('plugin-descriptors').textContent.includes('No plugin panels'));
+    sw.close();
+  }
+  {
+    const { sw, sd } = await pluginPage(H, { doc: pluginDocFixture({ config: { enabled: false }, status: { enabled: false, modules: [], descriptors: [] } }) });
+    sw.setDashView('plugins');
+    await settleUntil(() => sd.getElementById('plugin-summary').textContent.length > 0);
+    check('a disabled platform says disabled',
+      sd.getElementById('plugin-summary').textContent === 'disabled' &&
+      sd.getElementById('plugin-modules').textContent.includes('No plugin modules are loaded'));
+    sw.close();
+  }
+  {
+    const { sw, sd } = await pluginPage(H, { doc: pluginDocFixture({
+      status: { enabled: false, modules: [], descriptors: [] },
+      config: { rule_packs: [{ file: 'pack.yaml', keys: ['model_rules'] }, { file: 'two.yaml', keys: ['provider_aliases'] }] },
+    }) });
+    sw.setDashView('plugins');
+    await settleUntil(() => sd.getElementById('plugin-summary').textContent.length > 0);
+    check('a pack-only deployment renders the switch and the pack count',
+      sd.getElementById('plugin-summary').textContent === 'enabled · 2 rule packs');
     sw.close();
   }
 
