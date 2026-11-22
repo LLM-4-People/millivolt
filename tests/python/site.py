@@ -466,7 +466,8 @@ def docs_shell_layout_errors(site: Path) -> list[str]:
     Reference tables wrap cells when the article inherits the marketing
     measure. The docs frame is wider than the marketing shell, every docs
     header and footer shares it, and the article has no cap of its own. Prose
-    keeps its 70ch measure, so the extra width goes to tables and code.
+    fills the same column as tables and code; a fixed ch measure on a docs
+    text selector would pin the prose short of that column again.
     """
     name = referenced_shell(site, "site", "css")
     if not name:
@@ -494,6 +495,20 @@ def docs_shell_layout_errors(site: Path) -> list[str]:
         errors.append("the docs header and footer use a different width than the docs shell")
     if not re.search(r"--docs-width:\s*min\(var\(--docs-max\),\s*calc\(100% - 48px\)\)", css):
         errors.append("the docs frame width is not derived from --docs-max with the standard gutter")
+    # Prose shares the article column with tables and code. A fixed ch
+    # max-width on a docs text selector recreates the empty desktop gutter
+    # beside the prose, so the rendered width contract is guarded here too.
+    prose_selector = re.compile(
+        r"\.doc-content\s*(?:>\s*)?(?:p|li|blockquote|h1|h2)\b"
+        r"|\.doc-content\b[^{}]*\.plate-note\b")
+    stripped = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    for cap in re.finditer(r"max-width:\s*([^;}]*\dch\b[^;}]*)", stripped):
+        head = stripped[:cap.start()]
+        opener = head.rfind("{")
+        selector = head[head.rfind("}", 0, opener) + 1:opener]
+        if any(prose_selector.search(piece) for piece in selector.split(",")):
+            errors.append(f"docs prose caps its width at {cap.group(1).strip()} "
+                          f"({selector.strip()}); prose fills the docs column")
     return errors
 
 

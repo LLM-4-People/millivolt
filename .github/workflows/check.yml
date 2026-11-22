@@ -246,7 +246,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-playwright-
       - name: Install development dependencies
-        # Python Playwright only. `scripts/check.sh browser`, its three Python
+        # Python Playwright only. `scripts/check.sh browser`, its Python
         # harnesses, and `scripts/dev.sh up` (a Go build) never invoke Node or
         # npm, so there is no `npm ci` and no setup-node in this job.
         run: |

@@ -185,6 +185,9 @@ case "$mode" in
     (( $# == 3 )) && [ "$2" = --target ] || die "$usage"
     need python3
     # -B leaves no bytecode in the source tree; -O proves guards stay enabled.
+    # The docs-site module owns its disposable static build and ephemeral
+    # loopback server, so it runs without the dev instance.
+    python3 -B -O -m tests.browser_docs_site
     python3 -B -O -m tests.python.browser
     python3 -B -O -m tests.browser_check --target "$3"
     python3 -B -O -m tests.explorer_check --target "$3"

@@ -112,6 +112,7 @@ python3 -B -O -m tests.python.repository
 python3 -B -O -m tests.python.backup_db
 python3 -B -O -m tests.python.release
 python3 -B -O -m tests.python.browser
+python3 -B -O -m tests.browser_docs_site
 scripts/check.sh browser --target http://127.0.0.1:8081
 python3 -B -O -m tests.explorer_check --target http://127.0.0.1:8081 --docs-history /tmp/millivolt-docs-images
 scripts/check.sh container --image sha256:YOUR_LOCAL_IMAGE_ID
@@ -119,7 +120,9 @@ scripts/check.sh container --image sha256:YOUR_LOCAL_IMAGE_ID
 
 Browser commands require installed Playwright/Chromium and a verified private
 instance owned by `scripts/dev.sh`; they never start or restart it. Port 8080
-is rejected. Documentation-history capture additionally requires a validated
+is rejected. The docs-site width module is the one exception: it builds and
+serves the static site itself on an ephemeral loopback port and needs no dev
+instance. Documentation-history capture additionally requires a validated
 sanitized copy and public example configuration before opening dashboard data.
 It cannot submit inference or operator mutations. Container checks own only
 their disposable local image/container/volume fixtures.
