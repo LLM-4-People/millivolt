@@ -237,6 +237,39 @@ func TestAdminPluginsDocumentTrustConfigured(t *testing.T) {
 	}
 }
 
+// TestAdminPluginsDocumentInboxCap pins V-FN2: the management document
+// delivers the inbox scan's bulk bound from the one server constant
+// (maxInboxEntries), so the install dialog copy reads a server fact instead
+// of a hand-copied literal that drifts when the cap changes. The disabled
+// status document carries the same fact: one builder answers both arms.
+func TestAdminPluginsDocumentInboxCap(t *testing.T) {
+	getCap := func(h http.Handler) int {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("document status = %d: %s", rec.Code, rec.Body.String())
+		}
+		var doc struct {
+			Config struct {
+				InboxCap int `json:"inbox_cap"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Config.InboxCap
+	}
+	if got := getCap(handlePlugins(nil, pluginHandlerConfig(), nil, nil, nil)); got != maxInboxEntries {
+		t.Fatalf("enabled-arm inbox_cap = %d, want the scan gate constant %d", got, maxInboxEntries)
+	}
+	mux := http.NewServeMux()
+	registerPluginAdminRoutes(mux, nil, pluginHandlerConfig(), nil, nil, nil, nil)
+	if got := getCap(mux); got != maxInboxEntries {
+		t.Fatalf("disabled-arm inbox_cap = %d, want the scan gate constant %d", got, maxInboxEntries)
+	}
+}
+
 // TestAdminPluginsVerifyRefusesDisabledPlatform is the RB3 second arm, now
 // owned by the H3 registration gate: with plugins disabled every mutation
 // pattern - verify included - maps to the one pluginDisabledHandler, so the

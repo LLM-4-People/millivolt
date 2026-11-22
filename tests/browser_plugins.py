@@ -29,7 +29,7 @@ PLUGIN_DOC = {
     'config': {
         'enabled': True, 'dir': '/plugins', 'credentials_file': '',
         'trust_file': '/trust.json', 'trust_configured': True,
-        'lock_file': '/locks.json', 'inbox_dir': '/inbox',
+        'lock_file': '/locks.json', 'inbox_dir': '/inbox', 'inbox_cap': 16,
         'downloads_enabled': True, 'rule_packs': [],
     },
     'installs': [], 'restart_pending': False,

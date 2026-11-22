@@ -535,17 +535,22 @@ async function pluginInstallSource() {
   }, { route: '/admin/plugins/install', valid: pluginInstallValid, fail: 'could not install the plugin' });
 }
 
-// pluginInbox installs the inbox packages: a consequential bulk action (up to
-// maxInboxEntries packages at once), so it confirms through the shared operator
-// dialog naming the configured directory, like every other plugin mutation
-// that stages code. The count is not known without a dry run; the directory
-// and the cap are the honest pre-action facts.
+// pluginInbox installs the inbox packages: a consequential bulk action, so it
+// confirms through the shared operator dialog naming the configured directory,
+// like every plugin mutation that stages code. The count is not known without
+// a dry run; the directory and the server's inbox_cap fact (the same
+// maxInboxEntries owner the scan gate enforces, V-FN2) are the honest
+// pre-action facts. An absent or malformed cap omits the count clause instead
+// of inventing a number.
 async function pluginInbox() {
-  const inboxDir = String((pluginDoc && pluginDoc.config && pluginDoc.config.inbox_dir) || '');
+  const cfg = (pluginDoc && pluginDoc.config) || {};
+  const inboxDir = String(cfg.inbox_dir || '');
+  const cap = isCount(cfg.inbox_cap) && cfg.inbox_cap > 0 ? cfg.inbox_cap : 0;
   const ok = await ocConfirm({
     title: 'Install from inbox',
     body: 'Install the .mvplugin packages in ' + (inboxDir || 'the configured inbox directory') +
-      '? Up to 16 packages can be staged at once, and they load after a process restart.',
+      '? ' + (cap ? 'Up to ' + fmt(cap) + ' packages can be staged at once, and they load' : 'They load') +
+      ' after a process restart.',
     confirm: 'Install',
     home: '#view-plugins',
   });

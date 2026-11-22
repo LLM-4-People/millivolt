@@ -198,7 +198,12 @@ type pluginConfig struct {
 	TrustConfigured bool   `json:"trust_configured"`
 	LockFile        string `json:"lock_file"`
 	InboxDir        string `json:"inbox_dir"`
-	Downloads       bool   `json:"downloads_enabled"`
+	// InboxCap is the inbox scan's bulk bound (maxInboxEntries), delivered as
+	// a read-only server fact so the install dialog copy reads the same owner
+	// the scan gate enforces (V-FN2). It is an internal constant, not a
+	// tunable config key.
+	InboxCap  int  `json:"inbox_cap"`
+	Downloads bool `json:"downloads_enabled"`
 	// RulePacks are the live merged snapshot's pack origins: which packs
 	// contributed which keys. The summary renders the platform switch and
 	// the pack count from these facts, so a pack-only deployment (enabled,
@@ -598,6 +603,7 @@ func pluginConfigFrom(cfg *config.Config, trust *plugins.Trust) pluginConfig {
 		TrustConfigured: trust.Configured(),
 		LockFile:        cfg.PluginLockFile,
 		InboxDir:        cfg.PluginInboxDir,
+		InboxCap:        maxInboxEntries,
 		Downloads:       cfg.PluginDownloadsEnabled,
 	}
 }

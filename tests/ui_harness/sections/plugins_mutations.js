@@ -69,6 +69,26 @@ module.exports = async function pluginsMutations(H) {
     sw.close();
   }
 
+  // ---- the bulk cap is the server's inbox_cap fact, never a hand copy
+  // (V-FN2). The default fixture keeps the server's 16, so the copy row above
+  // pins the shipped value; these rows prove the copy follows the document:
+  // a cap of 7 reads 7, and a malformed cap omits the count clause instead of
+  // inventing a number. ----
+  {
+    for (const row of [{ cap: 7, present: true }, { cap: 0, present: false }]) {
+      const state = { doc: pluginDocFixture({ config: { inbox_cap: row.cap } }) };
+      const { sw, sd } = await pluginControlsReady(H, state);
+      sd.querySelector('[data-operator="plugin-inbox"]').click();
+      const asked = await settleUntil(() => !!sd.getElementById('oc-confirm-dialog'));
+      const body = asked ? sd.querySelector('#oc-confirm-dialog .oc-confirm-body').textContent : '';
+      check('the inbox dialog bulk cap follows the server document (cap ' + row.cap + ')',
+        asked && (row.present
+          ? body.includes('Up to ' + row.cap + ' packages can be staged at once')
+          : !body.includes('Up to') && body.includes('They load after a process restart.')));
+      sw.close();
+    }
+  }
+
   // ---- receipt tone is the outcome: clean ok, failed err, never success green ----
   {
     let inboxReport = { scanned: 1, installed: [installReport], failed: [], restart_required: false };

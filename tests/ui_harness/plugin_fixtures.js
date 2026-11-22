@@ -33,7 +33,8 @@ const pluginDocFixture = (over = {}) => ({
   },
   config: {
     enabled: true, dir: '/plugins', credentials_file: '', trust_file: '/trust.json',
-    trust_configured: true, lock_file: '/locks.json', inbox_dir: '/inbox', downloads_enabled: true,
+    trust_configured: true, lock_file: '/locks.json', inbox_dir: '/inbox', inbox_cap: 16,
+    downloads_enabled: true,
     rule_packs: [],
     ...(over.config || {}),
   },
