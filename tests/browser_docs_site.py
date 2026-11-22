@@ -38,10 +38,22 @@ class SiteHandler(SimpleHTTPRequestHandler):
         pass
 
 
+async def bounded_evaluate(page, expression):
+    """One page evaluation under the shared ready budget.
+
+    Playwright's evaluate carries no timeout parameter, so the wait bounds
+    it explicitly (the budget is Playwright milliseconds; wait_for takes
+    seconds). A stalled font promise or measurement fails the run at the
+    budget instead of hanging it.
+    """
+    return await asyncio.wait_for(page.evaluate(expression),
+                                  timeout=READY_TIMEOUT / 1000)
+
+
 async def measure(page):
     """One prose/heading/table width reading after the fonts settle."""
-    await page.evaluate("async () => { await document.fonts.ready; }")
-    return await page.evaluate("""() => {
+    await bounded_evaluate(page, "async () => { await document.fonts.ready; }")
+    return await bounded_evaluate(page, """() => {
         const width = (selector) => {
             const el = document.querySelector(selector);
             if (!el) throw new Error('missing docs element: ' + selector);

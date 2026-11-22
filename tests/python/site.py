@@ -25,8 +25,8 @@ from scripts.build_site import (DEFAULT_BASE_URL, README_ANCHORS, build_site,
 from scripts.site_media import IMAGE_SUFFIXES, SITE_IMAGE_EXCLUDES, image_size
 from scripts.perf_docs import check as performance_drift_errors
 from tests.repository_check import markdown_anchors
-from tests.support import (PALETTE_OWNER, ROOT, SITE_STYLESHEET, root_custom_properties,
-                           site_palette_errors, token_drift_errors)
+from tests.support import (PALETTE_OWNER, ROOT, SITE_STYLESHEET, _css_blocks,
+                           root_custom_properties, site_palette_errors, token_drift_errors)
 
 BRAND_COPIES = {
     "assets/mark.svg": "internal/web/static/favicon.svg",
@@ -498,17 +498,54 @@ def docs_shell_layout_errors(site: Path) -> list[str]:
     # Prose shares the article column with tables and code. A fixed ch
     # max-width on a docs text selector recreates the empty desktop gutter
     # beside the prose, so the rendered width contract is guarded here too.
+    # CSS property names and units are case-insensitive (70CH binds like
+    # 70ch); class names are not, so only the declaration scan folds case.
     prose_selector = re.compile(
         r"\.doc-content\s*(?:>\s*)?(?:p|li|blockquote|h1|h2)\b"
         r"|\.doc-content\b[^{}]*\.plate-note\b")
-    stripped = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
-    for cap in re.finditer(r"max-width:\s*([^;}]*\dch\b[^;}]*)", stripped):
-        head = stripped[:cap.start()]
-        opener = head.rfind("{")
-        selector = head[head.rfind("}", 0, opener) + 1:opener]
-        if any(prose_selector.search(piece) for piece in selector.split(",")):
-            errors.append(f"docs prose caps its width at {cap.group(1).strip()} "
-                          f"({selector.strip()}); prose fills the docs column")
+    cap_value = re.compile(r"max-width:\s*([^;}]*\dch\b[^;}]*)", re.IGNORECASE)
+    for _media, selector, body in _css_blocks(css):
+        for cap in cap_value.finditer(body):
+            if any(prose_selector.search(piece) for piece in selector.split(",")):
+                errors.append(f"docs prose caps its width at {cap.group(1).strip()} "
+                              f"({selector}); prose fills the docs column")
+    return errors
+
+
+def docs_prose_cap_case_errors() -> list[str]:
+    """The cap detector reads CSS, where property names and units are
+    case-insensitive: 70CH binds exactly like 70ch. Each spelling goes
+    through the real layout gate on a fixture stylesheet, so a
+    case-sensitive detector reddens here instead of shipping a cap the
+    gate cannot see. Class names stay case-sensitive in HTML, so an
+    upper-case class is a different selector and its cap is not prose's.
+    """
+    cases = (
+        (".doc-content > p { max-width: 70ch; }",
+         "docs prose caps its width at 70ch (.doc-content > p); prose fills the docs column"),
+        (".doc-content > p { max-width: 70CH; }",
+         "docs prose caps its width at 70CH (.doc-content > p); prose fills the docs column"),
+        (".doc-content > p { max-width: 70Ch; }",
+         "docs prose caps its width at 70Ch (.doc-content > p); prose fills the docs column"),
+        (".doc-content > p { MAX-WIDTH: 70CH; }",
+         "docs prose caps its width at 70CH (.doc-content > p); prose fills the docs column"),
+        (".DOC-CONTENT > p { max-width: 70ch; }", ""),
+    )
+    errors = []
+    with tempfile.TemporaryDirectory(prefix="millivolt-prose-cap-") as temp:
+        site = Path(temp) / "site"
+        (site / "assets").mkdir(parents=True)
+        name = "site.0000000000.css"
+        (site / "index.html").write_text(
+            f'<link rel="stylesheet" href="assets/{name}">', encoding="utf-8")
+        for rule, expected in cases:
+            (site / "assets" / name).write_text(rule, encoding="utf-8")
+            found = [error for error in docs_shell_layout_errors(site)
+                     if error.startswith("docs prose caps its width")]
+            want = [expected] if expected else []
+            if found != want:
+                errors.append(f"docs prose cap case {rule!r}: gate reported {found!r}, "
+                              f"want {want!r}")
     return errors
 
 
@@ -915,6 +952,7 @@ def check_site(site: Path, *, base_url: str = DEFAULT_BASE_URL) -> list[str]:
     errors.extend(theme_asset_errors(site))
     errors.extend(docs_manifest_errors(site, base_url))
     errors.extend(docs_shell_layout_errors(site))
+    errors.extend(docs_prose_cap_case_errors())
 
     site_css_path = ROOT / SITE_STYLESHEET
     if not site_css_path.exists():
