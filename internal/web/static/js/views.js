@@ -14,9 +14,10 @@ const DASH_VIEW_STORAGE_KEY = 'dash.view';
 let currentDashView = DASH_VIEWS[0];
 
 // applyDashView is the one writer of the strip and panel state: aria-selected
-// and the roving tabindex on the tabs, hidden on the panels, and the persisted
-// choice. It is idempotent so the tab press, the navigation callback and the
-// boot seed can all call it without fighting.
+// and the roving tabindex on the tabs, hidden on the panels. It is idempotent
+// so the tab press, the navigation callback and the boot seed can all call it
+// without fighting. Applying never persists: a hash-driven apply (a deep link,
+// back/forward) must not overwrite the operator's saved default (F13).
 function applyDashView(view) {
   if (!DASH_VIEWS.includes(view)) view = DASH_VIEWS[0];
   currentDashView = view;
@@ -31,30 +32,40 @@ function applyDashView(view) {
     const panel = $('view-' + v);
     if (panel) panel.hidden = !on;
   }
+}
+
+// rememberDashView is the one persistence writer: only the operator's tab
+// press and the empty-hash boot seed call it, so the stored default is the
+// operator's choice, never a routed hash's side effect (F13).
+function rememberDashView(view) {
   storage.set(DASH_VIEW_STORAGE_KEY, view);
 }
 
-// setDashView is the operator's tab press: apply immediately, then write the
-// hash so the URL carries the view for deep links and back/forward. The
-// navigation callback re-applies the same view idempotently.
+// setDashView is the operator's tab press: apply immediately, persist the
+// choice, then write the hash so the URL carries the view for deep links and
+// back/forward. The navigation callback re-applies the same view idempotently.
 function setDashView(view) {
   if (!DASH_VIEWS.includes(view) || view === currentDashView) return;
   applyDashView(view);
+  rememberDashView(view);
   const st = explorerState();
   navigateTo(buildExplorerHash(st.filters, st.activeDim, view));
 }
 
 // syncDashView is the navigation callback's view half: the routed hash is the
 // truth, so a present marker selects its view and an absent one is the default.
-// live.js calls it from onNavigate beside the explorer scope handling.
+// live.js calls it from onNavigate beside the explorer scope handling. It
+// applies without persisting: a deep link or back/forward never rewrites the
+// operator's saved default (F13).
 function syncDashView() {
   applyDashView(explorerState().view || DASH_VIEWS[0]);
 }
 
 // bootDashView resolves the first paint. A hash with a view marker or any scope
-// is authoritative (a scoped deep link without a marker is the default view).
-// Only a truly empty hash is a fresh root load, which the persisted choice
-// seeds - writing the marker so the URL and history reflect the restored view.
+// is authoritative (a scoped deep link without a marker is the default view)
+// and applies without persisting. Only a truly empty hash is a fresh root
+// load, which the persisted choice seeds - remembering the resolved view and
+// writing the marker so the URL and history reflect the restored view.
 function bootDashView() {
   const st = explorerState();
   if (st.view) { applyDashView(st.view); return; }
@@ -62,6 +73,7 @@ function bootDashView() {
   const saved = storage.get(DASH_VIEW_STORAGE_KEY);
   const view = DASH_VIEWS.includes(saved) ? saved : DASH_VIEWS[0];
   applyDashView(view);
+  rememberDashView(view);
   if (view !== DASH_VIEWS[0]) navigateTo(buildExplorerHash(st.filters, st.activeDim, view));
 }
 

@@ -5,7 +5,7 @@
 const { pluginPage, pluginDocFixture, neutralModule } = require('../plugin_fixtures');
 
 module.exports = async function pluginsView(H) {
-  const { check, settleUntil, sleep } = H;
+  const { check, settleUntil, sleep, assembleHTML, dashboardDOM, loaded, pageOptions } = H;
 
   // ---- ARIA + structure: a real tablist inside <main> ----
   {
@@ -93,6 +93,49 @@ module.exports = async function pluginsView(H) {
     await settleUntil(() => sw.location.hash.includes('view/plugins'));
     check('a fresh root load restores the persisted plugins view into the hash',
       sw.eval('currentDashView') === 'plugins' && sw.location.hash.includes('view/plugins'));
+    sw.close();
+  }
+
+  // ---- apply never persists (F13): a deep link selects the view without
+  // overwriting the operator's saved default; only the tab press and the
+  // empty-hash boot seed write storage. ----
+  {
+    const { sw } = await pluginPage(H);
+    sw.localStorage.setItem('dash.view', 'plugins');
+    sw.location.hash = '#/provider/p.example';
+    sw.syncDashView();
+    check('a scoped deep link applies traffic without rewriting the saved plugins default',
+      sw.eval('currentDashView') === 'traffic' && sw.localStorage.getItem('dash.view') === 'plugins');
+    sw.localStorage.setItem('dash.view', 'traffic');
+    sw.location.hash = '#/view/plugins';
+    sw.syncDashView();
+    check('a view deep link applies plugins without persisting over a different saved default',
+      sw.eval('currentDashView') === 'plugins' && sw.localStorage.getItem('dash.view') === 'traffic');
+    sw.setDashView('traffic');
+    await settleUntil(() => sw.eval('currentDashView') === 'traffic');
+    check('the operator tab press persists the choice', sw.localStorage.getItem('dash.view') === 'traffic');
+    sw.close();
+  }
+  {
+    // A boot with a view marker is a hash-driven apply: it never persists.
+    const dom = dashboardDOM(assembleHTML(), { ...pageOptions,
+      url: 'http://127.0.0.1:8081/#/view/plugins',
+      beforeParse(win) {
+        pageOptions.beforeParse(win);
+        win.localStorage.setItem('dash.view', 'traffic');
+      } });
+    await loaded(dom);
+    const sw = dom.window;
+    await settleUntil(() => sw.eval('currentDashView') === 'plugins');
+    check('booting a view deep link applies it without persisting over the saved default',
+      sw.eval('currentDashView') === 'plugins' && sw.localStorage.getItem('dash.view') === 'traffic');
+    sw.close();
+  }
+  {
+    // The empty-hash boot seed remembers the resolved view, default included.
+    const { sw } = await pluginPage(H);
+    check('a fresh root load seeds storage with the resolved default view',
+      sw.localStorage.getItem('dash.view') === 'traffic');
     sw.close();
   }
 
