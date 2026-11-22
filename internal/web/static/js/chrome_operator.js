@@ -169,11 +169,13 @@ async function operatorErrorBody(r, fallback) {
 
 // operatorFailureText is the one refusal-wording owner: the server's own
 // answer when the body carried it, otherwise the caller's action context
-// prepended to the transport reason, so the operator learns what was not
-// changed as well as why.
+// prepended to the reason, so the operator learns what was not changed as
+// well as why. A reason that already is the action context (a malformed
+// report throws the caller's own fail text) is said once, never doubled.
 function operatorFailureText(err, fail) {
   const message = String((err && err.message) || fail);
-  return err && err.operatorBody ? message : fail + ' - ' + message;
+  if (err && err.operatorBody) return message;
+  return message === fail ? message : fail + ' - ' + message;
 }
 
 // operatorJsonBody is the fetch-and-parse owner for operator JSON calls

@@ -1,10 +1,11 @@
 // Plugins refusal receipts (H5): every refused mutation replaces the previous
 // receipt on #plugin-status, the pane's one live region. Server refusals
-// (400/403/404/500) show the server's own text, a cancelled 401 prompt shows
-// the 401 answer without a retry, a transport failure names the action and
-// the browser's reason, and a failed resync after a successful write replaces
-// the success receipt. No refusal may reach the shared toast or the console
-// banner as a second live region.
+// (400/403/404/500) show the server's own text, a malformed 2xx report says
+// the action context once, a cancelled 401 prompt shows the 401 answer
+// without a retry, a transport failure names the action and the browser's
+// reason, and a failed resync after a successful write replaces the success
+// receipt. No refusal may reach the shared toast or the console banner as a
+// second live region.
 const { pluginControlsReady, postsTo } = require('../plugin_fixtures');
 
 // spyToast records every shared-toast call so a scenario can prove the
@@ -86,6 +87,36 @@ module.exports = async function pluginsReceipts(H) {
         status(sd).textContent === 'could not install the plugin - Failed to fetch' &&
         status(sd).dataset.tone === 'err');
     } finally { sw.close(); }
+  }
+
+  // ---- a malformed report refusal says the action context once (A2-N1):
+  // a 2xx report that fails the shape gate without an error field throws the
+  // caller's own context, so the one wording owner must not prepend it to
+  // itself. A distinct message keeps the context prefix; a marked server
+  // answer keeps its own wording. ----
+  {
+    let pinReport = { pinned: ['example-plugin.mvplugin'] };
+    const state = { reports: { '/admin/plugins': body => body.action === 'verify'
+      ? { ok: true, modules: [] } : pinReport } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-operator="plugin-pin"]').click();
+      await settleUntil(() => status(sd).dataset.tone === 'err');
+      check('a malformed pin report refusal says the action context exactly once',
+        status(sd).textContent === 'could not pin the plugins');
+      pinReport = { pinned: ['example-plugin.mvplugin'], error: 'the pin list is stale' };
+      sd.querySelector('[data-operator="plugin-pin"]').click();
+      await settleUntil(() => status(sd).textContent.includes('the pin list is stale'));
+      check('a shape refusal with a distinct message keeps the context prefix',
+        status(sd).textContent === 'could not pin the plugins - the pin list is stale');
+      state.fail = { route: '/admin/plugins', status: 400, error: 'pin file is not configured' };
+      sd.querySelector('[data-operator="plugin-pin"]').click();
+      await settleUntil(() => status(sd).textContent.includes('pin file is not configured'));
+      check('a refusal with distinct server text keeps the server wording alone',
+        status(sd).textContent === 'pin file is not configured' && status(sd).dataset.tone === 'err');
+    } finally { sw.ocConfirm = originalConfirm; sw.close(); }
   }
 
   // ---- a long server message renders complete on the receipt line ----
