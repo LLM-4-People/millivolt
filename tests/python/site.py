@@ -498,10 +498,11 @@ def docs_shell_layout_errors(site: Path) -> list[str]:
     # Prose shares the article column with tables and code. A fixed ch
     # max-width on a docs text selector recreates the empty desktop gutter
     # beside the prose, so the rendered width contract is guarded here too.
-    # CSS property names and units are case-insensitive (70CH binds like
-    # 70ch); class names are not, so only the declaration scan folds case.
+    # CSS property names, units and HTML type selectors are case-insensitive
+    # (70CH binds like 70ch, > P like > p); class names are not, so case
+    # folds only in the declaration scan and the type alternation.
     prose_selector = re.compile(
-        r"\.doc-content\s*(?:>\s*)?(?:p|li|blockquote|h1|h2)\b"
+        r"\.doc-content\s*(?:>\s*)?(?i:p|li|blockquote|h1|h2)\b"
         r"|\.doc-content\b[^{}]*\.plate-note\b")
     cap_value = re.compile(r"max-width:\s*([^;}]*\dch\b[^;}]*)", re.IGNORECASE)
     for _media, selector, body in _css_blocks(css):
@@ -514,8 +515,9 @@ def docs_shell_layout_errors(site: Path) -> list[str]:
 
 def docs_prose_cap_case_errors() -> list[str]:
     """The cap detector reads CSS, where property names and units are
-    case-insensitive: 70CH binds exactly like 70ch. Each spelling goes
-    through the real layout gate on a fixture stylesheet, so a
+    case-insensitive: 70CH binds exactly like 70ch. HTML type selectors
+    fold case too: .doc-content > P binds exactly like > p. Each spelling
+    goes through the real layout gate on a fixture stylesheet, so a
     case-sensitive detector reddens here instead of shipping a cap the
     gate cannot see. Class names stay case-sensitive in HTML, so an
     upper-case class is a different selector and its cap is not prose's.
@@ -529,6 +531,16 @@ def docs_prose_cap_case_errors() -> list[str]:
          "docs prose caps its width at 70Ch (.doc-content > p); prose fills the docs column"),
         (".doc-content > p { MAX-WIDTH: 70CH; }",
          "docs prose caps its width at 70CH (.doc-content > p); prose fills the docs column"),
+        (".doc-content > P { max-width: 70ch; }",
+         "docs prose caps its width at 70ch (.doc-content > P); prose fills the docs column"),
+        (".doc-content > LI { max-width: 70ch; }",
+         "docs prose caps its width at 70ch (.doc-content > LI); prose fills the docs column"),
+        (".doc-content > BLOCKQUOTE { max-width: 70ch; }",
+         "docs prose caps its width at 70ch (.doc-content > BLOCKQUOTE); prose fills the docs column"),
+        (".doc-content > H1 { max-width: 70ch; }",
+         "docs prose caps its width at 70ch (.doc-content > H1); prose fills the docs column"),
+        (".doc-content > H2 { max-width: 70ch; }",
+         "docs prose caps its width at 70ch (.doc-content > H2); prose fills the docs column"),
         (".DOC-CONTENT > p { max-width: 70ch; }", ""),
     )
     errors = []
