@@ -260,10 +260,12 @@ tests; accepted false positives record their rationale in the alert instead of
 being hidden by a broad path exclusion. The current categories and their
 trust-boundary evidence:
 
-- Operator-only read-only SQL (`internal/storage/query_admin.go`). The query
-  console sits behind the operator gate, accepts one SELECT, and enforces
-  execution time, row, column and result-byte limits. The operator is already
-  trusted with the database, so this is not an unauthenticated SQL surface.
+- Operator-only read-only SQL (`internal/storage/query_admin.go`,
+  `internal/storage/query_pragma.go`). The query console sits behind the
+  operator gate, accepts one SELECT or one allowlisted read-only PRAGMA, and
+  enforces execution time, row, column and result-byte limits. The operator
+  is already trusted with the database, so this is not an unauthenticated SQL
+  surface.
 - JSON, SSE and gzip response writers. The operator surfaces behind the gate
   encode the proxy's own output, and framing and compression state are bounded
   by the response-size guard. Two writers are intentionally reachable without

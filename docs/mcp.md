@@ -132,7 +132,7 @@ by `internal/mcp/tools_docs.go`.
 | `docs_list` | local | Every published documentation page in navigation order, with its path, title, description, public URL, Markdown URL and section count. Starts the docs flow; local only. |
 | `docs_search` | local | Ranked section search across titles, headings and body text, with path, anchor, heading context and a snippet. Every query word must match; the result reports its total and truncation. Local only. |
 | `docs_read` | local | One page by path, or one anchored section by heading id. Full-page Markdown is capped at 256 KiB with an explicit marker. This is the canonical explanation of millivolt's routes, configuration, protocol and operator behavior. Local only. |
-| `query` | `read:records` | One bounded `SELECT`, clamped on both rows and encoded size, truncating with an explicit marker. The only tool that can express a time range. `request_debug` is denied: capture bodies are audit-class and read only through `audit_capture_get`. |
+| `query` | `read:records` | One bounded `SELECT` or allowlisted read-only `PRAGMA`, clamped on both rows and encoded size, truncating with an explicit marker. The only tool that can express a time range. PRAGMA assignments, side-effecting and unknown pragmas are refused by the server allowlist. `request_debug` is denied: capture bodies are audit-class and read only through `audit_capture_get`. |
 | `values` | `read:metrics`, `read:records` | The distinct values one dimension has in durable history, most frequent first, so a filter value is discovered rather than guessed. |
 | `explore` | `read:metrics` | Faceted breakdown over all matching history by one dimension, with at most 24 groups. No time window. The `key` facet is a records-class elevation: it needs `read:records` and is refused at call time without it. |
 | `chart` | `read:metrics` | Server-authoritative time series, at most 31 clock-aligned buckets. Cannot group. |
@@ -509,7 +509,7 @@ shape actually returns, not a flat per-route label:
 | Capability | Data class | What it grants |
 | --- | --- | --- |
 | `read:metrics` | aggregates | counts, cost, tokens, percentiles, the time series, the storage and `model_canon` probes, and every explorer facet except `key`. No record rows and no identity fields. |
-| `read:records` | record rows | the durable log and ad-hoc `SELECT` over the record tables, including `key_hash` and `client_ip`, and the explorer `key` facet. Not capture bodies. |
+| `read:records` | record rows | the durable log and ad-hoc `SELECT` over the record tables, including `key_hash` and `client_ip`, the explorer `key` facet, and allowlisted read-only `PRAGMA` metadata reads. Not capture bodies. |
 | `read:audit` | capture bodies | the stored request/response documents through `audit_capture_get`, and the capture session state. |
 | `read:config` | configuration | the live configuration document. |
 | `control:pause` | operator controls | pause holds, provider limits and quota gates. |

@@ -20,10 +20,10 @@ import (
 // string depending on the column's declared type).
 type rows []map[string]any
 
-// querySQL runs one bounded SELECT through the proxy's read-only SQL reader and
-// materializes every row. It serves the paths that need the whole result (the
-// describe schema probe, a capture page, the values fold); the query tool
-// streams through queryRows instead.
+// querySQL runs one bounded statement (SELECT or read-only PRAGMA) through
+// the proxy's read-only SQL reader and materializes every row. It serves the
+// paths that need the whole result (the describe schema probe, a capture
+// page, the values fold); the query tool streams through queryRows instead.
 func (c *Client) querySQL(ctx context.Context, statement string) (rows, error) {
 	values, err := queryValues(statement)
 	if err != nil {
@@ -36,10 +36,10 @@ func (c *Client) querySQL(ctx context.Context, statement string) (rows, error) {
 	return out, nil
 }
 
-// QueryValues validates one SELECT-style statement and renders the
-// /metrics/query query string. It is the one owner of the q parameter, shared
-// by the MCP tools and the operator command; the proxy remains the authority
-// on what runs.
+// QueryValues validates one SELECT or read-only PRAGMA statement and renders
+// the /metrics/query query string. It is the one owner of the q parameter,
+// shared by the MCP tools and the operator command; the proxy remains the
+// authority on what runs.
 func QueryValues(statement string) (url.Values, error) {
 	return queryValues(statement)
 }
@@ -54,7 +54,7 @@ func queryValues(statement string) (url.Values, error) {
 	return values, nil
 }
 
-// queryPage is one streamed SELECT result. Rows holds only the prefix this
+// queryPage is one streamed query result. Rows holds only the prefix this
 // server keeps; Total is every element the proxy produced, including rows
 // decoded only to be counted.
 type queryPage struct {
@@ -64,9 +64,10 @@ type queryPage struct {
 	ByteTruncated bool
 }
 
-// queryRows runs one bounded SELECT and decodes the proxy's bare JSON array
-// element by element, so the full result is never materialized. It owns the
-// row cap and the encoded-size cap that used to run over a decoded slice:
+// queryRows runs one bounded SELECT or read-only PRAGMA and decodes the
+// proxy's bare JSON array element by element, so the full result is never
+// materialized. It owns the row cap and the encoded-size cap that used to
+// run over a decoded slice:
 //
 //   - Rows keeps the source-order prefix inside rowLimit while the exact
 //     json.Marshal length of each row fits byteBudget.
@@ -197,19 +198,21 @@ func decodeQueryRows(status int, body io.Reader, rowLimit, byteBudget int) (quer
 	return page, nil
 }
 
-// validateSelect mirrors the proxy's own server-side gate (SELECT-prefixed, no
-// statement terminator) so an obvious mistake is a clear message here instead
-// of a round trip. The proxy remains the authority, including its keyword
-// denials; this is a fast local pre-check, never a second boundary.
+// validateSelect mirrors the proxy's own server-side gate at its coarsest
+// level (SELECT- or PRAGMA-prefixed, no statement terminator) so an obvious
+// mistake is a clear message here instead of a round trip. The proxy remains
+// the authority, including its keyword denials and its read-only PRAGMA
+// allowlist; this is a fast local pre-check, never a second boundary.
 func validateSelect(statement string) error {
 	trimmed := strings.TrimSpace(statement)
+	up := strings.ToUpper(trimmed)
 	switch {
 	case trimmed == "":
 		return fmt.Errorf("query is required")
-	case !strings.HasPrefix(strings.ToUpper(trimmed), "SELECT"):
-		return fmt.Errorf("only a single SELECT statement is allowed; the proxy rejects anything else")
+	case !strings.HasPrefix(up, "SELECT") && !strings.HasPrefix(up, "PRAGMA"):
+		return fmt.Errorf("only a single SELECT or allowlisted read-only PRAGMA statement is allowed; the proxy rejects anything else")
 	case strings.Contains(trimmed, ";"):
-		return fmt.Errorf("only a single SELECT statement is allowed; remove the ';'")
+		return fmt.Errorf("only a single SELECT or PRAGMA statement is allowed; remove the ';'")
 	}
 	return nil
 }

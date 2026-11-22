@@ -9,9 +9,9 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/config"
 )
 
-// QueryInput is a single bounded SELECT.
+// QueryInput is a single bounded SELECT or read-only PRAGMA.
 type QueryInput struct {
-	SQL string `json:"sql" jsonschema:"one SELECT statement; the proxy rejects anything else, any ';', ATTACH/DETACH/PRAGMA/LOAD_EXTENSION, and request_debug (capture bodies are audit-class, read via audit_capture_get)"`
+	SQL string `json:"sql" jsonschema:"one SELECT or allowlisted read-only PRAGMA statement; the proxy rejects anything else, any ';', ATTACH/DETACH/LOAD_EXTENSION, the PRAGMA word inside a SELECT, mutating or unknown pragmas, and request_debug (capture bodies are audit-class, read via audit_capture_get)"`
 	// MaxRows caps the returned rows client-side. 0 uses this server's default.
 	MaxRows int `json:"max_rows,omitempty" jsonschema:"optional row cap; the result is truncated with an explicit marker, never silently"`
 }
@@ -30,10 +30,10 @@ type QueryOutput struct {
 const queryAdvice = "narrow the SELECT (fewer columns, a WHERE range, or a GROUP BY aggregate) and re-run; " +
 	"this tool has no cursor, so paging is done in SQL with keyset pagination"
 
-// Query runs one bounded SELECT and truncates client-side with an explicit
-// marker. The proxy's own row and byte limits still apply (413); this limit is
-// the volume a model can read. An explicit max_rows wins over the configured
-// default, up to config.MCPQueryMaxRowsMax.
+// Query runs one bounded SELECT or read-only PRAGMA and truncates client-side
+// with an explicit marker. The proxy's own row and byte limits still apply
+// (413); this limit is the volume a model can read. An explicit max_rows wins
+// over the configured default, up to config.MCPQueryMaxRowsMax.
 func (s *Service) query(ctx context.Context, in QueryInput) (*QueryOutput, error) {
 	limit, err := resolveLimit("max_rows", in.MaxRows, s.limits.QueryMaxRows, 1, config.MCPQueryMaxRowsMax)
 	if err != nil {

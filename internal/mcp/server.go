@@ -157,9 +157,9 @@ func (s *Service) Register(server *sdk.Server) {
 
 	addTool(server, s.scopes, &sdk.Tool{
 		Name:        "query",
-		Title:       "Run a SQL SELECT",
-		Description: "Run ONE bounded SELECT against the durable database and return the rows. Must start with SELECT, contain no ';', and name no ATTACH/DETACH/PRAGMA/LOAD_EXTENSION. This is the ONLY tool that can express a time range: use WHERE started_at >= strftime('%s','now')*1000 - 3600000 for the last hour, because unixnow() does not exist in this build. There is no cursor, so page in SQL with keyset pagination (WHERE (started_at, id) < (?, ?)) instead of OFFSET. Rows are clamped on BOTH volume and encoded size, with an explicit marker naming what was withheld, so a wide SELECT * is clamped long before the row cap. Returns 503 when durable storage is disabled. It reads the record tables the dashboard reads, but request_debug is denied: captured request/response bodies are audit-class and are read only through audit_capture_get.",
-		Annotations: readOnly("Run a SQL SELECT"),
+		Title:       "Run a SQL SELECT or read-only PRAGMA",
+		Description: "Run ONE bounded SELECT or allowlisted read-only PRAGMA against the durable database and return the rows. A SELECT must start with SELECT, contain no ';', and name no ATTACH/DETACH/PRAGMA/LOAD_EXTENSION. A PRAGMA must match the server's read-only allowlist in the form PRAGMA name or PRAGMA name(argument); assignments, side-effecting and unknown pragmas are refused. This is the ONLY tool that can express a time range: use WHERE started_at >= strftime('%s','now')*1000 - 3600000 for the last hour, because unixnow() does not exist in this build. There is no cursor, so page in SQL with keyset pagination (WHERE (started_at, id) < (?, ?)) instead of OFFSET. Rows are clamped on BOTH volume and encoded size, with an explicit marker naming what was withheld, so a wide SELECT * is clamped long before the row cap. Returns 503 when durable storage is disabled. It reads the record tables the dashboard reads, but request_debug is denied: captured request/response bodies are audit-class and are read only through audit_capture_get.",
+		Annotations: readOnly("Run a SQL SELECT or read-only PRAGMA"),
 	}, s.query)
 
 	addTool(server, s.scopes, &sdk.Tool{

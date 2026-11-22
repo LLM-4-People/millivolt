@@ -49,7 +49,7 @@ both.
 | `POST /admin/plugins/update` | `{"id"}` fetches, verifies and commits one newer release; the previous archive is retained as `.prev` for rollback. An optional `source` overrides the recorded reference. Downgrades require `allow_downgrade:true`; added capabilities require `confirm_capability_change:true` (removed capabilities are reported but do not block). Requires enabled downloads and a configured trust store, and consults the managed install record: boot adopts a verified boot-placed archive into the lock (source `boot`), while a legacy `.wasm` pair without a record is refused as not installed. |
 | `POST /admin/plugins/rollback` | `{"id"}` restores the retained `.prev` archive after full verification of both archives; the rolled-from archive becomes the new `.prev`, so the action stays reversible. A tampered active archive refuses the rollback, and a module with no previous archive or no managed install record is refused honestly. |
 | `GET /metrics/export` | Download all or exactly filtered finalized records as a gzip artifact named `millivolt-logs-<timestamp>.json.gz`; gunzip it for the JSON array. `status_code=0` and `debug=0` mean "no constraint" on that dimension. A debug capture rides as a sibling `debug_capture` member only for a row that has a stored sidecar, so debug bodies appear only while durable storage is live; a ring-only export never carries them, and debug bodies stay sensitive either way. |
-| `GET /metrics/query?q=` | Restricted SELECT with timeout/output limits; 503 when durable storage is disabled. Not a hostile-query sandbox. |
+| `GET /metrics/query?q=` | Restricted SELECT or allowlisted read-only PRAGMA with timeout/output limits; 503 when durable storage is disabled. Not a hostile-query sandbox. |
 | `GET /metrics/bootstrap` | Dashboard state and full/incremental recent-record snapshot. The optional `plugins_rev` query key echoes the plugin document's `revision` (64 lowercase hex; malformed or repeated answers 400, the feed/since cursor trust rule): on a match the `plugins` section omits only `status.descriptors` and the browser merges its retained descriptors by reference; an absent or stale echo answers the full document. Every other section stays per tick, and the embedded first-paint seed always carries the full plugin document. |
 | `GET /metrics/live/stream` | Replayable finalized SSE feed plus ephemeral pending lifecycle/reset events. |
 | `GET /metrics/agg/chart`, `/explorer`, `/log` | Scoped history chart, faceted explorer, and durable log paging. The Requests-card `s=` selector accepts an exact code or a live in-flight class on all three, but only the explorer folds pending rows: the chart answers a live class with `400 invalid scope` (its buckets are finalized-only, so an accepted class could only read as "no traffic"), and the log keeps its standing empty page so the archive pager does not stop. |
@@ -1106,14 +1106,16 @@ another ring copy, aggregate or TTFT sort; any ring content transition rebuilds.
 ### Operator recipes
 
 The gated query route (`GET /metrics/query?q=`, above) and the [MCP](mcp.md)
-`query` tool both take exactly one `SELECT` with no statement separator, and
-results are bounded by `storage_query_max_rows` and
-`storage_query_max_bytes`; an over-budget result is an error on the route, so
-keep wide scans behind a `started_at` window or a `LIMIT`.
+`query` tool both take exactly one `SELECT` or one allowlisted read-only
+`PRAGMA`, with no statement separator, and results are bounded by
+`storage_query_max_rows` and `storage_query_max_bytes`; an over-budget result
+is an error on the route, so keep wide scans behind a `started_at` window or a
+`LIMIT`. The gate is shared: every caller of the route gets the same surface.
 
-The statement gate also denies the read-only capabilities SQLite exposes
-outside ordinary tables and columns: `ATTACH`, `DETACH`, `PRAGMA`, `LOAD_EXTENSION`, the `sqlite_dbpage` and `dbstat`
-table-valued functions, the whole result-bearing `pragma_*` family and the `readfile`/`writefile`
+A `SELECT` is denied the read-only capabilities SQLite exposes outside
+ordinary tables and columns: `ATTACH`, `DETACH`, the `PRAGMA` word,
+`LOAD_EXTENSION`, the `sqlite_dbpage` and `dbstat` table-valued functions, the
+whole result-bearing `pragma_*` family and the `readfile`/`writefile`
 functions. Those would read raw pages, page statistics or the absolute
 database path, which is not part of this console's surface. It also denies
 `request_debug`: captured request/response bodies are audit-class, and the one
@@ -1121,10 +1123,27 @@ body path is the capture endpoint (`GET /admin/debug/capture`) or the MCP
 `audit_capture_get` tool, not ad-hoc SQL. The record tables, including the
 `requests.debug` flag column, stay readable.
 
-The denial is lexical over the raw query text, string literals included, so a
+A `PRAGMA` is accepted only from the read-only allowlist in
+[query_pragma.go](../internal/storage/query_pragma.go), in the strict form
+`PRAGMA name` or `PRAGMA name(argument)` with one bare identifier or
+single-quoted literal argument, case-insensitive and with no schema qualifier.
+The allowlist covers the schema reads (`table_info`, `index_list`, ...), the
+no-arg metadata row sets (`compile_options`, `pragma_list`, ...) and the
+single-value reads (`journal_mode`, `user_version`, ...).
+
+Assignment forms are refused in both spellings - `journal_mode = WAL` and
+`journal_mode(WAL)` are the same write - as are side-effecting or expensive
+pragmas (`wal_checkpoint`, `optimize`, `shrink_memory`, `incremental_vacuum`,
+the integrity checks), `database_list` (it discloses the absolute database
+path) and unknown pragmas, which SQLite would otherwise silently ignore.
+Every refusal is an explicit 400.
+
+Both arms are lexical over the raw query text, string literals included, so a
 keyword spelled inside a literal is refused too: `SELECT 'attach' AS x` and
 `SELECT 'pragma_table_info'` both fail. A name only has to contain the bare
-word at an ASCII boundary; `attachment` and `attach_x` pass.
+word at an ASCII boundary; `attachment` and `attach_x` pass. The PRAGMA
+grammar is anchored and ASCII-only: trailing text, `;`, `--` and `/*`
+anywhere - including inside an argument literal - refuse the statement.
 
 The driver executes a multi-statement string wholesale, returning the rows
 of the last statement, so both rules are load-bearing: without the `;`

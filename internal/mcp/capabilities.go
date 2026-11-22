@@ -314,7 +314,7 @@ func buildToolRoutes() map[string][]RouteCall {
 		"docs_search": {},
 		"docs_read":   {},
 		"query": {
-			{http.MethodGet, RouteQuery, ""}, // queryRows: the streamed SELECT
+			{http.MethodGet, RouteQuery, ""}, // queryRows: the streamed SELECT or PRAGMA
 		},
 		"chart": {
 			{http.MethodGet, RouteChart, ""},

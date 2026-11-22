@@ -436,19 +436,27 @@ that the writer's near-term tick retries, and `Store.Close` makes the final
 attempt after the read pool is closed, without failing the committed deletion.
 
 The restricted SQL console (`GET /metrics/query` and the MCP `query` tool) is
-gated in `validateQuery`: one `SELECT`, no `;`, no
+gated in `validateQuery`, a prefix dispatcher with two arms. The SELECT arm
+(`validateSelectStatement`) accepts one `SELECT`, no `;`, no
 `ATTACH`/`DETACH`/`PRAGMA`/`LOAD_EXTENSION` word, and no
-`sqlite_dbpage`/`dbstat`/`pragma_*`/`readfile`/`writefile`.
+`sqlite_dbpage`/`dbstat`/`pragma_*`/`readfile`/`writefile`. The PRAGMA arm
+(`validatePragmaStatement`, `internal/storage/query_pragma.go`) accepts only
+the allowlisted read-only pragmas in the strict `PRAGMA name` /
+`PRAGMA name(argument)` form; assignments, side-effecting and unknown pragmas
+and `database_list` are refused. Both arms share the one bounded `queryScan`
+on the read pool, and the surface is identical for every caller.
 
 The scan is lexical over the raw text, string literals included, and the read
 pool's `mode=ro` pins only the main database; SQLite still opens an `ATTACH`ed
 file writable.
 
-Follow-up gap: the pinned modernc.org/sqlite v1.61.0 exposes an authorizer per
+Follow-up gap: the installed modernc.org/sqlite v1.62.0 exposes an authorizer per
 physical connection (`AuthorizerRegisterer`, installed through
 `RegisterConnectionHook`) and a `_defensive=1` DSN mode, and this build wires
 in neither. An authorizer policy at read-pool open plus defensive mode would
-turn the keyword list into defense in depth instead of the only owner.
+turn the keyword list into defense in depth instead of the only owner. The
+PRAGMA allowlist stays the owner even then: the authorizer's `SQLITE_PRAGMA`
+callback cannot distinguish the read form from the assignment form.
 
 Operator backup and restore stage database-sized work as private files.
 `backup.EncodeFile` streams the packed snapshot, encoded archive and
@@ -571,9 +579,10 @@ provider/client/key/conversation/status equalities into SQLite before
 decoding; model filters are always Go-owned.
 
 The Go scope matcher remains authoritative for canonical models, status
-classes, errors, tools, time buckets and live-only classes. Ad-hoc SELECT
-results are encoded once during the bounded scan and the endpoint writes that
-array directly; row/byte cap failure still precedes every response byte.
+classes, errors, tools, time buckets and live-only classes. Ad-hoc query
+results (SELECT and allowlisted PRAGMA alike) are encoded once during the
+bounded scan and the endpoint writes that array directly; row/byte cap
+failure still precedes every response byte.
 
 Explorer uses dictionary IDs, scoped predicates and bitsets. The projection
 also owns two derived tables keyed by its immutable build: the interned
