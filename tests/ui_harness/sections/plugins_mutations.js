@@ -266,6 +266,38 @@ module.exports = async function pluginsMutations(H) {
     sw.close();
   }
 
+  // ---- a refused update keeps the allowance armed for retry (N1): the reset
+  // owner fires only on a confirmed report, so a refusal never consumes the
+  // grant. ----
+  {
+    const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' };
+    const state = {
+      reports: {
+        '/admin/plugins/updates/check': { candidates: [candidate] },
+        '/admin/plugins/update': { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', restart_required: true },
+      },
+    };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    sd.querySelector('[data-focus-key="check-example-plugin"]').click();
+    await settleUntil(() => sd.querySelector('[data-operator="plugin-update"]'));
+    const allow = sd.getElementById('plugin-allow-cap');
+    allow.checked = true;
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      state.fail = { route: '/admin/plugins/update', status: 400, error: 'signature refused' };
+      sd.querySelector('[data-operator="plugin-update"]').click();
+      await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('signature refused'));
+      check('a refused update keeps the allowance armed for retry',
+        allow.checked === true && sd.getElementById('plugin-status').dataset.tone === 'err');
+      state.fail = null;
+      sd.querySelector('[data-operator="plugin-update"]').click();
+      await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Updated example-plugin'));
+      check('the retry succeeds and consumes the allowance', allow.checked === false);
+    } finally { sw.ocConfirm = originalConfirm; }
+    sw.close();
+  }
+
   // ---- global verify and pin act on the whole directory ----
   {
     const state = { reports: { '/admin/plugins': body => body.action === 'verify'

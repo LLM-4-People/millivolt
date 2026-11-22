@@ -313,6 +313,36 @@ module.exports = async function pluginsView(H) {
     sw.close();
   }
 
+  // ---- the disabled reason survives the busy cycle (N1): the reason is a
+  // config fact, busy-independent, so a mutation in flight never flickers the
+  // explanation off and on. ----
+  {
+    let release;
+    const hold = new Promise(r => { release = r; });
+    const state = { hold, doc: pluginDocFixture({ config: { downloads_enabled: false } }),
+      reports: { '/admin/plugins': { ok: true, modules: [] } } };
+    const { sw, sd } = await pluginPage(H, state);
+    sw.setDashView('plugins');
+    await settleUntil(() => sd.getElementById('plugin-summary').textContent.length > 0);
+    const checkBtn = sd.querySelector('[data-operator="plugin-check"]');
+    const reason = 'unavailable: set plugin_downloads_enabled';
+    check('the config-disabled check names its reason before the mutation',
+      checkBtn.disabled && checkBtn.title === reason);
+    const hintId = checkBtn.getAttribute('aria-describedby');
+    sd.querySelector('[data-operator="plugin-verify"]').click();
+    await settleUntil(() => sw.eval('operatorState.plugins.busy') === true);
+    const hint = sd.getElementById(hintId);
+    check('the disabled reason survives the busy cycle',
+      checkBtn.disabled && checkBtn.title === reason && !!hint && hint.textContent === reason &&
+      sd.getElementById('view-plugins').getAttribute('aria-busy') === 'true');
+    release();
+    await settleUntil(() => sw.eval('operatorState.plugins.busy') === false);
+    check('the reason is still named once the mutation settles',
+      checkBtn.disabled && checkBtn.title === reason &&
+      sd.getElementById(hintId).textContent === reason);
+    sw.close();
+  }
+
   // ---- pre-document state (F18a): before the first status document lands the
   // pane says plugin status unavailable instead of staying silently blank, and
   // every management control stays disabled - Verify must not be alone-enabled
