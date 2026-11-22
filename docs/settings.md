@@ -813,7 +813,7 @@ Query timeout · `duration`
 
 Default `10s` · Accepted > 0s · Restart required
 
-Bounds dashboard SELECT queries. Must be > 0. Open and AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.
+Bounds dashboard SELECT and allowlisted read-only PRAGMA queries. Must be > 0. Open and AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.
 
 #### `storage_query_max_bytes`
 

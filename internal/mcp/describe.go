@@ -27,7 +27,8 @@ func sortedSet(names map[string]bool) []string {
 // sets and the server's own result limits.
 type DescribeOutput struct {
 	// Schema is the live SQLite schema exactly as the running database holds
-	// it, read through the same bounded SELECT reader every query uses.
+	// it, read through the same bounded SELECT and read-only PRAGMA reader
+	// every query uses.
 	Schema []SchemaObject `json:"schema" jsonschema:"live sqlite_schema contents for the running database"`
 	// Storage reports whether durable storage is on. With it off, query,
 	// captures and the durable log page cannot work.

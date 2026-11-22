@@ -733,8 +733,8 @@ storage_batch_cap: 256
 #   type: duration · range > 0s · default 500ms
 storage_flush_interval: 500ms
 
-# Bounds dashboard SELECT queries. Must be > 0. Open and AggAPI bind at start (restart
-# required); pause/throttle persist reads the live snapshot.
+# Bounds dashboard SELECT and allowlisted read-only PRAGMA queries. Must be > 0. Open and
+# AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.
 # Hot-reload: NO (restart required).
 #   type: duration · range > 0s · default 10s
 storage_query_timeout: 10s

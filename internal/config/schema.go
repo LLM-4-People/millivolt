@@ -411,7 +411,7 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 			Help: "Partial-batch flush cadence. Must be > 0 (a zero ticker panics). Readiness convicts a wedged writer after one interval plus a progress window of four intervals clamped to 30s..2m. Restart required.",
 			Kind: KindDuration, HotReload: false},
 		{Key: "storage_query_timeout", Category: "storage", Label: "Query timeout",
-			Help: "Bounds dashboard SELECT queries. Must be > 0. Open and AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.",
+			Help: "Bounds dashboard SELECT and allowlisted read-only PRAGMA queries. Must be > 0. Open and AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.",
 			Kind: KindDuration, HotReload: false},
 		{Key: "storage_query_max_bytes", Category: "storage", Label: "Query result bytes",
 			Help: "Maximum JSON bytes returned by /metrics/query; also bounds SQLite string/blob values. Oversized results fail with HTTP 413, never truncate. Does not cap all SQLite working memory. Restart required.",

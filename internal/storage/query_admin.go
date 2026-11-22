@@ -22,7 +22,7 @@ var errNotSelect = errors.New("only a single SELECT statement is allowed")
 // ErrQueryLimit rejects the entire result; callers must never serve a prefix.
 var ErrQueryLimit = errors.New("query result exceeds its byte, row, or column limit")
 
-// Ad-hoc SELECTs cannot materialize thousands of independent large columns
+// Ad-hoc queries cannot materialize thousands of independent large columns
 // before the result-byte check. Internal safety guardrail, not user-tunable;
 // the canonical requests schema (including SELECT *) fits below this ceiling.
 const queryMaxColumns = 128
