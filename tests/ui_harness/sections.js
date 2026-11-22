@@ -45,6 +45,7 @@ module.exports = [
   require('./sections/plugins_descriptors'),
   require('./sections/plugins_ax'),
   require('./sections/plugins_mutations'),
+  require('./sections/plugins_candidates'),
   require('./sections/plugins_receipts'),
   require('./sections/plugins_focus'),
   require('./sections/plugins_settings'),

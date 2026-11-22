@@ -346,10 +346,13 @@ function renderPluginDescriptors() {
 // (rollback, uninstall) and the update's capability allowance are confirmed
 // through ocConfirm, the shared destructive-action dialog.
 
-// pluginCandidates holds the last update check's verified newer releases. The
-// candidate area rebuilds only when this changes, never on a status tick, so
-// the capability allowance checkbox beside it keeps its state.
-let pluginCandidates = [];
+// pluginCandidates holds the last verified newer releases keyed by module id:
+// a check replaces only its own id's entry, so two outdated modules can both
+// show candidates (F15). An update or uninstall clears only its own id; a
+// process restart clears all (pluginClearCandidates). The candidate area
+// rebuilds only when this changes, never on a status tick, so the capability
+// allowance checkbox beside it keeps its state.
+let pluginCandidates = new Map();
 
 // Per-report validators: deny by default, each accepts only its own report's
 // key fields. mutateOperator uses these (request.valid) instead of the status
@@ -511,6 +514,17 @@ function pluginClearNotice() {
   pluginNotice = null;
   renderPluginStatus();
 }
+// pluginClearCandidates drops every update candidate on a process restart:
+// the fresh process loaded the staged versions, so the old process's check
+// results describe stale state (F15). Clearing - not auto re-checking - is the
+// chosen arm: a restart must not issue unrequested remote fetches, and the
+// operator re-checks deliberately. refreshAfterRestart calls it beside the
+// notice clear.
+function pluginClearCandidates() {
+  if (!pluginCandidates.size) return;
+  pluginCandidates.clear();
+  renderPluginCandidates();
+}
 
 // pluginResync re-reads the management document after a mutation so the module
 // list reflects the change immediately instead of waiting for the next tick. It
@@ -544,8 +558,9 @@ async function pluginMutate(body, after, request) {
 function renderPluginCandidates() {
   const box = $('plugin-candidates');
   if (!box) return;
-  if (!pluginCandidates.length) { box.innerHTML = ''; syncPluginControls(); return; }
-  box.innerHTML = pluginCandidates.map(c => {
+  const rows = [...pluginCandidates.values()].flat();
+  if (!rows.length) { box.innerHTML = ''; syncPluginControls(); return; }
+  box.innerHTML = rows.map(c => {
     const id = escapeHtml(String(c.id));
     const from = escapeHtml(String(c.current_version || ''));
     const to = escapeHtml(String(c.version || ''));
@@ -649,9 +664,10 @@ async function pluginCheck(id) {
   await pluginMutate(null, report => {
     if (id !== pluginLastCheckId) pluginDisarmAllowance();
     pluginLastCheckId = id;
-    pluginCandidates = report.candidates;
+    if (report.candidates.length) pluginCandidates.set(id, report.candidates);
+    else pluginCandidates.delete(id);
     renderPluginCandidates();
-    if (!pluginCandidates.length) pluginReceipt('No newer verified release for ' + id, false, false, 'plugin-check');
+    if (!report.candidates.length) pluginReceipt('No newer verified release for ' + id, false, false, 'plugin-check');
   }, { route: '/admin/plugins/updates/check?id=' + encodeURIComponent(id), method: 'GET', body: null, valid: pluginCheckValid, fail: 'could not check for plugin updates' });
 }
 
@@ -676,7 +692,7 @@ async function pluginUpdate(button) {
     if (added.length) message += ' (capabilities added: ' + added.join(', ') + ')';
     pluginReceipt(message, report.restart_required, false, 'plugin-update');
     pluginDisarmAllowance();
-    pluginCandidates = [];
+    pluginCandidates.delete(id);
     renderPluginCandidates();
     pluginResync();
   }, { route: '/admin/plugins/update', valid: pluginUpdateValid, fail: 'could not update the plugin' });
@@ -708,6 +724,8 @@ async function pluginUninstall(id) {
   if (!ok) return;
   await pluginMutate({ id }, report => {
     pluginReceipt('Uninstalled ' + id, report.restart_required, false, 'plugin-uninstall');
+    pluginCandidates.delete(id);
+    renderPluginCandidates();
     pluginResync();
   }, { route: '/admin/plugins/uninstall', valid: pluginUninstallValid, fail: 'could not uninstall the plugin' });
 }
