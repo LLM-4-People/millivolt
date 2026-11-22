@@ -17,7 +17,6 @@ func TestHandleQueryRejectsNonSelect(t *testing.T) {
 	defer s.Close()
 
 	reject := []string{
-		"PRAGMA table_info(requests)",
 		"DROP TABLE requests",
 		"  delete from requests",
 		"INSERT INTO requests (id) VALUES ('x')",
@@ -151,7 +150,7 @@ func TestValidateQueryDeniesAttach(t *testing.T) {
 // PRAGMA family as ordinary table-valued functions, so a SELECT-only,
 // keyword-filtered statement can still read bytes a purge removed
 // (sqlite_dbpage), page statistics (dbstat) or the absolute database path
-// (pragma_database_list). Measured against modernc.org/sqlite v1.61.0, which
+// (pragma_database_list). Measured against modernc.org/sqlite v1.62.0, which
 // registers sqlite_dbpage, dbstat and the pragma_* modules as builtins.
 func TestValidateQueryDeniesReadOnlyCapabilityFunctions(t *testing.T) {
 	for _, q := range []string{
