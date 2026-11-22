@@ -218,18 +218,26 @@ func queryEngineLimit(err error) bool {
 }
 
 // validateQuery enforces the dashboard query contract: a single SELECT
-// statement or one allowlisted read-only PRAGMA, nothing else. The dispatcher
-// only routes the prefix: the SELECT-leading boundary is owned by
-// validateSelectStatement below and the PRAGMA-leading boundary by
-// validatePragmaStatement (query_pragma.go), so neither arm reworks the
-// other. The read pool is opened mode=ro as a second layer of defense - but
-// mode=ro only pins the MAIN database read-only: SQLite still honors ATTACH
-// on a read-only connection and opens the attached DB read-write. So ATTACH
-// (and other schema/mutation keywords that can ride a SELECT-leading string)
-// are denied explicitly. The installed modernc.org/sqlite v1.62.0 does expose
-// an authorizer (AuthorizerRegisterer, installable per connection through
-// RegisterConnectionHook) and a _defensive=1 DSN switch, but neither is wired
-// into this build yet, so this keyword boundary remains the owner.
+// statement or one allowlisted read-only PRAGMA, nothing else. It returns the
+// canonical statement the caller must execute verbatim - the edge-trimmed
+// text both arms validated - so the validated string and the executed string
+// are one fact. Executing the raw input instead would let bytes the gate
+// never saw reach the engine: TrimSpace removes Unicode edge whitespace, but
+// the SQLite tokenizer treats those bytes as identifier characters, so a
+// trailing U+00A0 would turn an allowlisted pragma into an unknown one the
+// engine silently ignores - an empty success where the contract demands an
+// explicit refusal. The dispatcher only routes the prefix: the SELECT-leading
+// boundary is owned by validateSelectStatement below and the PRAGMA-leading
+// boundary by validatePragmaStatement (query_pragma.go), so neither arm
+// reworks the other. The read pool is opened mode=ro as a second layer of
+// defense - but mode=ro only pins the MAIN database read-only: SQLite still
+// honors ATTACH on a read-only connection and opens the attached DB
+// read-write. So ATTACH (and other schema/mutation keywords that can ride a
+// SELECT-leading string) are denied explicitly. The installed
+// modernc.org/sqlite v1.62.0 does expose an authorizer (AuthorizerRegisterer,
+// installable per connection through RegisterConnectionHook) and a
+// _defensive=1 DSN switch, but neither is wired into this build yet, so this
+// keyword boundary remains the owner.
 //
 // A keyword filter alone is not enough, because SQLite also exposes read-only
 // capabilities as ordinary table-valued functions that never spell a denied
@@ -239,19 +247,25 @@ func queryEngineLimit(err error) bool {
 // denied by name below. That authorizer would eventually let the engine answer
 // the same question; until it is installed, the names are the boundary and
 // docs/routes.md states the accepted surface.
-func validateQuery(q string) error {
+func validateQuery(q string) (string, error) {
 	t := strings.TrimSpace(q)
 	if t == "" {
-		return errNotSelect
+		return "", errNotSelect
 	}
 	up := strings.ToUpper(t)
-	if strings.HasPrefix(up, "PRAGMA") {
-		return validatePragmaStatement(t)
+	var err error
+	switch {
+	case strings.HasPrefix(up, "PRAGMA"):
+		err = validatePragmaStatement(t)
+	case strings.HasPrefix(up, "SELECT"):
+		err = validateSelectStatement(t)
+	default:
+		err = errNotSelect
 	}
-	if !strings.HasPrefix(up, "SELECT") {
-		return errNotSelect
+	if err != nil {
+		return "", err
 	}
-	return validateSelectStatement(t)
+	return t, nil
 }
 
 // validateSelectStatement owns the SELECT-leading query boundary. t is already
@@ -337,8 +351,9 @@ func isAlphaNum(c byte) bool {
 
 // HandleQuery serves a JSON array of rows for a SELECT or allowlisted
 // read-only PRAGMA passed as ?q=... (URL-decoded). Enforces the
-// single-statement gate and a bounded execution time. A nil store returns
-// 503, never inference fallback.
+// single-statement gate and a bounded execution time, and executes exactly
+// the canonical statement validateQuery accepted, never the raw input. A nil
+// store returns 503, never inference fallback.
 // Same-origin dashboard endpoint; no CORS header.
 func (s *Store) HandleQuery(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -367,8 +382,8 @@ func (s *Store) HandleQuery(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "missing q")
 		return
 	}
-	query := q.Get("q")
-	if err := validateQuery(query); err != nil {
+	query, err := validateQuery(q.Get("q"))
+	if err != nil {
 		fail(http.StatusBadRequest, err.Error())
 		return
 	}

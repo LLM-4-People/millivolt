@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -124,7 +125,7 @@ func TestValidateQueryDeniesAttach(t *testing.T) {
 		"PRAGMA writable_schema=ON",
 		"ATTACH DATABASE '/tmp/x.db' AS aux",
 	} {
-		if err := validateQuery(q); err == nil {
+		if _, err := validateQuery(q); err == nil {
 			t.Errorf("validateQuery(%q) = nil, want rejection", q)
 		}
 	}
@@ -139,7 +140,7 @@ func TestValidateQueryDeniesAttach(t *testing.T) {
 		"SELECT attach_x FROM requests",
 		"SELECT x_attach FROM requests",
 	} {
-		if err := validateQuery(q); err != nil {
+		if _, err := validateQuery(q); err != nil {
 			t.Errorf("validateQuery(%q) = %v, want nil", q, err)
 		}
 	}
@@ -165,7 +166,7 @@ func TestValidateQueryDeniesReadOnlyCapabilityFunctions(t *testing.T) {
 		"SELECT readfile('/etc/passwd')",
 		"SELECT writefile('/tmp/x', 'y')",
 	} {
-		if err := validateQuery(q); err == nil {
+		if _, err := validateQuery(q); err == nil {
 			t.Errorf("validateQuery(%q) = nil, want rejection", q)
 		}
 	}
@@ -176,7 +177,7 @@ func TestValidateQueryDeniesReadOnlyCapabilityFunctions(t *testing.T) {
 		"SELECT COUNT(*) AS n, SUM(cost) AS total FROM requests WHERE started_at > 0",
 		"SELECT conversation_id, COUNT(*) FROM requests GROUP BY conversation_id",
 	} {
-		if err := validateQuery(q); err != nil {
+		if _, err := validateQuery(q); err != nil {
 			t.Errorf("validateQuery(%q) = %v, want nil", q, err)
 		}
 	}
@@ -197,7 +198,7 @@ func TestValidateQueryDeniesRequestDebug(t *testing.T) {
 		`SELECT payload FROM "request_debug"`,
 		"select payload from request_debug",
 	} {
-		if err := validateQuery(q); err == nil {
+		if _, err := validateQuery(q); err == nil {
 			t.Errorf("validateQuery(%q) = nil, want the request_debug denial", q)
 		}
 	}
@@ -209,8 +210,128 @@ func TestValidateQueryDeniesRequestDebug(t *testing.T) {
 		"SELECT COUNT(*) AS n FROM requests WHERE debug = 1",
 		"SELECT started_at, model FROM requests LIMIT 10",
 	} {
-		if err := validateQuery(q); err != nil {
+		if _, err := validateQuery(q); err != nil {
 			t.Errorf("validateQuery(%q) = %v, want nil", q, err)
+		}
+	}
+}
+
+// TestHandleQueryExecutesExactlyTheValidatedStatement pins the trim/execute
+// boundary for both arms: validateQuery validates the edge-trimmed statement
+// and HandleQuery executes exactly it, so the validated string and the
+// executed string are one fact. Unicode edge whitespace is the reproduced
+// hazard: TrimSpace strips U+00A0/U+2003/U+3000, but the SQLite tokenizer
+// treats their bytes as identifier characters, so executing the raw input
+// turned an allowlisted pragma into an unknown one the engine silently
+// ignored (200 [] instead of the row or an explicit refusal). Every
+// edge-whitespace variant must answer exactly what the canonical statement
+// answers - never a silent divergence.
+func TestHandleQueryExecutesExactlyTheValidatedStatement(t *testing.T) {
+	path := testDatabase(t)
+	s, err := Open(path, testOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	wire := func(q string) (int, string) {
+		req := httptest.NewRequest("GET", "/metrics/query?q="+url.QueryEscape(q), nil)
+		w := httptest.NewRecorder()
+		s.HandleQuery(w, req)
+		return w.Code, w.Body.String()
+	}
+
+	// Both statement kinds: the no-arg single-value reads whose silent-ignore
+	// arm is the hazard, a name-arg row set, and SELECT forms.
+	for _, base := range []string{
+		"PRAGMA journal_mode",
+		"PRAGMA user_version",
+		"PRAGMA table_info(requests)",
+		"SELECT 1",
+		"SELECT COUNT(*) AS n FROM requests",
+	} {
+		wantCode, wantBody := wire(base)
+		if wantCode != http.StatusOK {
+			t.Fatalf("canonical %q: status = %d, want 200 (body: %s)", base, wantCode, wantBody)
+		}
+		for _, edge := range []string{"\u00a0", "\u2003", "\u3000", " ", "\t\n"} {
+			for _, q := range []string{base + edge, edge + base, edge + base + edge} {
+				code, body := wire(q)
+				if code != wantCode || body != wantBody {
+					t.Errorf("q=%q: status=%d body=%s, want the canonical %q answer status=%d body=%s", q, code, body, base, wantCode, wantBody)
+				}
+			}
+		}
+	}
+
+	// The hazard's exact wire shape: a single-value read with trailing
+	// Unicode whitespace answers its row, never an empty success.
+	for _, cp := range []string{"\u00a0", "\u2003", "\u3000"} {
+		code, body := wire("PRAGMA journal_mode" + cp)
+		if code != http.StatusOK || body != `[{"journal_mode":"wal"}]` {
+			t.Errorf("PRAGMA journal_mode + %q: status=%d body=%s, want 200 %s", cp, code, body, `[{"journal_mode":"wal"}]`)
+		}
+	}
+
+	// Interior non-ASCII is not edge whitespace: no trim hides it, and the
+	// PRAGMA arm's ASCII guard still refuses explicitly.
+	code, body := wire("PRAGMA journal\u00a0mode")
+	if code != http.StatusBadRequest {
+		t.Fatalf("interior NBSP pragma: status = %d, want 400 (body: %s)", code, body)
+	}
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(body), &refusal); err != nil {
+		t.Fatalf("interior NBSP pragma: body is not the flat error shape: %v (%s)", err, body)
+	}
+	if refusal.Error != errNotReadOnlyPragma.Error() {
+		t.Errorf("interior NBSP pragma: error = %q, want %q", refusal.Error, errNotReadOnlyPragma.Error())
+	}
+}
+
+// TestValidateQueryReturnsTheCanonicalStatement pins the single-owner
+// contract: the validator returns the exact edge-trimmed statement execution
+// must run, for both arms, and returns no statement on refusal. The
+// Kelvin/long-s rows keep the ASCII guard's lookalike refusals under the same
+// empty-canonical invariant.
+func TestValidateQueryReturnsTheCanonicalStatement(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"SELECT 1", "SELECT 1"},
+		{"SELECT 1\u00a0", "SELECT 1"},
+		{"\u2003SELECT 1", "SELECT 1"},
+		{" \tSELECT 1\u3000\n", "SELECT 1"},
+		{"PRAGMA journal_mode", "PRAGMA journal_mode"},
+		{"PRAGMA journal_mode\u00a0", "PRAGMA journal_mode"},
+		{"\u2003PRAGMA journal_mode\u3000", "PRAGMA journal_mode"},
+		{"PRAGMA table_info(requests)\u00a0", "PRAGMA table_info(requests)"},
+	} {
+		got, err := validateQuery(tc.in)
+		if err != nil {
+			t.Errorf("validateQuery(%q) = %v, want acceptance", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("validateQuery(%q) = %q, want the canonical %q", tc.in, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		want error
+	}{
+		{"", errNotSelect},
+		{"\u00a0", errNotSelect},
+		{"DROP TABLE requests", errNotSelect},
+		{"PRAGMA journal\u00a0mode", errNotReadOnlyPragma},
+		{"PRAGMA loc\u212Aing_mode", errNotReadOnlyPragma},
+		{"PRAGMA index_li\u017Ft(requests)", errNotReadOnlyPragma},
+	} {
+		got, err := validateQuery(tc.in)
+		if !errors.Is(err, tc.want) {
+			t.Errorf("validateQuery(%q) = %v, want %v", tc.in, err, tc.want)
+		}
+		if got != "" {
+			t.Errorf("validateQuery(%q) returned statement %q on refusal, want none", tc.in, got)
 		}
 	}
 }

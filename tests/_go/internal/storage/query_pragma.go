@@ -171,7 +171,7 @@ func TestValidateQueryPragmaRejects(t *testing.T) {
 		// A non-ASCII argument literal is the documented refused cost.
 		"PRAGMA table_info('café')",
 	} {
-		if err := validateQuery(q); !errors.Is(err, errNotReadOnlyPragma) {
+		if _, err := validateQuery(q); !errors.Is(err, errNotReadOnlyPragma) {
 			t.Errorf("validateQuery(%q) = %v, want errNotReadOnlyPragma", q, err)
 		}
 	}
@@ -186,11 +186,11 @@ func TestValidateQueryPragmaMultiStatement(t *testing.T) {
 		"PRAGMA table_info(requests); PRAGMA journal_mode",
 		"PRAGMA journal_mode; DROP TABLE requests",
 	} {
-		if err := validateQuery(q); !errors.Is(err, errNotReadOnlyPragma) {
+		if _, err := validateQuery(q); !errors.Is(err, errNotReadOnlyPragma) {
 			t.Errorf("validateQuery(%q) = %v, want errNotReadOnlyPragma", q, err)
 		}
 	}
-	if err := validateQuery("SELECT 1; PRAGMA journal_mode"); !errors.Is(err, errNotSelect) {
+	if _, err := validateQuery("SELECT 1; PRAGMA journal_mode"); !errors.Is(err, errNotSelect) {
 		t.Errorf("SELECT-leading multi-statement must keep the SELECT arm's refusal, got %v", err)
 	}
 }
@@ -211,13 +211,13 @@ func TestValidateQueryPragmaAllowlistForms(t *testing.T) {
 		if shape == pragmaNameArg {
 			accepted, refused = withArg, bare
 		}
-		if err := validateQuery(accepted); err != nil {
+		if _, err := validateQuery(accepted); err != nil {
 			t.Errorf("validateQuery(%q) = %v, want acceptance", accepted, err)
 		}
-		if err := validateQuery(strings.ToLower(accepted)); err != nil {
+		if _, err := validateQuery(strings.ToLower(accepted)); err != nil {
 			t.Errorf("lower-case form of %q must be accepted: %v", accepted, err)
 		}
-		if err := validateQuery(refused); !errors.Is(err, errNotReadOnlyPragma) {
+		if _, err := validateQuery(refused); !errors.Is(err, errNotReadOnlyPragma) {
 			t.Errorf("validateQuery(%q) = %v, want the wrong-shape refusal", refused, err)
 		}
 	}
