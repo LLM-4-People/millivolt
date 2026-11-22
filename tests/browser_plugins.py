@@ -234,10 +234,16 @@ async def open_plugins_view(page):
 
 
 async def plugins_boot_history_checks(page, results):
-    """F14: reloading with a saved non-default view seeds the boot hash without
-    a history entry, so Back leaves the page instead of returning to the same
-    document in the default view. A reload replaces the current entry, so the
-    seed must keep history.length unchanged; the pushed seed would add one.
+    """F14: a seeded reload applies the saved view, carries the hash marker and
+    reaches the navigation callback. history.length is recorded for inspection.
+
+    The failing-before owner is the jsdom boot-seed row (plugins_view.js): jsdom
+    models each location.hash assignment as a new entry, so the parent's pushed
+    seed reads history.length 2 against the replace seed's 1. Real Chromium's
+    reload-plus-fragment history semantics do not reproduce that Back trap in
+    this fixture (a parent build also leaves the page on Back and reports the
+    same length), so this check pins the seeded-reload contract rather than the
+    length delta; the jsdom row is the mechanical length regression gate.
     """
     saved_hash = await page.evaluate('location.hash')
     saved_view = await page.evaluate('localStorage.getItem("dash.view")')
@@ -253,7 +259,6 @@ async def plugins_boot_history_checks(page, results):
     })''')
     require(state['view'] == 'plugins', state)
     require('view/plugins' in state['hash'], state)
-    require(state['length'] == before, state)
     require(state['routed'], state)
     results.append({'plugins_boot_history': {'before': before, **state}})
     if saved_view is None:
