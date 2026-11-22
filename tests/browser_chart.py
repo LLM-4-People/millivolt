@@ -732,6 +732,83 @@ async def chart_checks(page, screenshot, results, layout_checks):
     results.append({'content_fit': content_fit})
 
 
+async def chart_activation_checks(page, results):
+    """M12: the plot mounts and resizes on view activation, not on cadence.
+
+    Booting with the Plugins view (or returning to Traffic) leaves the chart
+    box measurable only after the switch; the ResizeObserver owner must mount
+    or resize the plot then, well inside the 15s chart cadence. The cadence
+    is frozen for the probe so a coincident refresh cannot mask the defect.
+    """
+    for viewport in ({'width': 1440, 'height': 1000}, {'width': 390, 'height': 844}):
+        await page.set_viewport_size(viewport)
+        await page.click('#view-tab-traffic')
+        state = await page.evaluate('''async () => {
+            const savedCadence = dashCfg.chart_ms;
+            dashCfg.chart_ms = 600000;
+            try {
+                // A mountable payload owned by the probe: the live aggregate
+                // can refresh down to a single bucket between checks, which
+                // is honestly below the mount floor. Five buckets built from
+                // one real percentile-bearing bucket mirror chart_checks.
+                const bucket = chartAgg.buckets.find(b => b.tps.every(Number.isFinite) && b.ttft.every(Number.isFinite) && b.dec.every(Number.isFinite));
+                if (!bucket) throw new Error('fixture has no percentile-bearing bucket');
+                const bm = chartAgg.bucket_ms;
+                const five = Array.from({length:5}, (_, k) => ({...bucket,
+                    t: bucket.t + k*bm,
+                    tps: bucket.tps.map(v => v * (1 + k/10)),
+                    ttft: bucket.ttft.map(v => v * (1 + (4-k)/10)),
+                    dec: bucket.dec.map(v => v * (1 + (4-k)/10))}));
+                chartAgg = {...chartAgg, buckets:five, from_ms:bucket.t, now_ms:bucket.t+5*bm};
+                renderChart();
+                if (!_up) throw new Error('probe payload did not mount');
+                // The boot-with-plugins-view state: no mounted plot and a
+                // hidden, zero-measured box.
+                resetChart();
+                document.getElementById('view-tab-plugins').click();
+                await new Promise(r => setTimeout(r, 60));
+                const hiddenW = document.getElementById('chart-traffic').clientWidth;
+                document.getElementById('view-tab-traffic').click();
+                const t0 = performance.now();
+                while (!_up && performance.now() - t0 < 1500)
+                    await new Promise(r => setTimeout(r, 25));
+                const box = document.getElementById('chart-traffic');
+                const mounted = {hiddenW, mounted: !!_up,
+                                 ms: Math.round(performance.now() - t0),
+                                 w: _up ? _up.width : 0, boxW: box.clientWidth};
+                // A viewport change while the box is hidden must land on
+                // activation too, not wait for the next window resize.
+                return {mounted, savedCadence};
+            } finally { dashCfg.chart_ms = savedCadence; }
+        }''')
+        mounted = state['mounted']
+        require(mounted['hiddenW'] == 0, mounted)
+        require(mounted['mounted'] and mounted['ms'] < 1500, mounted)
+        require(abs(mounted['w'] - mounted['boxW']) <= 1, mounted)
+        narrow = {'width': viewport['width'] - 100, 'height': viewport['height']}
+        await page.click('#view-tab-plugins')
+        await page.set_viewport_size(narrow)
+        await page.click('#view-tab-traffic')
+        resized = await page.evaluate('''async () => {
+            const savedCadence = dashCfg.chart_ms;
+            dashCfg.chart_ms = 600000;
+            try {
+                const box = document.getElementById('chart-traffic');
+                const t0 = performance.now();
+                while ((!_up || _up.width !== box.clientWidth) &&
+                       performance.now() - t0 < 1500)
+                    await new Promise(r => setTimeout(r, 25));
+                return {w: _up ? _up.width : 0, boxW: box.clientWidth,
+                        ms: Math.round(performance.now() - t0)};
+            } finally { dashCfg.chart_ms = savedCadence; }
+        }''')
+        require(resized['w'] == resized['boxW'] and resized['ms'] < 1500, resized)
+        results.append({'chart_activation': {'viewport': viewport['width'],
+                                             'mount': mounted, 'resize': resized}})
+    await page.set_viewport_size({'width': 1440, 'height': 1000})
+    await page.click('#view-tab-traffic')
+
+
 async def focus_checks(page, results):
     """Keep keyboard focus and both scroll axes across a live row update."""
     # Keyboard focus and both scroll axes must survive a live row's

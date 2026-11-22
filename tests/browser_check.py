@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
 
-from .browser_chart import chart_checks, focus_checks
+from .browser_chart import chart_checks, chart_activation_checks, focus_checks
 from .browser_drawer import drawer_checks
 from .browser_fixture import BODY, BODY_429, BODY_HEAD, BODY_TAIL, DEV_DIR, Upstream
 from .browser_log import log_checks
@@ -154,6 +154,7 @@ async def check(base, screenshot):
                 results = []
                 layout_checks = []
                 await chart_checks(page, screenshot, results, layout_checks)
+                await chart_activation_checks(page, results)
 
                 # The published docs capture leaves headroom for the request
                 # table's learned content widths and font variation. The table

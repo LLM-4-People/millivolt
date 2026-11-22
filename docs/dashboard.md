@@ -176,6 +176,11 @@ below the plot says when that happened.
 Period readouts use the period's samples, not an average of bucket
 percentiles.
 
+The plot sizes itself from its own box: a ResizeObserver mounts the first
+viable layout and resizes the mounted plot whenever the box becomes
+measurable or changes size - including a return to the Traffic view -
+instead of waiting for the next chart refresh.
+
 ![Speed and latency timeline with independent axes and percentile control](images/charts/speed-latency.png)
 
 ### Provider-reported cost
