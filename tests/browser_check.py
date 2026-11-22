@@ -22,7 +22,7 @@ from .browser_drawer import drawer_checks
 from .browser_fixture import BODY, BODY_429, BODY_HEAD, BODY_TAIL, DEV_DIR, Upstream
 from .browser_log import log_checks
 from .browser_console import console_rail_checks
-from .browser_plugins import plugins_checks
+from .browser_plugins import plugins_checks, plugins_wrap_checks
 from .browser_settings import settings_checks
 from .browser_storm import storm_checks as run_storm_checks
 from .browser_theme import theme_checks
@@ -190,6 +190,7 @@ async def check(base, screenshot):
                 await settings_checks(page, results)
                 await console_rail_checks(page, results)
                 await plugins_checks(page, base, results)
+                await plugins_wrap_checks(page, results)
 
                 await theme_checks(page, browser, base, errors, results, browser_route)
 

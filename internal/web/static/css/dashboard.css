@@ -465,7 +465,12 @@
      the shared rail language - no new palette. */
   .plugin-card { margin-bottom: 16px; }
   .plugin-note { margin: 0 0 10px; color: var(--muted); font: 11px/1.5 var(--sans); }
-  .plugin-status { min-height: 16px; margin: 0 0 10px; font: 11px var(--mono); color: var(--muted); }
+  /* The receipt is raw live-region text and can carry guest-controlled inbox
+     file names and server diagnostics: it wraps anywhere instead of growing
+     the pane's scroll width. The vt-routed labels (module file, tool
+     description) keep their ellipsis-plus-title contract and must not inherit
+     a wrap rule that would break it. */
+  .plugin-status { min-height: 16px; margin: 0 0 10px; font: 11px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
   .plugin-status[data-tone="ok"] { color: var(--ok); }
   .plugin-status[data-tone="warn"] { color: var(--warn); }
   .plugin-status[data-tone="err"] { color: var(--err); }

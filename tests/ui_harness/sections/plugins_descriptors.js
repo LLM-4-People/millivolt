@@ -210,4 +210,35 @@ module.exports = async function pluginsDescriptors(H) {
       counts.querySelector('.plug-bad') && counts.querySelector('.plug-warn'));
     sw.close();
   }
+
+  // ---- a 128-byte unbroken tool description stays recoverable through vt ----
+  {
+    const desc = 'd'.repeat(128);
+    const doc = pluginDocFixture({ status: { descriptors: [descriptor(
+      [panel('p', { note: 'ok' })],
+      [{ name: 'tool', capability: 'log', description: desc }],
+    )] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const el = sd.querySelector('#plugin-descriptors .plug-tool-desc .vt');
+    check('a 128-byte unbroken tool description renders whole through the vt owner',
+      !!el && el.textContent === desc && el.title === desc &&
+      sw.getComputedStyle(el).whiteSpace === 'nowrap' &&
+      sw.getComputedStyle(el).textOverflow === 'ellipsis');
+    sw.close();
+  }
+
+  // ---- a long unbroken receipt wraps instead of overflowing (M13) ----
+  {
+    const { sw, sd } = await pluginPage(H, {});
+    sw.setDashView('plugins');
+    const receipt = 'Inbox scan: 0 installed, 1 failed of 1 scanned (' +
+      'f'.repeat(200) + '.mvplugin: invalid filename)';
+    sw.pluginReceipt(receipt, false, true);
+    const el = sd.getElementById('plugin-status');
+    check('a long unbroken receipt renders whole on the live region',
+      el.textContent === receipt);
+    check('the receipt line wraps anywhere instead of overflowing the pane',
+      sw.getComputedStyle(el).overflowWrap === 'anywhere');
+    sw.close();
+  }
 };
