@@ -243,10 +243,17 @@ v1.UIPanel{
 
 Core renders structured numeric quota keys (`quota_status`, `rolling_percent`,
 `rolling_left`, and the weekly and monthly equivalents) as bounded meters with an
-honest unavailable state, and every other key as escaped key/value text. Unicode
-meters are plain text and render safely. A guest never supplies HTML, CSS,
-JavaScript, colors, spacing, chart types or widget placement; those are
-core-owned. A `view` hint is rendered as text, not as a custom layout.
+honest unavailable state. The formatter vocabulary renders through core-owned
+formatters instead of plain text:
+
+- `cost`: money, through the shared money formatter.
+- `last_model`: one model name, canonicalized by the server dictionary.
+- `model_list`: a comma-separated model list, canonicalized the same way.
+
+Every other key renders as escaped key/value text. Unicode meters are plain
+text and render safely. A guest never supplies HTML, CSS, JavaScript, colors,
+spacing, chart types or widget placement; those are core-owned. A `view` hint
+is rendered as text, not as a custom layout.
 
 ## Author checklist
 

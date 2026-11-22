@@ -38,6 +38,21 @@ const PLUG_QUOTA_WINDOWS = ['rolling', 'weekly', 'monthly'];
 const PLUG_QUOTA_KEYS = new Set(['quota_status',
   ...PLUG_QUOTA_WINDOWS.flatMap(w => [w + '_percent', w + '_left'])]);
 
+// PLUG_KEY_FORMATTERS is the closed formatter vocabulary for panel-data keys:
+// each entry maps one key to the core formatter that renders its value (money
+// through fmtMoney, model names through the server canonicalizer). Every key
+// outside the vocabulary renders as bounded escaped text. This map is the one
+// owner of both the dispatch and the documented vocabulary: the skill
+// reference generates its formatter-key list from it (F17).
+const PLUG_KEY_FORMATTERS = new Map([
+  ['cost', text => {
+    const n = Number(text);
+    return vt(text.trim() !== '' && Number.isFinite(n) ? fmtMoney(n) : text);
+  }],
+  ['last_model', text => vt(plugModelLabel(text))],
+  ['model_list', text => vt(plugModelListLabel(text))],
+]);
+
 // applyPluginState is the plugins gate's apply owner: accept through the shared
 // revision/busy gate, then dedupe by the full document signature so an unchanged
 // poll never repaints. Mutation reports are not status documents and fail the
@@ -230,22 +245,14 @@ function plugModelListLabel(value) {
   return groupByCanonical(parts).map(g => g.key).join(', ');
 }
 
-// plugKeyValueHTML renders one generic panel entry. Money and model keys reuse
-// the shared formatters; every other key is bounded escaped text. A malformed
-// money value falls back to text, never a fabricated number.
+// plugKeyValueHTML renders one generic panel entry through the formatter
+// vocabulary: a declared key uses its core formatter, every other key is
+// bounded escaped text. A malformed money value falls back to text, never a
+// fabricated number.
 function plugKeyValueHTML(key, value) {
   const text = String(value ?? '');
-  let rendered;
-  if (key === 'cost') {
-    const n = Number(text);
-    rendered = text.trim() !== '' && Number.isFinite(n) ? vt(fmtMoney(n)) : vt(text);
-  } else if (key === 'last_model') {
-    rendered = vt(plugModelLabel(text));
-  } else if (key === 'model_list') {
-    rendered = vt(plugModelListLabel(text));
-  } else {
-    rendered = vt(text);
-  }
+  const formatter = PLUG_KEY_FORMATTERS.get(key);
+  const rendered = formatter ? formatter(text) : vt(text);
   return `<div class="plug-kv-row"><dt>${escapeHtml(key)}</dt><dd>${rendered}</dd></div>`;
 }
 

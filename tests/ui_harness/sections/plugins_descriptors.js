@@ -194,6 +194,32 @@ module.exports = async function pluginsDescriptors(H) {
     sw.close();
   }
 
+  // ---- the formatter-key vocabulary has one owner and is documented
+  // mechanically (F17): the skill reference and the authoring guide list
+  // exactly the keys plugins.js declares, so a new formatter key cannot ship
+  // undocumented and a removed one cannot linger in prose. ----
+  {
+    const root = H.path.resolve(H.STATIC, '..', '..', '..');
+    const js = H.fs.readFileSync(H.path.join(H.STATIC, 'js', 'plugins.js'), 'utf8');
+    const block = /const PLUG_KEY_FORMATTERS = new Map\(\[([\s\S]*?)\]\);/.exec(js);
+    const owner = block ? [...block[1].matchAll(/\['([a-z_]+)'/g)].map(m => m[1]) : [];
+    const section = (text, head) => {
+      const start = text.indexOf(head);
+      if (start < 0) return '';
+      const rest = text.slice(start + head.length);
+      const end = rest.indexOf('\n## ');
+      return end < 0 ? rest : rest.slice(0, end);
+    };
+    const listed = text => [...text.matchAll(/^- `([a-z_]+)`/gm)].map(m => m[1]);
+    const skill = H.fs.readFileSync(H.path.join(root, 'skills', 'millivolt-plugin', 'references', 'ui-descriptors.md'), 'utf8');
+    const guide = H.fs.readFileSync(H.path.join(root, 'docs', 'plugin-authoring.md'), 'utf8');
+    check('the formatter-key vocabulary is declared beside the quota windows', owner.length > 0);
+    check('the skill reference lists exactly the formatter-key owner',
+      owner.length > 0 && JSON.stringify(listed(section(skill, '## Formatter keys'))) === JSON.stringify(owner));
+    check('the authoring guide lists exactly the formatter-key owner',
+      owner.length > 0 && JSON.stringify(listed(section(guide, '## UI descriptor contract'))) === JSON.stringify(owner));
+  }
+
   // ---- empty descriptors and failures>0 rendering ----
   {
     const doc = pluginDocFixture({ status: {

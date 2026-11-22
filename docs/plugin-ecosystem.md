@@ -137,9 +137,11 @@ fields. It is configuration, not the management surface; management lives in the
 Plugins view and the `/admin/plugins` routes.
 
 Panel data is bounded escaped text. Structured numeric quota keys render as
-core-owned meters with an honest unavailable state; every other key renders as
-key/value text. There is no guest markup and no core-composed custom view: a
-guest may publish a `view` hint as text, but core renders it as data, not layout.
+core-owned meters with an honest unavailable state; formatter-vocabulary keys
+render through the shared money and model formatters, and every other key
+renders as key/value text. There is no guest markup and no core-composed custom
+view: a guest may publish a `view` hint as text, but core renders it as data,
+not layout.
 
 ## Demos
 

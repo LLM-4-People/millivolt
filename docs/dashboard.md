@@ -653,8 +653,9 @@ The view has these surfaces:
   Each descriptor is a labelled group with an h3 naming the plugin; each panel
   is a labelled group with an h4 title.
   Structured numeric quota keys render as core-owned meters with an honest
-  unavailable state; every other key renders as bounded key/value text. Empty
-  states: "No plugin panels have been declared." and "empty panel".
+  unavailable state; formatter-vocabulary keys render through the shared money
+  and model formatters, and every other key renders as bounded key/value text.
+  Empty states: "No plugin panels have been declared." and "empty panel".
 
 A quota meter is an `img` with a label like "rolling: 40% used, 60% left"; a
 malformed or absent value renders "unavailable", never a fail-open gauge. Guest
