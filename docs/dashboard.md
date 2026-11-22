@@ -643,7 +643,9 @@ The view has these surfaces:
   source", placeholder `github:owner/repo@v1.0.0`), an inbox install ("Install
   from inbox") that confirms through the shared dialog naming the configured
   inbox directory and the 16-package cap, an "Allow added capabilities on
-  update" checkbox, and the verified update candidates.
+  update" checkbox, and the verified update candidates. A candidate without a
+  source reference disables its Update button with a reason: the update posts
+  the exact source the check verified, never an empty reference.
 - **Per-module actions.** Check updates, Roll back and Uninstall. Roll back and
   Uninstall confirm through the shared destructive dialog with cancel focused
   first; the update dialog names the added-capability allowance. Every action's

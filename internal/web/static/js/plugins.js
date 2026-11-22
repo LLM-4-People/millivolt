@@ -473,10 +473,14 @@ function syncPluginControls() {
   if (focused) pluginBusyFocus = focused;
   document.querySelectorAll('#view-plugins [data-operator]').forEach(btn => {
     const gate = plugControlGate(btn.dataset.operator, cfg);
+    // A verified candidate without a source reference cannot be updated: the
+    // update must post the exact source the check verified, never an empty
+    // reference the server would re-resolve to a different release (F18c).
+    const noSource = btn.dataset.operator === 'plugin-update' && !(btn.dataset.source || '').trim();
     // Before the first document every control stays disabled, Verify included:
     // its route has no config gate, but the pane cannot offer an action against
     // facts it has not read (F18a).
-    btn.disabled = busy || !pluginDoc || gate.unavailable;
+    btn.disabled = busy || !pluginDoc || gate.unavailable || noSource;
     // The explanation rides the control from the same gate facts: a title for
     // pointer users and a visually-hidden described-by hint for assistive
     // technology. The hint is a sibling, never a child, so it cannot join the
@@ -487,7 +491,7 @@ function syncPluginControls() {
     // settings the pane has not read yet would be a guess. A config reason
     // survives the busy cycle (the pane's aria-busy explains the transient
     // disable), so the explanation never flickers during a mutation.
-    const reason = pluginDoc ? gate.reason : '';
+    const reason = pluginDoc ? (gate.reason || (noSource ? 'unavailable: the candidate has no source reference' : '')) : '';
     const hintId = 'plug-hint-' + (btn.dataset.focusKey ||
       btn.dataset.operator + (btn.dataset.value ? '-' + btn.dataset.value : ''));
     let hint = document.getElementById(hintId);
@@ -706,7 +710,10 @@ async function pluginCheck(id) {
 
 async function pluginUpdate(button) {
   const id = button.dataset.value;
-  const source = button.dataset.source || '';
+  const source = (button.dataset.source || '').trim();
+  // The control mirror disables a source-less candidate (F18c); the action
+  // owner refuses it too, so a direct call never posts an empty reference.
+  if (!source) { pluginReceipt('the candidate has no source reference', false, true); return; }
   const from = button.dataset.from || '';
   const to = button.dataset.to || '';
   const allowInput = $('plugin-allow-cap');
