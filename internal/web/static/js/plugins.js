@@ -100,6 +100,29 @@ function renderPluginSurface() {
   pluginRestoreFocus(token);
 }
 
+// renderPluginUnavailable is the pre-document state (F18a): until the first
+// status document lands, the pane says so explicitly instead of staying
+// silently blank. The regions explain the wait, the note renders the same
+// boot-bound copy, and syncPluginControls keeps every management control
+// disabled - even Verify, whose route has no config gate, cannot run against
+// facts the pane has not read. The first accepted document repaints every
+// region through renderPluginSurface, clearing this state.
+function renderPluginUnavailable() {
+  const sum = $('plugin-summary');
+  if (sum) setText(sum, 'plugin status unavailable');
+  const note = $('plugin-note');
+  if (note) setText(note, PLUGIN_NOTE);
+  const waiting = '<p class="plug-empty">Waiting for the plugin status document.</p>';
+  const modules = $('plugin-modules');
+  if (modules) modules.innerHTML = waiting;
+  const descriptors = $('plugin-descriptors');
+  if (descriptors) descriptors.innerHTML = waiting;
+}
+
+// PLUGIN_NOTE is the boot-bound explainer: general plugin truth, not status,
+// so the pre-document state renders the same copy from the same owner.
+const PLUGIN_NOTE = 'Plugins load at boot and run isolated per request. Configure paths, switches and trust in Settings, then restart to apply. Management actions stage changes for the next restart.';
+
 function renderPluginSummary() {
   const st = pluginDoc.status || {};
   const cfg = pluginDoc.config || {};
@@ -119,7 +142,7 @@ function renderPluginSummary() {
   const sum = $('plugin-summary');
   if (sum) setText(sum, parts.join(' · '));
   const note = $('plugin-note');
-  if (note) setText(note, 'Plugins load at boot and run isolated per request. Configure paths, switches and trust in Settings, then restart to apply. Management actions stage changes for the next restart.');
+  if (note) setText(note, PLUGIN_NOTE);
 }
 
 // renderPluginStatus is the live receipt line: the last mutation result, its
@@ -450,7 +473,10 @@ function syncPluginControls() {
   if (focused) pluginBusyFocus = focused;
   document.querySelectorAll('#view-plugins [data-operator]').forEach(btn => {
     const gate = plugControlGate(btn.dataset.operator, cfg);
-    btn.disabled = busy || gate.unavailable;
+    // Before the first document every control stays disabled, Verify included:
+    // its route has no config gate, but the pane cannot offer an action against
+    // facts it has not read (F18a).
+    btn.disabled = busy || !pluginDoc || gate.unavailable;
     // The explanation rides the control from the same gate facts: a title for
     // pointer users and a visually-hidden described-by hint for assistive
     // technology. The hint is a sibling, never a child, so it cannot join the
@@ -747,6 +773,8 @@ registerOperatorAction('plugin-update', (value, button) => pluginUpdate(button))
 registerOperatorAction('plugin-rollback', id => pluginRollback(id));
 registerOperatorAction('plugin-uninstall', id => pluginUninstall(id));
 
-// Reflect availability before the first status document lands: with no config
-// known yet the config-dependent controls stay disabled (deny by default).
+// Pre-document state: the pane says the status is unavailable and every
+// management control stays disabled (deny by default) until the first
+// status document lands.
+renderPluginUnavailable();
 syncPluginControls();

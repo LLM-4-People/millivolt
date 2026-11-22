@@ -2,7 +2,7 @@
 // persistence and hash integration, and the signature-gated render that keeps
 // focus/selection/scroll across an unchanged bootstrap tick. Each scenario gets
 // an isolated page so no operator state leaks between them.
-const { pluginPage, pluginDocFixture, neutralModule } = require('../plugin_fixtures');
+const { pluginPage, pluginDocFixture, neutralModule, installPluginStub } = require('../plugin_fixtures');
 
 module.exports = async function pluginsView(H) {
   const { check, settleUntil, sleep, assembleHTML, dashboardDOM, loaded, pageOptions } = H;
@@ -310,6 +310,38 @@ module.exports = async function pluginsView(H) {
     check('enabling the named setting re-enables the control and clears its explanation',
       !checkBtn.disabled && !checkBtn.title && !checkBtn.hasAttribute('aria-describedby') &&
       !sd.getElementById('plug-hint-check-example-plugin'));
+    sw.close();
+  }
+
+  // ---- pre-document state (F18a): before the first status document lands the
+  // pane says plugin status unavailable instead of staying silently blank, and
+  // every management control stays disabled - Verify must not be alone-enabled
+  // just because its route has no config gate. The first accepted document
+  // clears the state through the normal render path. ----
+  {
+    const dom = dashboardDOM(assembleHTML(), pageOptions);
+    await loaded(dom);
+    const sw = dom.window, sd = sw.document;
+    // The base bootstrap stub carries no plugins section, so the boot fetch
+    // settles without delivering a document.
+    await sleep(30);
+    check('the pre-document pane says plugin status unavailable',
+      sd.getElementById('plugin-summary').textContent === 'plugin status unavailable');
+    const controls = [...sd.querySelectorAll('#view-plugins [data-operator]')];
+    check('every management control is disabled before the first document',
+      controls.length > 0 && controls.every(b => b.disabled));
+    check('pre-document controls carry no guessed reason',
+      controls.every(b => !b.title && !b.hasAttribute('aria-describedby')));
+    check('the pre-document regions explain the wait instead of staying blank',
+      sd.getElementById('plugin-modules').textContent.includes('Waiting for the plugin status document') &&
+      sd.getElementById('plugin-descriptors').textContent.includes('Waiting for the plugin status document'));
+    installPluginStub(sw, {});
+    sw.fetchBootstrap('full');
+    await settleUntil(() => sd.getElementById('plugin-summary').textContent.includes('enabled'));
+    check('the first document clears the unavailable state and the disable set',
+      sd.getElementById('plugin-summary').textContent === '1 module · enabled' &&
+      !sd.querySelector('[data-operator="plugin-verify"]').disabled &&
+      !sd.getElementById('plugin-modules').textContent.includes('Waiting'));
     sw.close();
   }
 
