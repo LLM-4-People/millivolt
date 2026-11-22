@@ -29,49 +29,63 @@ colors:
   clear-ink: "#2a241a"
 typography:
   readout:
-    fontFamily: 'ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace'
+    fontFamily: '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
     fontSize: "21px"
     fontWeight: 650
     lineHeight: 1.05
     letterSpacing: "-0.02em"
     fontFeature: "tnum"
+  readout-dual:
+    fontFamily: '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
+    fontSize: "17px"
+    fontWeight: 650
+    lineHeight: 1.05
+    letterSpacing: "-0.02em"
+    fontFeature: "tnum"
   brand:
-    fontFamily: 'ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace'
+    fontFamily: '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
     fontSize: "15px"
     fontWeight: 650
     lineHeight: 1.5
     letterSpacing: "-0.01em"
   heading:
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+    fontFamily: '"Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
     fontSize: "13px"
     fontWeight: 650
     lineHeight: 1.3
   body:
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+    fontFamily: '"Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.5
   data:
-    fontFamily: 'ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace'
+    fontFamily: '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
     fontSize: "11.5px"
     fontWeight: 400
     lineHeight: 1.5
   control:
-    fontFamily: 'ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace'
+    fontFamily: '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
     fontSize: "11px"
     fontWeight: 400
     letterSpacing: "normal"
+  secondary:
+    fontFamily: '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
+    fontSize: "10px"
+    fontWeight: 400
+    lineHeight: 1.5
   label:
-    fontFamily: 'ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace'
+    fontFamily: '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
     fontSize: "9px"
     fontWeight: 600
     lineHeight: 1.5
     letterSpacing: "0.12em"
 rounded:
   micro: "4px"
+  copy: "5px"
   select: "6px"
   row: "7px"
   control: "8px"
+  brand: "9px"
   panel: "10px"
   node: "11px"
   sheet: "12px"
@@ -214,9 +228,17 @@ Shared strengths keep tints from drifting surface by surface: status pills rest 
 
 ## Typography
 
-**Display Font:** system mono (`ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace`)
-**Body Font:** system sans (`-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`)
-**Label/Mono Font:** the same system mono
+**Display Font:** self-hosted JetBrains Mono (`"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace`)
+**Body Font:** self-hosted Instrument Sans (`"Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`)
+**Label/Mono Font:** the same JetBrains Mono stack
+
+Both faces ship inside the binary and the docs site (`internal/web/static/fonts`,
+with their OFL notice), variable across the 400-700 weight ramp, so every surface
+renders the same type without a third-party request; the system stacks are
+fallbacks only. Instrument Sans is the committed brand face: the design
+detector's overused-font warning on it is a recorded exception, not drift. The
+face is self-hosted and owner-committed, and the only overused-list member in the
+stack is the Roboto fallback.
 
 **Character:** The mono is the instrument's voice and the sans is the technician's marginal note. Measured facts never leave the mono; explanation never enters it.
 
@@ -227,6 +249,7 @@ Shared strengths keep tints from drifting surface by surface: status pills rest 
 - **Body** (400, 14px, line-height 1.5): help text, descriptions and dialog prose.
 - **Data** (400, 11.5px base, 11px in the drawer and menus, line-height 1.5): table cells, drawer body, menu rows and readout bands, always with tabular numerals.
 - **Control** (400, 11px): buttons, triggers and menu rows.
+- **Secondary** (400, 10px): muted secondary facts, menu sublines and notes, and the compact storm-banner copy.
 - **Label** (600, 9px, letter-spacing 0.12em): KPI labels; section and column labels run 9px to 10px at 0.05em to 0.08em.
 
 ### Named rules
@@ -291,6 +314,15 @@ The form language is rectangular and precise, with small radii that step with th
 - 11px: explorer node cards.
 - 12px: sheet-placement menus, provider sections and the phone settings sheet.
 - 14px: cards and the settings sheet.
+
+Below the component scale, three functional micro-radii are recorded exceptions,
+not corner rungs: 1px on the graduated ticks and preview bars, 2px on rail fills,
+flight segments and legend swatches, and 3px on the coverage rail itself - the
+timeframe recipe the quota meter and the theme preview reuse verbatim. The
+feather masks are the one place a literal rgba belongs outside the theme tokens:
+black alpha stencils (rgba(0,0,0,.7) at the header tick strip, rgba(0,0,0,.8) at
+the KPI and chart-totals tick baselines) act as mask geometry, not as surface
+palette colors.
 
 The signature silhouette is the graduated scale: a 1px minor tick every 7px and a 1px major tick every 35px, masked to feather at the edge it belongs to. It appears below the header, above the footer, along the KPI baseline, inside the timeframe coverage rail and on request-log day rules. It is a ruler, not a rule; most wearing sites feather it in their own direction.
 
@@ -384,6 +416,16 @@ Settings reads as an explorer topology, not a form dump: a modal sheet with a fi
 - **Fields:** label in 12px/600 sans, control in 12px mono on a raised fill with 8px radius; each row is a `1fr / minmax(220px, 300px)` grid separated by a hairline.
 - **States:** search hits accent the count, misses drop to 70%; disabled fields sit at 70%; the settings switch is the only capsule control (36px by 20px, 10px track radius, round knob).
 - **Actions:** Revert is a ghost button, Apply is the one accent-filled commit. At 720px the rail becomes a wrapped strip and rows go single column.
+
+### Plugins view
+The plugin management surface reuses the instrument's existing recipes; it
+introduces no new palette, font, shadow or motion.
+
+- **Pane:** the second top-level tab beside Traffic. In the locked one-screen layout it scrolls inside its own region with a stable scrollbar gutter (the drawer pattern); below the lock the page scrolls. The receipt line is the pane's one polite live region: 11px mono, muted at rest, ok/warn/err tones for the last mutation outcome, wrapping anywhere. The boot-bound note is 11px/1.5 sans prose, the Readout Is Mono rule's explanatory exception.
+- **Module card:** the node-card box at the control rung: 8px radius, raised fill, hairline border. The h3 head carries the id (650 12px mono, primary ink) and the version (10.5px mono, accent); there is no ABI chip, because the manifest boundary admits only v1. Capability chips are the 6px small-chip recipe (panel fill, strong hairline, 10px mono); failure and denial counts and metrics stay 10.5px mono, with err/warn tones only on nonzero facts. Staged rows reuse the same card with a warn pill at the status pill's strong 16% tint rung and no actions.
+- **Quota meter:** the timeframe coverage rail recipe verbatim: 6px rail, 3px radius, hairline border, tick-strip ground, 45% Signal Blue fill. A 56px muted label column names the window; the rail is decorative (aria-hidden) and one textual label carries both facts once, the used percent visually hidden beside the compact left readout. A malformed or absent value renders an honest unavailable row, never a fail-open gauge.
+- **Descriptor panel:** the row-rung box (7px radius, raised fill, hairline) in an auto-fit minmax(220px, 1fr) grid; the h4 title is 600 10.5px mono; key/value rows are a 0.9fr/1.1fr grid in 10.5px mono, muted keys and primary values, wrapping anywhere. Guest strings are escaped, bounded and stripped of Unicode format controls at render; money and model keys route through the shared formatters.
+- **Controls:** every action reuses .btn, .btn-accent for the one commit step and .btn-danger for the irreversible uninstall; the capability allowance checkbox shares the plugin-field focus token. A disabled control explains itself through a title and a visually-hidden described-by hint drawn from the same gate facts, and before the first status document the pane says so explicitly with every control disabled.
 
 ## Do's and don'ts
 
