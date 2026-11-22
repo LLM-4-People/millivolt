@@ -399,6 +399,17 @@ module.exports = async function pluginsView(H) {
         /\.plug-actions \.btn, \.plug-global \.btn, \.plug-install \.btn, \.plug-candidate \.btn \{[^}]*min-height:\s*var\(--tap\)/.test(match[2])));
   }
 
+  // ---- the plugins pane reserves its scrollbar gutter like the drawer body
+  // (the shared gutter pattern, F18g): the first module or a wrapped receipt
+  // must not shift the pane by a scrollbar width when the locked layout
+  // scrolls. ----
+  {
+    const css = H.fs.readFileSync(H.path.join(H.STATIC, 'css', 'dashboard.css'), 'utf8');
+    const rule = /#view-plugins \{([^}]*)\}/.exec(css);
+    check('the plugins pane reserves the scrollbar gutter in the locked layout',
+      !!rule && /scrollbar-gutter:\s*stable/.test(rule[1]));
+  }
+
   // ---- named typography rule: the boot-bound note is explanatory prose,
   // so it stays in the sans while the status readout beside it keeps the
   // mono instrument voice (DESIGN.md "The Readout Is Mono Rule", R2-C27). ----

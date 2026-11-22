@@ -676,7 +676,7 @@
        panel scrolls inside its own region instead of stretching the page. */
     .view-tabs { flex-shrink: 0; }
     #view-traffic { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
-    #view-plugins { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+    #view-plugins { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
     /* The status-line footer is a slim fixed-height rail in the locked column -
        it never shrinks and never grows, so it barely touches the log's space. */
     footer { flex-shrink: 0; }
