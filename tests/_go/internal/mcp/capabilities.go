@@ -207,6 +207,61 @@ func TestDataClassesAreOneCapabilityEach(t *testing.T) {
 	}
 }
 
+// TestAuditBodyPathIsAuditScoped pins the capture-body data class: the only
+// body-reading tool (audit_capture_get) requires read:audit, so a records-only
+// or metrics-only credential cannot read bodies. The sidecar-free listing reads
+// the storage signal (metrics) and the requests rows (records), never a body, so
+// it requires metrics AND records. A records+audit grant gets bodies but does
+// not list (the listing's storage-signal read is metrics-class); the full audit
+// grant lists and gets.
+func TestAuditBodyPathIsAuditScoped(t *testing.T) {
+	if !equalCapabilitySets(toolCapabilities["audit_capture_get"], capabilitySet(CapabilityAudit)) {
+		t.Errorf("audit_capture_get = %v, want {read:audit}", toolCapabilities["audit_capture_get"].Strings())
+	}
+	if !equalCapabilitySets(toolCapabilities["audit_captures_list"], capabilitySet(CapabilityMetrics, CapabilityRecords)) {
+		t.Errorf("audit_captures_list = %v, want {read:metrics, read:records}", toolCapabilities["audit_captures_list"].Strings())
+	}
+	const token = "0123456789abcdef"
+	listed := func(scopes CapabilitySet) map[string]bool {
+		service, err := NewServiceWithTransportAndScopes("http://127.0.0.1:8081", token, defaultTestLimits(), nil, scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := connect(t, service)
+		result, err := session.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]bool{}
+		for _, tool := range result.Tools {
+			names[tool.Name] = true
+		}
+		return names
+	}
+	for _, tc := range []struct {
+		name              string
+		grant             CapabilitySet
+		wantGet, wantList bool
+	}{
+		{"audit only", capabilitySet(CapabilityAudit), true, false},
+		{"records only", capabilitySet(CapabilityRecords), false, false},
+		{"metrics only", capabilitySet(CapabilityMetrics), false, false},
+		{"records+metrics", capabilitySet(CapabilityRecords, CapabilityMetrics), false, true},
+		{"records+audit", capabilitySet(CapabilityRecords, CapabilityAudit), true, false},
+		{"full audit grant", capabilitySet(CapabilityMetrics, CapabilityRecords, CapabilityAudit), true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			names := listed(tc.grant)
+			if names["audit_capture_get"] != tc.wantGet {
+				t.Errorf("audit_capture_get registered = %v, want %v", names["audit_capture_get"], tc.wantGet)
+			}
+			if names["audit_captures_list"] != tc.wantList {
+				t.Errorf("audit_captures_list registered = %v, want %v", names["audit_captures_list"], tc.wantList)
+			}
+		})
+	}
+}
+
 // TestToolDeclarationsMatchTheRegisteredSurface pins both directions of the
 // deny-by-default registration: every registered tool declares its routes in
 // the owner, and every declaration names a registered tool. A new tool

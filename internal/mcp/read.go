@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
 )
@@ -391,30 +390,33 @@ func (c *Client) throttleLimit(ctx context.Context, provider string) (throttleLi
 
 // captureRecords lists captured request records, newest first. The proxy has no
 // listing endpoint for captures, so the record ids come from a SQL probe over
-// the requests table: `debug = 1` marks a captured request,
-// `debug_session_id` names the session, and the request_debug sidecar must
-// still exist and not have expired. A NULL before is the same paired keyset
-// cursor the durable log page uses; a non-NULL before is sent even when its
-// record id is empty, because that empty id is a real boundary key.
+// the requests table: `debug = 1` marks a request a capture session matched and
+// `debug_session_id` names the session. The listing is sidecar-free: it does not
+// probe request_debug (the query route denies that table, whose bodies are
+// audit-class), so a listed id's document may still be absent after a failed
+// save or expired past debug_capture_ttl, and audit_capture_get answers 404 for
+// it. A NULL before is the same paired keyset cursor the durable log page uses;
+// a non-NULL before is sent even when its record id is empty, because that empty
+// id is a real boundary key.
 func (c *Client) captureRecords(ctx context.Context, sessionID string, before *pageCursor, limit int) (rows, error) {
-	statement := captureListingStatement(sessionID, before, limit, time.Now().UnixMilli())
+	statement := captureListingStatement(sessionID, before, limit)
 	return c.querySQL(ctx, statement)
 }
 
-// captureListingStatement is the one owner of the capture listing SQL. It
-// filters to rows whose request_debug sidecar exists and is still readable, so
-// the listing never advertises a capture document audit_capture_get would 404.
-// It also filters to record ids audit_capture_get can address: the capture route
-// trims surrounding whitespace from id before lookup while the sidecar key is
-// stored verbatim, so an empty or padded id could be listed but never read
-// back. Session and cursor text are byte-exact hex TEXT expressions rather than
-// quoted literals: a schema-valid value such as "a;b" or "attach" would
-// otherwise trip the proxy's statement gate even though SQLite would parse it.
-func captureListingStatement(sessionID string, before *pageCursor, limit int, nowMs int64) string {
+// captureListingStatement is the one owner of the capture listing SQL. It lists
+// requests WHERE debug = 1 without touching request_debug: the query route
+// denies that table, so the listing cannot probe the sidecar and a listed id is
+// not guaranteed readable (audit_capture_get answers 404 for an absent or
+// expired document). It still filters to record ids audit_capture_get can
+// address: the capture route trims surrounding whitespace from id before lookup
+// while the sidecar key is stored verbatim, so an empty or padded id could be
+// listed but never read back. Session and cursor text are byte-exact hex TEXT
+// expressions rather than quoted literals: a schema-valid value such as "a;b"
+// or "attach" would otherwise trip the proxy's statement gate even though SQLite
+// would parse it.
+func captureListingStatement(sessionID string, before *pageCursor, limit int) string {
 	statement := "SELECT id, started_at, status_code, provider, model, client, debug_session_id, cost FROM requests" +
-		" WHERE debug = 1 AND id != '' AND id = trim(id, " + sqlHexText(captureIDTrimSpace) + ")" +
-		" AND EXISTS (SELECT 1 FROM request_debug AS d WHERE d.id = requests.id AND (d.expires_at = 0 OR d.expires_at > " +
-		strconv.FormatInt(nowMs, 10) + "))"
+		" WHERE debug = 1 AND id != '' AND id = trim(id, " + sqlHexText(captureIDTrimSpace) + ")"
 	if sessionID != "" {
 		statement += " AND debug_session_id = " + sqlHexText(sessionID)
 	}

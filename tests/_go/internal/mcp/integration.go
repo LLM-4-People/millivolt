@@ -688,22 +688,34 @@ func TestLiveDevInstanceExercisesEveryTool(t *testing.T) {
 	sendFixtureRequest(t, live.origin, upstream)
 
 	var captureID string
-	eventually(t, "a captured request to appear", func() bool {
+	var capture map[string]any
+	// The listing is sidecar-free, so a listed id's document may not be durable
+	// yet (the debug flag is set when the session matches, the sidecar save runs
+	// after). Wait for the get to succeed rather than assuming a listed id is
+	// readable; a 404 is a tool error result, not a transport failure.
+	eventually(t, "a captured request to become readable", func() bool {
 		listed := live.invoke(t, "audit_captures_list", map[string]any{"session_id": sessionID})
 		for _, entry := range array(t, listed, "records") {
 			record, ok := entry.(map[string]any)
 			if !ok {
 				continue
 			}
-			if id, ok := record["id"].(string); ok {
-				captureID = id
-				return true
+			id, ok := record["id"].(string)
+			if !ok || id == "" {
+				continue
 			}
+			live.record("audit_capture_get")
+			result := call(t, live.session, "audit_capture_get", map[string]any{"record_id": id})
+			if result.IsError {
+				continue
+			}
+			captureID = id
+			capture = structured(t, result)
+			return true
 		}
 		return false
 	})
 
-	capture := live.invoke(t, "audit_capture_get", map[string]any{"record_id": captureID})
 	document, ok := capture["document"].(map[string]any)
 	if !ok || document == nil {
 		t.Fatalf("the capture document must decode: %v", capture["document"])

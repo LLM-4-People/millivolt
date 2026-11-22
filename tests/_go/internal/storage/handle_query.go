@@ -24,6 +24,7 @@ func TestHandleQueryRejectsNonSelect(t *testing.T) {
 		"SELECT * FROM requests; DROP TABLE requests", // multi-statement
 		"WITH x AS (SELECT 1) SELECT * FROM x",        // not SELECT-leading
 		"UPDATE requests SET model='x'",
+		"SELECT payload FROM request_debug", // capture bodies are audit-class
 	}
 	for _, q := range reject {
 		req := httptest.NewRequest("GET", "/metrics/query?q="+url.QueryEscape(q), nil)
@@ -175,6 +176,39 @@ func TestValidateQueryDeniesReadOnlyCapabilityFunctions(t *testing.T) {
 		"SELECT started_at, model FROM requests LIMIT 10",
 		"SELECT COUNT(*) AS n, SUM(cost) AS total FROM requests WHERE started_at > 0",
 		"SELECT conversation_id, COUNT(*) FROM requests GROUP BY conversation_id",
+	} {
+		if err := validateQuery(q); err != nil {
+			t.Errorf("validateQuery(%q) = %v, want nil", q, err)
+		}
+	}
+}
+
+// TestValidateQueryDeniesRequestDebug pins the audit-class data ceiling: capture
+// bodies live in request_debug, and the records-class query route must refuse
+// any statement that names the table, for every caller. The one body path is the
+// capture endpoint (audit-scoped). The denial is the pre-execution gate, so a
+// refused statement never reaches the engine or returns a row.
+func TestValidateQueryDeniesRequestDebug(t *testing.T) {
+	for _, q := range []string{
+		"SELECT payload FROM request_debug",
+		"SELECT * FROM request_debug WHERE id = 'x'",
+		"SELECT d.payload FROM request_debug AS d",
+		"SELECT id FROM requests WHERE id IN (SELECT id FROM request_debug)",
+		"SELECT payload FROM main.request_debug",
+		`SELECT payload FROM "request_debug"`,
+		"select payload from request_debug",
+	} {
+		if err := validateQuery(q); err == nil {
+			t.Errorf("validateQuery(%q) = nil, want the request_debug denial", q)
+		}
+	}
+	// Ordinary record tables and the requests.debug FLAG column stay readable:
+	// the denial is the request_debug table, not the debug column or a
+	// superstring spelling.
+	for _, q := range []string{
+		"SELECT id, debug, debug_session_id FROM requests WHERE debug = 1",
+		"SELECT COUNT(*) AS n FROM requests WHERE debug = 1",
+		"SELECT started_at, model FROM requests LIMIT 10",
 	} {
 		if err := validateQuery(q); err != nil {
 			t.Errorf("validateQuery(%q) = %v, want nil", q, err)

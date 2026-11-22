@@ -11,7 +11,7 @@ import (
 
 // QueryInput is a single bounded SELECT.
 type QueryInput struct {
-	SQL string `json:"sql" jsonschema:"one SELECT statement; the proxy rejects anything else, any ';', and ATTACH/DETACH/PRAGMA/LOAD_EXTENSION"`
+	SQL string `json:"sql" jsonschema:"one SELECT statement; the proxy rejects anything else, any ';', ATTACH/DETACH/PRAGMA/LOAD_EXTENSION, and request_debug (capture bodies are audit-class, read via audit_capture_get)"`
 	// MaxRows caps the returned rows client-side. 0 uses this server's default.
 	MaxRows int `json:"max_rows,omitempty" jsonschema:"optional row cap; the result is truncated with an explicit marker, never silently"`
 }

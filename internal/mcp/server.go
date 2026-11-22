@@ -158,7 +158,7 @@ func (s *Service) Register(server *sdk.Server) {
 	addTool(server, s.scopes, &sdk.Tool{
 		Name:        "query",
 		Title:       "Run a SQL SELECT",
-		Description: "Run ONE bounded SELECT against the durable database and return the rows. Must start with SELECT, contain no ';', and name no ATTACH/DETACH/PRAGMA/LOAD_EXTENSION. This is the ONLY tool that can express a time range: use WHERE started_at >= strftime('%s','now')*1000 - 3600000 for the last hour, because unixnow() does not exist in this build. There is no cursor, so page in SQL with keyset pagination (WHERE (started_at, id) < (?, ?)) instead of OFFSET. Rows are clamped on BOTH volume and encoded size, with an explicit marker naming what was withheld, so a wide SELECT * is clamped long before the row cap. Returns 503 when durable storage is disabled. This is not a sandbox: it reads the same tables the dashboard reads, including sensitive request_debug.payload bodies.",
+		Description: "Run ONE bounded SELECT against the durable database and return the rows. Must start with SELECT, contain no ';', and name no ATTACH/DETACH/PRAGMA/LOAD_EXTENSION. This is the ONLY tool that can express a time range: use WHERE started_at >= strftime('%s','now')*1000 - 3600000 for the last hour, because unixnow() does not exist in this build. There is no cursor, so page in SQL with keyset pagination (WHERE (started_at, id) < (?, ?)) instead of OFFSET. Rows are clamped on BOTH volume and encoded size, with an explicit marker naming what was withheld, so a wide SELECT * is clamped long before the row cap. Returns 503 when durable storage is disabled. It reads the record tables the dashboard reads, but request_debug is denied: captured request/response bodies are audit-class and are read only through audit_capture_get.",
 		Annotations: readOnly("Run a SQL SELECT"),
 	}, s.query)
 
@@ -221,7 +221,7 @@ func (s *Service) Register(server *sdk.Server) {
 	addTool(server, s.scopes, &sdk.Tool{
 		Name:        "audit_captures_list",
 		Title:       "List captured requests",
-		Description: "List the requests that have a stored capture document, newest first, paging with the paired before_ms/before_id cursor. The proxy has no capture listing endpoint: this is a bounded SELECT over requests WHERE debug = 1 with an existing, unexpired request_debug sidecar, so it shows stored documents only. Each row's id is what audit_capture_get takes.",
+		Description: "List the requests a capture session matched, newest first, paging with the paired before_ms/before_id cursor. The proxy has no capture listing endpoint: this is a bounded SELECT over requests WHERE debug = 1. It does not probe the request_debug sidecar, so a listed id's document may be absent after a failed save or expired, and audit_capture_get answers 404 for it. Each row's id is what audit_capture_get takes.",
 		Annotations: readOnly("List captured requests"),
 	}, s.auditCapturesList)
 

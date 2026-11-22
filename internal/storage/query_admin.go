@@ -216,14 +216,17 @@ func queryEngineLimit(err error) bool {
 }
 
 // validateQuery enforces the dashboard query contract: a single SELECT
-// statement, nothing else. The read pool is opened mode=ro as a second layer
-// of defense - but mode=ro only pins the MAIN database read-only: SQLite still
-// honors ATTACH on a read-only connection and opens the attached DB read-write.
-// So ATTACH (and other schema/mutation keywords that can ride a SELECT-leading
-// string) are denied here explicitly. The pinned modernc.org/sqlite v1.61.0
-// does expose an authorizer (AuthorizerRegisterer, installable per connection
-// through RegisterConnectionHook) and a _defensive=1 DSN switch, but neither
-// is wired into this build yet, so this keyword boundary remains the owner.
+// statement, nothing else. The SELECT-leading boundary is owned by
+// validateSelectStatement below, so a read-only PRAGMA arm can branch on the
+// prefix here without reworking the SELECT path. The read pool is opened
+// mode=ro as a second layer of defense - but mode=ro only pins the MAIN
+// database read-only: SQLite still honors ATTACH on a read-only connection and
+// opens the attached DB read-write. So ATTACH (and other schema/mutation
+// keywords that can ride a SELECT-leading string) are denied explicitly. The
+// pinned modernc.org/sqlite v1.61.0 does expose an authorizer
+// (AuthorizerRegisterer, installable per connection through
+// RegisterConnectionHook) and a _defensive=1 DSN switch, but neither is wired
+// into this build yet, so this keyword boundary remains the owner.
 //
 // A keyword filter alone is not enough, because SQLite also exposes read-only
 // capabilities as ordinary table-valued functions that never spell a denied
@@ -241,6 +244,16 @@ func validateQuery(q string) error {
 	if !strings.HasPrefix(strings.ToUpper(t), "SELECT") {
 		return errNotSelect
 	}
+	return validateSelectStatement(t)
+}
+
+// validateSelectStatement owns the SELECT-leading query boundary. t is already
+// trimmed and SELECT-leading. It denies the statement terminator, the
+// side-effecting keywords, the raw-page/PRAGMA table-valued functions, and any
+// access to request_debug: capture bodies are audit-class and the query route
+// is records-class, so the one body path is the capture endpoint, not ad-hoc
+// SQL. This is the route's data-class ceiling, enforced for every caller.
+func validateSelectStatement(t string) error {
 	// Single statement only: reject any statement terminator.
 	if strings.Contains(t, ";") {
 		return errNotSelect
@@ -272,6 +285,17 @@ func validateQuery(q string) error {
 		if strings.Contains(up, fn) {
 			return errNotSelect
 		}
+	}
+	// request_debug holds the captured request/response bodies. It is an
+	// identifier like the keywords above, so the same word-boundary grammar
+	// applies: FROM request_debug, an alias, a schema-qualified or quoted
+	// spelling and a subquery all name the bare word and are denied, while a
+	// column literally named request_debug is denied with the table - the
+	// accepted cost. The live schema probe still returns the table's DDL as
+	// metadata from sqlite_schema; this denies reading its rows, not knowing
+	// it exists.
+	if containsWord(up, "REQUEST_DEBUG") {
+		return errNotSelect
 	}
 	return nil
 }
