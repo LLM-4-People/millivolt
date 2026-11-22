@@ -191,7 +191,9 @@ func TestDisabledPluginAdminRoutesRefuseEveryMutation(t *testing.T) {
 		{http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`},
 		{http.MethodDelete, "/admin/plugins", ""},
 	}
-	before := pluginUploadTempFiles(t)
+	// No plugin dir is configured here, so any staging would have to land in
+	// the process temp directory; the enabled-upload refusals scan plugin_dir.
+	before := pluginUploadTempFiles(t, os.TempDir())
 	for _, tc := range mutations {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, pluginJSONRequest(tc.method, tc.target, tc.body))
@@ -214,7 +216,7 @@ func TestDisabledPluginAdminRoutesRefuseEveryMutation(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("disabled multipart install status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if after := pluginUploadTempFiles(t); len(after) != len(before) {
+	if after := pluginUploadTempFiles(t, os.TempDir()); len(after) != len(before) {
 		t.Fatalf("disabled upload staged temp files: %v", after)
 	}
 	// One audit line per mutation, naming the route path; the status GET adds

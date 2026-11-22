@@ -209,8 +209,8 @@ fi
 }
 
 func TestComposeIsolationContract(t *testing.T) {
-	const normal = `{"name":"millivolt","services":{"millivolt":{"image":"released","container_name":"millivolt","read_only":true,"mem_limit":"1073741824","pids_limit":512,"ports":[{"host_ip":"127.0.0.1","published":"8080","target":8080}],"volumes":[{"type":"volume","source":"data","target":"/data"},{"type":"volume","source":"config","target":"/config"}]}},"volumes":{"data":{"name":"millivolt_data"},"config":{"name":"millivolt_config"}}}`
-	const dev = `{"name":"millivolt-dev","services":{"millivolt-dev":{"image":"built","container_name":"millivolt-dev","build":{"context":"/fixture"},"pull_policy":"build","read_only":true,"mem_limit":"1073741824","pids_limit":512,"ports":[{"host_ip":"127.0.0.1","published":"8081","target":8080}],"volumes":[{"type":"volume","source":"data","target":"/data"},{"type":"volume","source":"config","target":"/config"}]}},"volumes":{"data":{"name":"millivolt-dev_data"},"config":{"name":"millivolt-dev_config"}}}`
+	const normal = `{"name":"millivolt","services":{"millivolt":{"image":"released","container_name":"millivolt","read_only":true,"mem_limit":"1073741824","pids_limit":512,"ports":[{"host_ip":"127.0.0.1","published":"8080","target":8080}],"volumes":[{"type":"volume","source":"data","target":"/data"},{"type":"volume","source":"config","target":"/config"},{"type":"volume","source":"plugins","target":"/plugins"}]}},"volumes":{"data":{"name":"millivolt_data"},"config":{"name":"millivolt_config"},"plugins":{"name":"millivolt_plugins"}}}`
+	const dev = `{"name":"millivolt-dev","services":{"millivolt-dev":{"image":"built","container_name":"millivolt-dev","build":{"context":"/fixture"},"pull_policy":"build","read_only":true,"mem_limit":"1073741824","pids_limit":512,"ports":[{"host_ip":"127.0.0.1","published":"8081","target":8080}],"volumes":[{"type":"volume","source":"data","target":"/data"},{"type":"volume","source":"config","target":"/config"},{"type":"volume","source":"plugins","target":"/plugins"}]}},"volumes":{"data":{"name":"millivolt-dev_data"},"config":{"name":"millivolt-dev_config"},"plugins":{"name":"millivolt-dev_plugins"}}}`
 	if err := validateCompose([]byte(normal), []byte(dev)); err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +237,13 @@ func TestComposeIsolationContract(t *testing.T) {
 		strings.Replace(normal, `"mem_limit":"1073741824"`, `"mem_limit":"536870912"`, 1),
 		strings.Replace(normal, `"pids_limit":512`, `"pids_limit":1024`, 1),
 		strings.Replace(normal, `"container_name":"millivolt"`, `"container_name":"global"`, 1),
+		// The plugin volume is part of the persistence contract: upload
+		// staging and installed archives live beside plugin_dir, so a
+		// deployment without the writable /plugins volume is refused (M6).
+		strings.Replace(normal, `,{"type":"volume","source":"plugins","target":"/plugins"}`, "", 1),
+		strings.Replace(normal, `"plugins":{"name":"millivolt_plugins"}`, `"plugins":{"name":"millivolt_plugins","external":true}`, 1),
+		strings.Replace(normal, `"target":"/plugins"`, `"target":"/config"`, 1),
+		strings.Replace(normal, `"target":"/plugins"`, `"target":"/tmp"`, 1),
 		`{"services":{}}`, `null`, `invalid`,
 	} {
 		if err := validateCompose([]byte(bad), []byte(dev)); err == nil {
@@ -254,6 +261,7 @@ func TestComposeIsolationContract(t *testing.T) {
 		strings.Replace(dev, `"name":"millivolt-dev"`, `"name":"millivolt"`, 1),
 		strings.Replace(dev, `millivolt-dev_data`, `millivolt_data`, 1),
 		strings.Replace(dev, `"ports":[`, `"ports":[{"host_ip":"127.0.0.1","published":"8080","target":8080},`, 1),
+		strings.Replace(dev, `,{"type":"volume","source":"plugins","target":"/plugins"}`, "", 1),
 	} {
 		if err := validateCompose([]byte(normal), []byte(bad)); err == nil {
 			t.Errorf("accepted unsafe development Compose model %s", bad)

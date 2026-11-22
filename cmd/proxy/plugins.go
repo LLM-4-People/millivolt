@@ -592,11 +592,20 @@ func handlePluginRollback(cfg *config.Config, trust *plugins.Trust) http.Handler
 }
 
 // installUploadedPlugin streams one multipart file part into a private temp
-// file and installs it. The cleanup defer is registered BEFORE the part loop,
-// so every early return (second file, chmod, copy, close, over-cap) removes
-// the temp file instead of leaking up to one archive cap (R1-36).
+// file staged beside plugin_dir and installs it. Staging follows the
+// destination volume (the backup owner's pattern): a hardened deployment's
+// small /tmp tmpfs never caps an upload the plugin volume can hold, and an
+// unusable process temp directory cannot refuse a valid install (M6). The
+// staging name carries NO archive suffix, so scanPluginDir's .wasm/.mvplugin
+// filter never sees a partial upload. The cleanup defer is registered BEFORE
+// the part loop, so every early return (second file, chmod, copy, close,
+// over-cap) removes the temp file instead of leaking up to one archive cap
+// (R1-36).
 func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.Trust) (plugins.InstallReport, error) {
 	var report plugins.InstallReport
+	if err := plugins.RequirePlainDir(cfg.PluginDir); err != nil {
+		return report, err
+	}
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return report, err
@@ -625,7 +634,7 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 			part.Close()
 			return report, errInvalidUpload
 		}
-		tmp, err := os.CreateTemp("", "millivolt-plugin-upload-*"+plugins.PackageArchiveSuffix)
+		tmp, err := os.CreateTemp(cfg.PluginDir, "millivolt-plugin-upload-*")
 		if err != nil {
 			part.Close()
 			return report, err

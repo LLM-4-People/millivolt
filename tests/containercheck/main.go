@@ -430,14 +430,14 @@ func decodeCompose(data []byte) (composeModel, error) {
 	if !ok || model.Name == "" || len(model.Services) != 1 || service.Image == "" || (service.ContainerName != "" && service.ContainerName != model.Name) || !service.ReadOnly || len(service.Ports) != 1 || service.Ports[0].HostIP != "127.0.0.1" || service.Ports[0].Published == "" || service.Ports[0].Target != 8080 {
 		return model, errors.New("Compose must contain one read-only, loopback-published service named after the project, with no container name or the same one")
 	}
-	if len(service.Volumes) != 2 || len(model.Volumes) != 2 {
-		return model, errors.New("Compose must keep exactly two named persistence volumes")
+	if len(service.Volumes) != 3 || len(model.Volumes) != 3 {
+		return model, errors.New("Compose must keep exactly three named persistence volumes")
 	}
 	seen, names := map[string]bool{}, map[string]bool{}
 	for _, volume := range service.Volumes {
 		definition := model.Volumes[volume.Source]
-		if volume.Type != "volume" || definition.Name == "" || definition.External || names[definition.Name] || (volume.Target != "/data" && volume.Target != "/config") || seen[volume.Target] {
-			return model, errors.New("Compose must keep separate project-owned /data and /config volumes")
+		if volume.Type != "volume" || definition.Name == "" || definition.External || names[definition.Name] || (volume.Target != "/data" && volume.Target != "/config" && volume.Target != "/plugins") || seen[volume.Target] {
+			return model, errors.New("Compose must keep separate project-owned /data, /config and /plugins volumes")
 		}
 		seen[volume.Target] = true
 		names[definition.Name] = true

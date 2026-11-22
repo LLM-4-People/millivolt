@@ -12,7 +12,7 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG REVISION
 # The collector runs on BUILDPLATFORM and queries the target graph itself.
-RUN mkdir -p /out/data /out/config && \
+RUN mkdir -p /out/data /out/config /out/plugins && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -buildvcs=false \
       -ldflags="-s -X $(go list -m).revisionOverride=$REVISION" -o /out/millivolt ./cmd/proxy && \
     go run -mod=readonly ./scripts/licenses -target "$TARGETOS/$TARGETARCH" -out /out/licenses
@@ -22,6 +22,9 @@ COPY --from=build /out/millivolt /millivolt
 COPY --from=build /out/licenses /usr/share/licenses/millivolt
 COPY --from=build --chown=65532:65532 /out/data/ /data/
 COPY --from=build --chown=65532:65532 /out/config/ /config/
+# The plugin volume seeds from this runtime-owned directory, so a fresh named
+# volume is writable by the nonroot user without a host chown.
+COPY --from=build --chown=65532:65532 /out/plugins/ /plugins/
 # Docker seeds a fresh config volume from this generated example. Existing
 # volume contents are retained; Settings owns subsequent private edits.
 COPY --chown=65532:65532 --chmod=0600 proxy.example.yaml /config/proxy.yaml

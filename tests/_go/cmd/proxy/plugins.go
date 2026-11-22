@@ -473,6 +473,31 @@ func TestAdminPluginInstallUploadAndUninstall(t *testing.T) {
 	}
 }
 
+// TestAdminPluginUploadStagesOnThePluginVolume proves upload staging follows
+// the destination volume: a valid upload installs even when the process temp
+// directory is unusable, because the staging file is created beside plugin_dir
+// (M6). The earlier TMPDIR staging refused archives the plugin volume could
+// hold, and a hardened deployment's small /tmp tmpfs capped the upload below
+// the documented archive limit.
+func TestAdminPluginUploadStagesOnThePluginVolume(t *testing.T) {
+	cfg := pluginDirConfig(t)
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
+	rec := httptest.NewRecorder()
+	handlePluginInstall(cfg, nil, nil).ServeHTTP(rec, multipartPluginRequest(t, pluginArchiveBytes(t, "fixture", "0.1.0", "", nil)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("install with unusable TMPDIR status = %d: %s", rec.Code, rec.Body.String())
+	}
+	// The committed archive is the only directory entry: the suffix-less
+	// staging file was consumed and cleaned up, never left beside it.
+	entries, err := os.ReadDir(cfg.PluginDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "fixture.mvplugin" {
+		t.Fatalf("plugin dir entries = %v, want only the committed archive", entries)
+	}
+}
+
 func TestAdminPluginInstallUploadRefusals(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	h := handlePluginInstall(cfg, nil, nil)
@@ -555,7 +580,7 @@ func TestAdminPluginInstallUploadRefusals(t *testing.T) {
 // and the temp-file cleanup on the over-cap path.
 func TestAdminPluginUploadOversizedRefused(t *testing.T) {
 	cfg := pluginDirConfig(t)
-	before := pluginUploadTempFiles(t)
+	before := pluginUploadTempFiles(t, cfg.PluginDir)
 	pr, pw := io.Pipe()
 	writer := multipart.NewWriter(pw)
 	go func() {
@@ -581,7 +606,7 @@ func TestAdminPluginUploadOversizedRefused(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("oversized upload status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if after := pluginUploadTempFiles(t); len(after) != len(before) {
+	if after := pluginUploadTempFiles(t, cfg.PluginDir); len(after) != len(before) {
 		t.Fatalf("oversized upload leaked temp files: %v", after)
 	}
 	if _, err := os.Stat(filepath.Join(cfg.PluginDir, "big.mvplugin")); !os.IsNotExist(err) {
@@ -594,7 +619,7 @@ func TestAdminPluginUploadOversizedRefused(t *testing.T) {
 // refusal path (the PR leaked it, R1-36).
 func TestAdminPluginUploadCleanupOnRefusal(t *testing.T) {
 	cfg := pluginDirConfig(t)
-	before := pluginUploadTempFiles(t)
+	before := pluginUploadTempFiles(t, cfg.PluginDir)
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 	for _, name := range []string{"a.mvplugin", "b.mvplugin"} {
@@ -612,14 +637,18 @@ func TestAdminPluginUploadCleanupOnRefusal(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("two-file upload status = %d", rec.Code)
 	}
-	if after := pluginUploadTempFiles(t); len(after) != len(before) {
+	if after := pluginUploadTempFiles(t, cfg.PluginDir); len(after) != len(before) {
 		t.Fatalf("refused upload leaked temp files: %v", after)
 	}
 }
 
-func pluginUploadTempFiles(t *testing.T) []string {
+// pluginUploadTempFiles lists the upload staging entries in dir. Staging
+// lives beside plugin_dir (M6), so the enabled-upload refusals scan the
+// destination volume; a caller with no configured plugin dir scans the
+// process temp directory to prove nothing stages there either.
+func pluginUploadTempFiles(t *testing.T, dir string) []string {
 	t.Helper()
-	entries, err := os.ReadDir(os.TempDir())
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

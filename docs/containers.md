@@ -100,6 +100,7 @@ see Docker's [Linux post-installation guidance](https://docs.docker.com/engine/i
 | --- | --- |
 | `/data` | Writable database directory, including SQLite WAL/SHM sidecars. Mount the directory, not just `proxy.db`. |
 | `/config` | Writable private configuration directory. The image bundles `/config/proxy.yaml` from the generated example; if deliberately absent, the application uses neutral built-in defaults. |
+| `/plugins` | Writable plugin directory: rule packs, installed `.mvplugin` archives, retained rollback archives and upload staging. Used when `plugin_dir` points here; see [plugin state](#plugin-state). |
 
 Fresh named config volumes receive the image's bundled example, owned by
 UID/GID `65532:65532` with mode `0600`. No separate configuration download is
@@ -175,6 +176,54 @@ Container stop sends SIGTERM, which cancels unfinished requests before
 draining storage. Allow enough stop grace time for the configured shutdown and
 queued writes; forced termination can prevent that drain. No stop/flush can
 recover records already dropped under storage overload.
+
+### Plugin state
+
+The supplied Compose mounts a writable `plugins` volume at `/plugins`, and the
+image prepares that directory owned by the runtime UID, so a fresh named volume
+is writable without a host chown. To run the plugin platform, set
+`plugins_enabled: true` and `plugin_dir: /plugins` in the saved configuration.
+Keep `plugin_trust_file`, `plugin_lock_file` and `plugin_credentials_file` in
+`/config`: the placement gate refuses a security file that resolves inside
+`plugin_dir` or `plugin_inbox_dir`, because those directories hold
+attacker-writable plugin entries. The [package contract](plugin-package.md)
+owns the archive rules and the [settings reference](settings.md#plugins) lists
+every plugin key.
+
+Upload staging follows the destination volume. The install route stages one
+multipart upload beside `plugin_dir`, never in the process temp directory, so
+the bounded `/tmp` tmpfs cannot cap an upload the plugin volume can hold and an
+unusable `TMPDIR` cannot refuse a valid install. The staging name carries no
+archive suffix, so a directory scan never sees a partial upload, and every exit
+path removes the staging file.
+
+Size the volume for the archive bounds, not the steady state: one archive is
+capped at 32 MiB and the directory loads at most 16 active modules, so budget
+16 x 32 MiB for active archives, plus one retained previous archive per updated
+plugin for rollback, plus one in-flight upload staging copy. Memory sizing is
+separate: each guest's linear memory is capped at 8 MiB, so 16 guests add up to
+128 MiB on top of the documented steady state. The default `1g` container
+ceiling leaves headroom for both; raise it with the same observations as any
+other memory growth.
+
+Guest `http:fetch` credentials are env-only. A guest URL expands only the
+`MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>` family, never the operator token, so
+forward one variable per credential id a rule pack references, named with the
+id's uppercase image and separators as underscores. The Compose file carries a
+commented example; an unset name stays unavailable to guests, and no credential
+value enters the config volume or Settings output. Scoped MCP credentials are
+the separate file-based `plugin_credentials_file` mechanism; the
+[MCP guide](mcp.md#scoped-plugin-credentials) owns that schema.
+
+An ingress in front of the operator plane must allow at least 33 MiB request
+bodies on the install route: the route accepts the 32 MiB archive cap plus the
+named 1 MiB multipart overhead, and a smaller edge body limit refuses a valid
+archive before the proxy sees it. The [reverse proxy](reverse-proxy.md) sample
+leaves the body gate to the application for this reason.
+
+Plugin archives and rule packs survive image replacement on the named volume.
+They are not part of the Settings `.mvb` archive, which carries configuration
+and database only; back up the `plugins` volume alongside `data` and `config`.
 
 ### Image-only backup and restore
 
