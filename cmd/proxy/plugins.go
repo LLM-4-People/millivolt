@@ -257,9 +257,14 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 					return
 				}
 				auditLog("plugin_pin", "outcome", "ok", "pinned", len(pinned))
+				// The pin report carries the same restart fact as every other
+				// mutator: the running process keeps its loaded pins, so applying
+				// the new pin file always takes a restart. The dashboard consumes
+				// this field instead of hardcoding the restart truth (F18b).
 				writePluginsJSON(w, struct {
-					Pinned []string `json:"pinned"`
-				}{Pinned: pinned})
+					Pinned          []string `json:"pinned"`
+					RestartRequired bool     `json:"restart_required"`
+				}{Pinned: pinned, RestartRequired: true})
 			default:
 				adminjson.WriteErrorJSON(w, http.StatusBadRequest, "action must be verify or pin")
 			}

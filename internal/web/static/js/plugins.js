@@ -393,7 +393,7 @@ const pluginUninstallValid = st => !!st && typeof st.id === 'string' && st.id !=
 const pluginUpdateValid = st => !!st && typeof st.id === 'string' && typeof st.to_version === 'string';
 const pluginRollbackValid = st => !!st && typeof st.id === 'string' && typeof st.version === 'string';
 const pluginVerifyValid = st => !!st && typeof st.ok === 'boolean' && Array.isArray(st.modules);
-const pluginPinValid = st => !!st && Array.isArray(st.pinned);
+const pluginPinValid = st => !!st && Array.isArray(st.pinned) && st.restart_required === true;
 const pluginCheckValid = st => !!st && Array.isArray(st.candidates);
 
 // pluginBusyFocus carries the focused control's identity across the busy gate's
@@ -677,7 +677,7 @@ async function pluginPin() {
   });
   if (!ok) return;
   await pluginMutate({ action: 'pin' }, report => {
-    pluginReceipt('Pinned ' + countPhrase(report.pinned.length, 'module'), true, false, 'plugin-pin');
+    pluginReceipt('Pinned ' + countPhrase(report.pinned.length, 'module'), report.restart_required, false, 'plugin-pin');
   }, { valid: pluginPinValid, fail: 'could not pin the plugins' });
 }
 

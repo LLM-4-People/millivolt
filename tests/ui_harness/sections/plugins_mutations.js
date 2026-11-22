@@ -270,7 +270,7 @@ module.exports = async function pluginsMutations(H) {
   {
     const state = { reports: { '/admin/plugins': body => body.action === 'verify'
       ? { ok: true, modules: [{ file: 'example-plugin.mvplugin', id: 'example-plugin', ok: true }] }
-      : { pinned: ['example-plugin.mvplugin'] } } };
+      : { pinned: ['example-plugin.mvplugin'], restart_required: true } } };
     const { sw, sd } = await pluginControlsReady(H, state);
     sd.querySelector('[data-operator="plugin-verify"]').click();
     await settleUntil(() => postsTo(state, '/admin/plugins').length === 1);
@@ -296,12 +296,33 @@ module.exports = async function pluginsMutations(H) {
     sw.close();
   }
 
+  // ---- the pin receipt consumes the server's restart fact (F18b): a report
+  // without restart_required is malformed and refused, never accepted into a
+  // success receipt with a hardcoded restart truth. ----
+  {
+    const state = { reports: { '/admin/plugins': body => body.action === 'verify'
+      ? { ok: true, modules: [] }
+      : { pinned: ['example-plugin.mvplugin'] } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-operator="plugin-pin"]').click();
+      await sleep(30);
+      check('a pin report without the restart fact is refused, not hardcoded into a success',
+        sd.getElementById('plugin-status').dataset.tone === 'err' &&
+        sd.getElementById('plugin-status').textContent.includes('could not pin the plugins') &&
+        !sd.getElementById('plugin-status').textContent.includes('Pinned'));
+    } finally { sw.ocConfirm = originalConfirm; }
+    sw.close();
+  }
+
   // ---- verify/pin receipts agree the module count (n=1 and n=2, never undefined) ----
   {
     const okModule = { file: 'example-plugin.mvplugin', id: 'example-plugin', ok: true };
     const badModule = { file: 'second-plugin.mvplugin', id: 'second-plugin', ok: false };
     let verifyReport = { ok: true, modules: [okModule, { ...okModule, file: 'second-plugin.mvplugin', id: 'second-plugin' }] };
-    let pinReport = { pinned: ['example-plugin.mvplugin', 'second-plugin.mvplugin'] };
+    let pinReport = { pinned: ['example-plugin.mvplugin', 'second-plugin.mvplugin'], restart_required: true };
     const state = { reports: { '/admin/plugins': body => body.action === 'verify' ? verifyReport : pinReport } };
     const { sw, sd } = await pluginControlsReady(H, state);
     const status = () => sd.getElementById('plugin-status').textContent;

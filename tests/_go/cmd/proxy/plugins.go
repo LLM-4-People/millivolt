@@ -361,13 +361,21 @@ func TestAdminPluginsVerifyAndPinAreGlobal(t *testing.T) {
 		t.Fatalf("pin status = %d: %s", rec.Code, rec.Body.String())
 	}
 	var pinned struct {
-		Pinned []string `json:"pinned"`
+		Pinned          []string `json:"pinned"`
+		RestartRequired bool     `json:"restart_required"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &pinned); err != nil {
 		t.Fatal(err)
 	}
 	if len(pinned.Pinned) != 2 {
 		t.Fatalf("global pin response = %+v", pinned)
+	}
+	// The pin report carries the same restart fact as every other mutator:
+	// the running process keeps its loaded pins, so applying the new pin file
+	// always takes a restart (F18b). The dashboard consumes this field instead
+	// of hardcoding the restart truth.
+	if !pinned.RestartRequired {
+		t.Fatalf("pin response restart_required = false, want true: %+v", pinned)
 	}
 	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
 	if err != nil {
