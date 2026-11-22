@@ -251,7 +251,9 @@ formatters instead of plain text:
 - `model_list`: a comma-separated model list, canonicalized the same way.
 
 Every other key renders as escaped key/value text. Unicode meters are plain
-text and render safely. A guest never supplies HTML, CSS, JavaScript, colors,
+text and render safely. Bidi and zero-width format controls (Unicode Cf) are
+stripped from descriptor strings at render time, so a label cannot visually
+reorder or hide itself. A guest never supplies HTML, CSS, JavaScript, colors,
 spacing, chart types or widget placement; those are core-owned. A `view` hint
 is rendered as text, not as a custom layout.
 

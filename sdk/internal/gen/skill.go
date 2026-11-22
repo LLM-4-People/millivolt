@@ -385,7 +385,8 @@ func SkillUIDescriptors(root string) ([]byte, error) {
 	out.WriteString("Generated from the descriptor bounds in internal/plugins/status.go and the\n")
 	out.WriteString("quota window and formatter-key vocabularies in\n")
 	out.WriteString("internal/web/static/js/plugins.js. Guests supply bounded data only; core\n")
-	out.WriteString("renders it. See docs/dashboard.md and docs/plugin-ecosystem.md.\n\n")
+	out.WriteString("renders it, stripping Unicode format controls (Cf) from guest strings at\n")
+	out.WriteString("render time. See docs/dashboard.md and docs/plugin-ecosystem.md.\n\n")
 	out.WriteString("## Descriptor bounds\n\n| Bound | Value |\n| --- | --- |\n")
 	for _, c := range caps {
 		fmt.Fprintf(&out, "| `%s` | %d |\n", c.name, c.value)

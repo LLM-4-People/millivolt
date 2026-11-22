@@ -243,6 +243,45 @@ module.exports = async function pluginsDescriptors(H) {
       owner.length > 0 && JSON.stringify(listed(section(guide, '## UI descriptor contract'))) === JSON.stringify(owner));
   }
 
+  // ---- bidi and zero-width format controls are stripped at the descriptor
+  // RENDER boundary (F18i): one owner cleans every guest string, keys
+  // included, before any escape sink. Cleaning is render-time only - the
+  // retained document keeps its raw strings, so a retention merge stays
+  // idempotent - and normal text (symbols, accents, CJK) is untouched. ----
+  {
+    const hostile = 'price\u202E100\u200B\uFEFF';
+    const doc = pluginDocFixture({ status: { descriptors: [
+      descriptor(
+        [panel('p\u200B', { ['note\u202E']: hostile, cost: '1.5', ['__proto__']: 'plain' }, 'Title\u2066x\u2069'),
+          panel('normal', { note: '▰ REQ 12 · ▰ ERR 0', accent: 'café 模型' })],
+        [{ name: 'tool\u200B', capability: 'log', description: 'desc\u202Eend' }],
+      ),
+    ] } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    const box = sd.getElementById('plugin-descriptors');
+    check('bidi and zero-width controls are stripped from every rendered descriptor string',
+      !/\p{Cf}/u.test(box.textContent) && box.textContent.includes('price100') &&
+      box.textContent.includes('Titlex') && box.textContent.includes('descend'));
+    const kv = key => {
+      const r = [...box.querySelectorAll('.plug-kv-row')].find(x => x.querySelector('dt').textContent === key);
+      return r ? r.querySelector('dd').textContent : null;
+    };
+    check('a cleaned data key renders as a normal row and the money formatter still applies',
+      kv('note') === 'price100' && kv('cost') === '$1.5' &&
+      !!box.querySelector('.plug-tool-name') && box.querySelector('.plug-tool-name').textContent === 'tool');
+    check('a __proto__ data key rebuilds as an own plain row, never a prototype',
+      kv('__proto__') === 'plain' && !box.querySelector('.plug-quota'));
+    check('normal descriptor text is untouched by the stripping',
+      box.textContent.includes('▰ REQ 12 · ▰ ERR 0') && box.textContent.includes('café 模型'));
+    const retained = sw.eval('pluginDoc');
+    check('the retained document keeps its raw strings (render-time cleaning only)',
+      retained.status.descriptors[0].panels[0].data['note\u202E'] === hostile);
+    const hasCleaner = sw.eval('typeof plugStripFormatControls === "function"');
+    check('stripping is idempotent, so a retention merge never double-applies it',
+      hasCleaner && sw.eval('JSON.stringify(plugStripFormatControls(plugStripFormatControls(pluginDoc.status.descriptors[0]))) === JSON.stringify(plugStripFormatControls(pluginDoc.status.descriptors[0]))'));
+    sw.close();
+  }
+
   // ---- empty descriptors and failures>0 rendering ----
   {
     const doc = pluginDocFixture({ status: {

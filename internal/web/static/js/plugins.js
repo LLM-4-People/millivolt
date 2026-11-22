@@ -359,6 +359,26 @@ function plugDescriptorHTML(d) {
     `</div>`;
 }
 
+// plugStripFormatControls copies one descriptor tree with Unicode Cf (format)
+// controls removed from every guest string, keys included: bidi overrides,
+// zero-width characters and BOMs can visually reorder or hide a label's text
+// (F18i). It is the one owner at the descriptor RENDER boundary - every guest
+// string passes through it before any escape sink - and it runs at render
+// time only: the retained document keeps its raw strings, so a retention
+// merge stays idempotent. Normal text (symbols, accents, CJK, emoji) is
+// untouched. Rebuilt objects are null-prototype so a guest __proto__ key
+// becomes an own plain entry, never a prototype assignment.
+function plugStripFormatControls(value) {
+  if (typeof value === 'string') return value.replace(/\p{Cf}/gu, '');
+  if (Array.isArray(value)) return value.map(plugStripFormatControls);
+  if (value && typeof value === 'object') {
+    const out = Object.create(null);
+    for (const [k, v] of Object.entries(value)) out[plugStripFormatControls(k)] = plugStripFormatControls(v);
+    return out;
+  }
+  return value;
+}
+
 function renderPluginDescriptors() {
   const box = $('plugin-descriptors');
   if (!box) return;
@@ -369,7 +389,9 @@ function renderPluginDescriptors() {
   const sig = JSON.stringify(descriptors) + '|' + modelRevision;
   if (sig === _pluginDescriptorsSig) return;
   _pluginDescriptorsSig = sig;
-  box.innerHTML = descriptors.length ? descriptors.map(plugDescriptorHTML).join('')
+  // The signature gates on the raw document; the Cf cleaning happens per
+  // repaint on a copy, so the retained document is never mutated (F18i).
+  box.innerHTML = descriptors.length ? descriptors.map(d => plugDescriptorHTML(plugStripFormatControls(d))).join('')
     : '<p class="plug-empty">No plugin panels have been declared.</p>';
 }
 
