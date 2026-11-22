@@ -312,15 +312,19 @@ process per plugin directory: the lock document has no cross-process fence.
 `GET /admin/plugins` reports the loaded modules with their failure and denial
 counts and latest observations, the guest descriptors, and the delivery queue:
 its capacity and the counted drop total (a send landing after the final shutdown
-sweep is neither delivered nor counted). It also reports the committed install
-set (`installs`) projected against the loaded modules, with the
-server-authoritative `restart_pending` fact, so a staged install, update,
-rollback or uninstall stays visible after a page reload instead of living only
-in a session receipt. A missing lock document is empty committed state; only a
-real read or parse failure answers `installs_error`. The bootstrap carries the
-same document, so the Plugins view shows queue-full loss instead of hiding it.
-A drop is a best-effort observability loss, never an inference failure; guest
-failures and denials are counted per module and logged with the record id.
+sweep is neither delivered nor counted).
+
+It also reports the committed install set (`installs`) projected against the
+loaded modules, with the server-authoritative `restart_pending` fact, so a
+staged install, update, rollback or uninstall stays visible after a page
+reload instead of living only in a session receipt. A missing lock document is
+empty committed state; only a real read or parse failure answers
+`installs_error`.
+
+The bootstrap carries the same document, so the Plugins view shows queue-full
+loss instead of hiding it. A drop is a best-effort observability loss, never
+an inference failure; guest failures and denials are counted per module and
+logged with the record id.
 
 ## Performance and footprint
 

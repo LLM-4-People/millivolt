@@ -664,16 +664,19 @@ HTML, CSS or JavaScript and no provider-specific branch in the view.
 
 The boot-bound note reads: "Plugins load at boot and run isolated per request.
 Configure paths, switches and trust in Settings, then restart to apply.
-Management actions stage changes for the next restart." Mutation receipts name
-the result and append the action's own restart truth when a restart is pending:
-" · restart required to load" for install, update and rollback, " · restart
-required to unload the running module" for uninstall, and " · restart required
-to apply the pins" for pin. Every refusal - server answer, cancelled sign-in
-prompt, transport failure, busy gate or missing input - replaces the previous
-receipt on the same live region with the server's own text (or the action
-context plus the transport reason); no refusal opens a toast or the console
-banner as a second surface. The Settings sheet's Plugins category holds the
-nine configuration fields; it is configuration, not this management surface.
+Management actions stage changes for the next restart."
+
+Mutation receipts name the result and append the action's own restart truth
+when a restart is pending: " · restart required to load" for install, update
+and rollback, " · restart required to unload the running module" for
+uninstall, and " · restart required to apply the pins" for pin.
+
+Every refusal - server answer, cancelled sign-in prompt, transport failure,
+busy gate or missing input - replaces the previous receipt on the same live
+region with the server's own text (or the action context plus the transport
+reason); no refusal opens a toast or the console banner as a second surface.
+The Settings sheet's Plugins category holds the nine configuration fields; it
+is configuration, not this management surface.
 
 ## Theme
 
