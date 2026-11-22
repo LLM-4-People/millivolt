@@ -1,0 +1,140 @@
+"""Plugins view checks against the isolated dev instance.
+
+The dev instance runs with plugins disabled, so the management document is
+injected durably through page routes: the 5s bootstrap tick re-applies the
+real document, and a one-shot applyPluginState would be clobbered within one
+poll. The routes serve the fixture for GET /admin/plugins and merge it into
+every bootstrap response; mutations fall through to the real server, whose
+disabled refusal is the real 403 (H3).
+"""
+
+import json
+from urllib.parse import urlparse
+
+from .support import require
+
+# One neutral fixture document in the server's management-document shape
+# (the same shape tests/ui_harness/plugin_fixtures.js serves in jsdom).
+PLUGIN_DOC = {
+    'status': {
+        'enabled': True,
+        'modules': [{
+            'id': 'example-plugin', 'version': '1.0.0', 'abi': 'v1',
+            'module': 'example-plugin.mvplugin', 'license': 'MIT',
+            'capabilities': ['log', 'emit_metric'], 'failures': 0, 'denials': 0,
+            'metrics': [], 'managed': True,
+        }],
+        'descriptors': [], 'recoveries': [],
+    },
+    'config': {
+        'enabled': True, 'dir': '/plugins', 'credentials_file': '',
+        'trust_file': '/trust.json', 'trust_configured': True,
+        'lock_file': '/locks.json', 'inbox_dir': '/inbox',
+        'downloads_enabled': True, 'rule_packs': [],
+    },
+    'installs': [], 'restart_pending': False,
+    'delivery': {'queue_capacity': 256, 'dropped': 0},
+}
+
+
+def fixture_doc(**over):
+    doc = json.loads(json.dumps(PLUGIN_DOC))
+    for key, value in over.items():
+        if key == 'config':
+            doc['config'].update(value)
+        elif key == 'status':
+            doc['status'].update(value)
+        else:
+            doc[key] = value
+    return doc
+
+
+def staged_doc():
+    return fixture_doc(
+        installs=[
+            {'id': 'example-plugin', 'version': '1.1.0',
+             'source': 'github:owner/repo@v1.1.0',
+             'loaded': True, 'loaded_version': '1.0.0', 'staged': 'load'},
+            {'id': 'new-plugin', 'version': '2.0.0',
+             'source': 'github:owner/repo@v2.0.0',
+             'loaded': False, 'loaded_version': '', 'staged': 'load'},
+        ],
+        restart_pending=True)
+
+
+async def inject_plugin_doc(page, doc):
+    """Durably serve the fixture through the real fetch paths.
+
+    Page routes take precedence over the context's same-origin forwarder;
+    route.fetch keeps the real server answer (auth, status) and the fixture
+    replaces only the plugin document. Every other request falls back to the
+    context route, so mutations reach the real server untouched.
+    """
+    async def handle(route):
+        request = route.request
+        path = urlparse(request.url).path
+        if path == '/admin/plugins' and request.method == 'GET':
+            response = await route.fetch(max_redirects=0)
+            try:
+                await route.fulfill(response=response, json=doc)
+            finally:
+                await response.dispose()
+            return
+        if path == '/metrics/bootstrap':
+            response = await route.fetch(max_redirects=0)
+            try:
+                body = await response.json()
+                body['plugins'] = doc
+                await route.fulfill(response=response, json=body)
+            finally:
+                await response.dispose()
+            return
+        await route.fallback()
+    await page.route('**/admin/plugins', handle)
+    # The bootstrap carries ?since=&feed= (or ?mode=full) query strings, so
+    # the pattern must cover them; the handler matches the exact path.
+    await page.route('**/metrics/bootstrap*', handle)
+
+
+async def uninject_plugin_doc(page):
+    await page.unroute('**/admin/plugins')
+    await page.unroute('**/metrics/bootstrap*')
+
+
+async def open_plugins_view(page):
+    """Select the Plugins view through the real tab and force one real tick."""
+    await page.click('#view-tab-plugins')
+    await page.evaluate('fetchBootstrap("resume")')
+
+
+async def plugins_checks(page, base, results):
+    """Staged installs render from the injected server document (H4)."""
+    saved_hash = await page.evaluate('location.hash')
+    await inject_plugin_doc(page, staged_doc())
+    try:
+        await open_plugins_view(page)
+        await page.wait_for_function('() => pluginDoc && pluginDoc.restart_pending === true')
+        await page.wait_for_selector('.plug-staged')
+        state = await page.evaluate('''() => {
+            const rows = [...document.querySelectorAll('.plug-staged')];
+            const pane = document.getElementById('view-plugins');
+            return {
+                staged: rows.length,
+                hooks: rows.map(r => r.dataset.staged),
+                markers: rows.map(r => r.querySelector('.plug-staged-marker').textContent),
+                buttons: rows.reduce((n, r) => n + r.querySelectorAll('button').length, 0),
+                summary: document.getElementById('plugin-summary').textContent,
+                overflow: pane.scrollWidth > pane.clientWidth + 1,
+            };
+        }''')
+        require(state['staged'] == len(staged_doc()['installs']), state)
+        require(state['hooks'] == ['load', 'load'], state)
+        require(state['markers'] == ['restart to load', 'restart to load'], state)
+        require(state['buttons'] == 0, state)
+        require('restart pending' in state['summary'], state)
+        require(not state['overflow'], state)
+        results.append({'plugins_staged': state})
+    finally:
+        await uninject_plugin_doc(page)
+        await page.evaluate('location.hash = ' + json.dumps(saved_hash))
+        await page.wait_for_function('() => currentDashView === "traffic"')

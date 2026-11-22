@@ -126,8 +126,8 @@ module.exports = async function pluginsMutations(H) {
   // ---- rollback and uninstall are confirmed; cancel posts nothing ----
   {
     for (const spec of [
-      { action: 'plugin-rollback', route: '/admin/plugins/rollback', report: { id: 'example-plugin', version: '1.0.0', restart_required: true }, receipt: 'Rolled back example-plugin to v1.0.0' },
-      { action: 'plugin-uninstall', route: '/admin/plugins/uninstall', report: { id: 'example-plugin', restart_required: true }, receipt: 'Uninstalled example-plugin' },
+      { action: 'plugin-rollback', route: '/admin/plugins/rollback', report: { id: 'example-plugin', version: '1.0.0', restart_required: true }, receipt: 'Rolled back example-plugin to v1.0.0', suffix: 'restart required to load' },
+      { action: 'plugin-uninstall', route: '/admin/plugins/uninstall', report: { id: 'example-plugin', restart_required: true }, receipt: 'Uninstalled example-plugin', suffix: 'restart required to unload the running module' },
     ]) {
       const state = { reports: { [spec.route]: spec.report } };
       const { sw, sd } = await pluginControlsReady(H, state);
@@ -145,8 +145,8 @@ module.exports = async function pluginsMutations(H) {
         check(spec.action + ' posts the module id only after confirmation',
           postsTo(state, spec.route)[0].body.id === 'example-plugin');
         await settleUntil(() => sd.getElementById('plugin-status').textContent.includes(spec.receipt));
-        check(spec.action + ' receipt carries the restart truth',
-          sd.getElementById('plugin-status').textContent.includes('restart required to load'));
+        check(spec.action + ' receipt carries the action-specific restart truth',
+          sd.getElementById('plugin-status').textContent.includes(spec.suffix));
       } finally { sw.ocConfirm = originalConfirm; }
       sw.close();
     }
@@ -213,6 +213,8 @@ module.exports = async function pluginsMutations(H) {
       await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Pinned'));
       check('pin reports the pinned module count',
         sd.getElementById('plugin-status').textContent.includes('Pinned 1 module'));
+      check('the pin receipt says the restart applies the pins, not loads a module',
+        sd.getElementById('plugin-status').textContent.includes('restart required to apply the pins'));
     } finally { sw.ocConfirm = originalConfirm; }
     sw.close();
   }

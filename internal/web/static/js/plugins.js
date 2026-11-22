@@ -98,6 +98,9 @@ function renderPluginSummary() {
   if (modules.length) parts.push(countPhrase(modules.length, 'module'));
   parts.push(cfg.enabled ? 'enabled' : 'disabled');
   if (packs.length) parts.push(countPhrase(packs.length, 'rule pack'));
+  // The pending marker is the server's restart_pending fact, never the
+  // session notice: it survives a reload and clears when the restart lands.
+  if (pluginDoc.restart_pending === true) parts.push('restart pending');
   const sum = $('plugin-summary');
   if (sum) setText(sum, parts.join(' · '));
   const note = $('plugin-note');
@@ -105,15 +108,16 @@ function renderPluginSummary() {
 }
 
 // renderPluginStatus is the live receipt line: the last mutation result, its
-// outcome and its restart truth, or empty when nothing has been staged this
-// session. A failed report is err even when a restart is pending; a clean
-// staged change is warn; a clean settled change is ok.
+// outcome and its action-specific restart truth, or empty when nothing has
+// been staged this session. A failed report is err even when a restart is
+// pending; a clean staged change is warn; a clean settled change is ok.
 function renderPluginStatus() {
   const el = $('plugin-status');
   if (!el) return;
   if (!pluginNotice) { setText(el, ''); el.removeAttribute('data-tone'); return; }
   el.setAttribute('data-tone', pluginNotice.failed ? 'err' : pluginNotice.restart ? 'warn' : 'ok');
-  setText(el, pluginNotice.message + (pluginNotice.restart ? ' · restart required to load' : ''));
+  const suffix = pluginNotice.restart && pluginNotice.effect ? ' · ' + pluginNotice.effect : '';
+  setText(el, pluginNotice.message + suffix);
 }
 
 // plugModuleHTML renders one loaded module: identity, capabilities and the
@@ -146,6 +150,26 @@ function plugModuleHTML(m) {
     `</div></div>`;
 }
 
+// plugStagedInstallHTML renders one committed-not-settled install from the
+// server document: the staged fact, never a session inference. A staged load
+// shows the committed version that will load; a staged unload shows the
+// running version that will go. Staged rows carry NO action buttons: every
+// mutation on a staged id is a repeat (the rollback toggle, the second
+// uninstall) or belongs after the restart, and the visible marker is the
+// repeat-action protection (F2). The loaded row keeps its own actions.
+function plugStagedInstallHTML(entry) {
+  const id = escapeHtml(String(entry.id));
+  const unload = entry.staged === 'unload';
+  const version = String((unload ? entry.loaded_version : entry.version) || '');
+  const source = String(entry.source || '');
+  return `<div class="plug-module plug-staged" data-plugin-id="${id}" data-staged="${escapeHtml(String(entry.staged))}">` +
+    `<div class="plug-module-hd"><span class="plug-id">${id}</span>` +
+    (version ? `<span class="plug-ver">v${escapeHtml(version)}</span>` : '') +
+    `<span class="plug-staged-marker">${unload ? 'restart to unload' : 'restart to load'}</span></div>` +
+    (!unload && source ? `<div class="plug-module-meta"><span class="plug-file">${vt(source)}</span></div>` : '') +
+    `</div>`;
+}
+
 // plugDeliveryHTML surfaces the async fan-out's bounded queue and its exact drop
 // total, so queue-full loss is visible instead of silent.
 function plugDeliveryHTML(delivery) {
@@ -169,11 +193,17 @@ function renderPluginModules() {
   if (!box) return;
   const st = pluginDoc.status || {};
   const modules = Array.isArray(st.modules) ? st.modules : [];
-  const sig = JSON.stringify({ modules, delivery: pluginDoc.delivery || null, recoveries: st.recoveries || [] });
+  const installs = Array.isArray(pluginDoc.installs) ? pluginDoc.installs : [];
+  // The region signature covers the committed install set and the pending
+  // fact too: a staged-only change (an install, update, rollback or uninstall
+  // between restarts) must repaint even when the loaded modules are unchanged.
+  const sig = JSON.stringify({ modules, installs, restart_pending: pluginDoc.restart_pending === true, delivery: pluginDoc.delivery || null, recoveries: st.recoveries || [] });
   if (sig === _pluginModulesSig) return;
   _pluginModulesSig = sig;
-  const list = modules.length ? modules.map(plugModuleHTML).join('')
-    : '<p class="plug-empty">No plugin modules are loaded.</p>';
+  const staged = installs.filter(i => i && (i.staged === 'load' || i.staged === 'unload'));
+  const list = (modules.length ? modules.map(plugModuleHTML).join('')
+    : '<p class="plug-empty">No plugin modules are loaded.</p>') +
+    staged.map(plugStagedInstallHTML).join('');
   box.innerHTML = list + plugDeliveryHTML(pluginDoc.delivery) + plugRecoveriesHTML(st.recoveries);
 }
 
@@ -405,12 +435,29 @@ function syncPluginControls() {
   }
 }
 
-// pluginReceipt renders the last mutation result, its outcome and its restart
-// truth on the live status line. pluginClearNotice drops it once a restart has
-// loaded the staged changes (the notice would otherwise claim a restart still
-// pending).
-function pluginReceipt(message, restart, failed) {
-  pluginNotice = { message, restart: !!restart, failed: !!failed };
+// PLUGIN_EFFECTS is the per-action restart vocabulary, keyed by the nine
+// registered operator action names: what a pending restart will actually do.
+// An uninstall must never claim the restart will "load" the module just
+// removed (F3); pin applies the pins; verify and check stage nothing.
+const PLUGIN_EFFECTS = {
+  'plugin-upload': 'restart required to load',
+  'plugin-install-source': 'restart required to load',
+  'plugin-inbox': 'restart required to load',
+  'plugin-verify': '',
+  'plugin-pin': 'restart required to apply the pins',
+  'plugin-check': '',
+  'plugin-update': 'restart required to load',
+  'plugin-rollback': 'restart required to load',
+  'plugin-uninstall': 'restart required to unload the running module',
+};
+
+// pluginReceipt renders the last mutation result, its outcome and its
+// action-specific restart truth on the live status line. pluginClearNotice
+// drops it once a restart has loaded the staged changes (the notice would
+// otherwise claim a restart still pending); the summary's pending marker is
+// the server fact and clears on its own.
+function pluginReceipt(message, restart, failed, action) {
+  pluginNotice = { message, restart: !!restart, failed: !!failed, effect: PLUGIN_EFFECTS[action] || '' };
   renderPluginStatus();
 }
 function pluginClearNotice() {
@@ -462,7 +509,7 @@ async function pluginUpload() {
   const form = new FormData();
   form.append('file', file, file.name || 'plugin.mvplugin');
   await pluginMutate(null, report => {
-    pluginReceipt('Installed ' + report.id + ' v' + report.version, report.restart_required);
+    pluginReceipt('Installed ' + report.id + ' v' + report.version, report.restart_required, false, 'plugin-upload');
     if (input) input.value = '';
     pluginResync();
   }, { route: '/admin/plugins/install', headers: {}, body: form, valid: pluginInstallValid, fail: 'could not upload the plugin' });
@@ -473,7 +520,7 @@ async function pluginInstallSource() {
   const source = ((input && input.value) || '').trim();
   if (!source) { operatorError('plugins', 'enter a source reference first'); return; }
   await pluginMutate({ source }, report => {
-    pluginReceipt('Installed ' + report.id + ' v' + report.version, report.restart_required);
+    pluginReceipt('Installed ' + report.id + ' v' + report.version, report.restart_required, false, 'plugin-install-source');
     pluginResync();
   }, { route: '/admin/plugins/install', valid: pluginInstallValid, fail: 'could not install the plugin' });
 }
@@ -483,7 +530,7 @@ async function pluginInbox() {
     const failed = Array.isArray(report.failed) ? report.failed : [];
     let message = 'Inbox scan: ' + report.installed.length + ' installed, ' + failed.length + ' failed of ' + report.scanned + ' scanned';
     if (failed.length) message += ' (' + failed.map(f => String(f.file) + ': ' + String(f.error)).join('; ') + ')';
-    pluginReceipt(message, report.restart_required, failed.length > 0);
+    pluginReceipt(message, report.restart_required, failed.length > 0, 'plugin-inbox');
     pluginResync();
   }, { route: '/admin/plugins/install', valid: pluginInboxValid, fail: 'could not scan the plugin inbox' });
 }
@@ -494,7 +541,7 @@ async function pluginVerify() {
     const message = report.ok
       ? 'Verified ' + countPhrase(report.modules.length, 'module') + ': all ok'
       : 'Verified ' + countPhrase(report.modules.length, 'module') + ': ' + failed.length + ' failed (' + failed.map(m => String(m.file)).join(', ') + ')';
-    pluginReceipt(message, false, failed.length > 0);
+    pluginReceipt(message, false, failed.length > 0, 'plugin-verify');
   }, { valid: pluginVerifyValid, fail: 'could not verify the plugins' });
 }
 
@@ -507,7 +554,7 @@ async function pluginPin() {
   });
   if (!ok) return;
   await pluginMutate({ action: 'pin' }, report => {
-    pluginReceipt('Pinned ' + countPhrase(report.pinned.length, 'module'), true);
+    pluginReceipt('Pinned ' + countPhrase(report.pinned.length, 'module'), true, false, 'plugin-pin');
   }, { valid: pluginPinValid, fail: 'could not pin the plugins' });
 }
 
@@ -515,7 +562,7 @@ async function pluginCheck(id) {
   await pluginMutate(null, report => {
     pluginCandidates = report.candidates;
     renderPluginCandidates();
-    if (!pluginCandidates.length) pluginReceipt('No newer verified release for ' + id, false);
+    if (!pluginCandidates.length) pluginReceipt('No newer verified release for ' + id, false, false, 'plugin-check');
   }, { route: '/admin/plugins/updates/check?id=' + encodeURIComponent(id), method: 'GET', body: null, valid: pluginCheckValid, fail: 'could not check for plugin updates' });
 }
 
@@ -538,7 +585,7 @@ async function pluginUpdate(button) {
     let message = 'Updated ' + id + ' ' + report.from_version + ' → ' + report.to_version;
     const added = report.capability_changes && Array.isArray(report.capability_changes.added) ? report.capability_changes.added : [];
     if (added.length) message += ' (capabilities added: ' + added.join(', ') + ')';
-    pluginReceipt(message, report.restart_required);
+    pluginReceipt(message, report.restart_required, false, 'plugin-update');
     pluginCandidates = [];
     renderPluginCandidates();
     pluginResync();
@@ -555,7 +602,7 @@ async function pluginRollback(id) {
   });
   if (!ok) return;
   await pluginMutate({ id }, report => {
-    pluginReceipt('Rolled back ' + id + ' to v' + report.version, report.restart_required);
+    pluginReceipt('Rolled back ' + id + ' to v' + report.version, report.restart_required, false, 'plugin-rollback');
     pluginResync();
   }, { route: '/admin/plugins/rollback', valid: pluginRollbackValid, fail: 'could not roll back the plugin' });
 }
@@ -570,7 +617,7 @@ async function pluginUninstall(id) {
   });
   if (!ok) return;
   await pluginMutate({ id }, report => {
-    pluginReceipt('Uninstalled ' + id, report.restart_required);
+    pluginReceipt('Uninstalled ' + id, report.restart_required, false, 'plugin-uninstall');
     pluginResync();
   }, { route: '/admin/plugins/uninstall', valid: pluginUninstallValid, fail: 'could not uninstall the plugin' });
 }

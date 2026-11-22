@@ -40,6 +40,7 @@ module.exports = [
   // Plugins view: isolated-page sections for the shell, descriptors, mutations,
   // busy-gate focus and the server-declared settings category.
   require('./sections/plugins_view'),
+  require('./sections/plugins_staged'),
   require('./sections/plugins_descriptors'),
   require('./sections/plugins_mutations'),
   require('./sections/plugins_focus'),

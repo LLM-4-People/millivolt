@@ -614,10 +614,17 @@ The view has these surfaces:
 - **Summary.** The header readout renders the module count (when any are
   loaded), the platform switch from `config.enabled` - never module presence,
   so an enabled platform with zero loaded modules or a pack-only deployment
-  reads `enabled`, not `disabled` - and the merged rule-pack count.
+  reads `enabled`, not `disabled` - the merged rule-pack count, and
+  `restart pending` when the server document's `restart_pending` is set.
 - **Module list.** Each loaded module shows its id, version, ABI, module file and
   license, capability chips, failure and denial counts with distinct tones, and
   its latest numeric observations. Empty state: "No plugin modules are loaded."
+- **Staged installs.** Committed-not-settled installs render as their own rows
+  from the document's `installs` entries: a staged load shows the committed
+  version with "restart to load", a staged unload shows the running version
+  with "restart to unload". The rows carry no action buttons, so a staged
+  mutation cannot be repeated from the list; they survive a page reload
+  because the server document, not a session receipt, owns the fact.
 - **Delivery queue.** The bounded fan-out's capacity and counted drop total, so
   queue-full loss is visible instead of silent.
 - **Boot recoveries.** Any archive healed at boot from its verified previous
@@ -645,9 +652,11 @@ HTML, CSS or JavaScript and no provider-specific branch in the view.
 The boot-bound note reads: "Plugins load at boot and run isolated per request.
 Configure paths, switches and trust in Settings, then restart to apply.
 Management actions stage changes for the next restart." Mutation receipts name
-the result and append " · restart required to load" when a restart is pending.
-The Settings sheet's Plugins category holds the nine configuration fields; it is
-configuration, not this management surface.
+the result and append the action's own restart truth when a restart is pending:
+" · restart required to load" for install, update and rollback, " · restart
+required to unload the running module" for uninstall, and " · restart required
+to apply the pins" for pin. The Settings sheet's Plugins category holds the
+nine configuration fields; it is configuration, not this management surface.
 
 ## Theme
 
