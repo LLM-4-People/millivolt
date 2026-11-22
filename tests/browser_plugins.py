@@ -134,6 +134,20 @@ async def plugins_checks(page, base, results):
         require('restart pending' in state['summary'], state)
         require(not state['overflow'], state)
         results.append({'plugins_staged': state})
+
+        # A real mutation falls through to the disabled dev server: its 403
+        # answer must replace the receipt on the pane's one live region (H5),
+        # never a toast or the console banner.
+        await page.click('[data-operator="plugin-verify"]')
+        await page.wait_for_function(
+            '() => document.getElementById("plugin-status").dataset.tone === "err"')
+        refusal = await page.evaluate('''() => ({
+            receipt: document.getElementById('plugin-status').textContent,
+            toast: document.getElementById('toast').textContent,
+        })''')
+        require(refusal['receipt'] == 'plugins are disabled; enable and restart', refusal)
+        require('plugins are disabled' not in refusal['toast'], refusal)
+        results.append({'plugins_refusal': refusal})
     finally:
         await uninject_plugin_doc(page)
         await page.evaluate('location.hash = ' + json.dumps(saved_hash))

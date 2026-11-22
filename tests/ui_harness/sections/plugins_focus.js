@@ -80,10 +80,10 @@ module.exports = async function pluginsFocus(H) {
     } finally { observer.disconnect(); sw.close(); }
   }
 
-  // ---- global verify 400: focus returns after a rejection too ----
+  // ---- global verify 403: focus returns after a rejection too ----
   {
     const { hold, release } = heldMutation();
-    const state = { hold, fail: { route: '/admin/plugins', status: 400, error: 'verification refused' } };
+    const state = { hold, fail: { route: '/admin/plugins', status: 403, error: 'verification refused' } };
     const { sw, sd } = await pluginControlsReady(H, state);
     const observer = emulateBusyBlur(sw, sd);
     try {
@@ -94,10 +94,11 @@ module.exports = async function pluginsFocus(H) {
       await settleUntil(() => sd.activeElement === sd.body);
       release();
       await settleUntil(() => sw.eval('operatorState.plugins.busy') === false);
-      check('focus returns to the global verify trigger after a 400 rejection',
+      check('focus returns to the global verify trigger after a 403 rejection',
         sd.activeElement === trigger);
-      check('the rejection is still surfaced to the operator',
-        sd.getElementById('toast').textContent.includes('verification refused'));
+      check('the rejection replaces the receipt on the pane live region',
+        sd.getElementById('plugin-status').textContent.includes('verification refused') &&
+        sd.getElementById('plugin-status').dataset.tone === 'err');
     } finally { observer.disconnect(); sw.close(); }
   }
 
@@ -128,10 +129,10 @@ module.exports = async function pluginsFocus(H) {
     } finally { observer.disconnect(); sw.close(); }
   }
 
-  // ---- static upload trigger, 400: focus returns after a rejection too ----
+  // ---- static upload trigger, 403: focus returns after a rejection too ----
   {
     const { hold, release } = heldMutation();
-    const state = { hold, fail: { route: '/admin/plugins/install', status: 400, error: 'upload refused' } };
+    const state = { hold, fail: { route: '/admin/plugins/install', status: 403, error: 'upload refused' } };
     const { sw, sd } = await pluginControlsReady(H, state);
     const observer = emulateBusyBlur(sw, sd);
     try {
@@ -145,10 +146,11 @@ module.exports = async function pluginsFocus(H) {
       await settleUntil(() => sd.activeElement === sd.body);
       release();
       await settleUntil(() => sw.eval('operatorState.plugins.busy') === false);
-      check('focus returns to the static upload trigger after a 400 rejection',
+      check('focus returns to the static upload trigger after a 403 rejection',
         sd.activeElement === trigger);
-      check('the upload rejection is still surfaced to the operator',
-        sd.getElementById('toast').textContent.includes('upload refused'));
+      check('the upload rejection replaces the receipt on the pane live region',
+        sd.getElementById('plugin-status').textContent.includes('upload refused') &&
+        sd.getElementById('plugin-status').dataset.tone === 'err');
     } finally { observer.disconnect(); sw.close(); }
   }
 

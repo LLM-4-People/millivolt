@@ -167,6 +167,15 @@ async function operatorErrorBody(r, fallback) {
   throw err;
 }
 
+// operatorFailureText is the one refusal-wording owner: the server's own
+// answer when the body carried it, otherwise the caller's action context
+// prepended to the transport reason, so the operator learns what was not
+// changed as well as why.
+function operatorFailureText(err, fail) {
+  const message = String((err && err.message) || fail);
+  return err && err.operatorBody ? message : fail + ' - ' + message;
+}
+
 // operatorJsonBody is the fetch-and-parse owner for operator JSON calls
 // that must read the failure body: it resolves the parsed document only
 // for a 2xx response and otherwise rejects through operatorErrorBody
@@ -350,9 +359,13 @@ async function mutateOperator(kind, body, after, request = {}) {
   const gate = operatorState[kind];
   const noun = operatorNoun(kind);
   // A second action while the first is in flight is a real double click, not
-  // a command. Answering it with silence made the click look ignored.
+  // a command. Answering it with silence made the click look ignored. The
+  // refusal goes to the caller's own surface when it owns one (the plugin
+  // pane's receipt), so a surface with a live region never opens a second.
   if (gate.busy) {
-    operatorError(kind, 'the ' + noun + ' change is still in flight');
+    const message = 'the ' + noun + ' change is still in flight';
+    if (typeof request.onError === 'function') request.onError(message);
+    else operatorError(kind, message);
     return false;
   }
   gate.busy = true;
@@ -372,11 +385,13 @@ async function mutateOperator(kind, body, after, request = {}) {
     confirmed = st;
   } catch (err) {
     // A transport failure surfaces the browser's own "Failed to fetch"; the
-    // server's answer carries the operatorBody marker. Only the transport case
-    // needs the console's context prepended, so the operator learns what was
-    // not changed as well as why.
-    const message = String(err.message || fail);
-    operatorError(kind, err.operatorBody ? message : fail + ' - ' + message);
+    // server's answer carries the operatorBody marker. operatorFailureText
+    // owns the wording; a surface with its own live region (the plugin pane)
+    // takes the refusal through onError instead of the shared banner, so the
+    // rejection replaces the previous receipt rather than opening a second.
+    const message = operatorFailureText(err, fail);
+    if (typeof request.onError === 'function') request.onError(message, err.status);
+    else operatorError(kind, message);
     if (err.status === 404 && typeof ocMarkRuleGone === 'function') ocMarkRuleGone(kind);
   } finally {
     gate.busy = false;

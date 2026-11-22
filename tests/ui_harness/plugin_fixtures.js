@@ -46,8 +46,11 @@ const safeParse = text => { try { return JSON.parse(text); } catch (e) { return 
 
 // installPluginStub wraps the page's fetch. state.doc is the served status
 // document; state.reports maps a route to its response (value or body-function);
-// state.fail simulates a refusal; state.hold holds mutation responses open so a
-// scenario can exercise the busy gate; state.requests records every call.
+// state.fail simulates a refusal on any method of that route (including the
+// status GET, so a resync failure is reachable); state.networkFail rejects the
+// route with the browser's own transport TypeError; state.hold holds mutation
+// responses open so a scenario can exercise the busy gate; state.requests
+// records every call.
 function installPluginStub(sw, state) {
   state.requests = [];
   state.doc = state.doc || pluginDocFixture();
@@ -55,9 +58,6 @@ function installPluginStub(sw, state) {
   const original = sw.fetch;
   const json = (data, ok = true, status = 200) => ({ ok, status, json: async () => data });
   const reportFor = (route, body) => {
-    if (state.fail && state.fail.route === route) {
-      return json({ error: state.fail.error || 'refused' }, false, state.fail.status || 400);
-    }
     const r = state.reports[route];
     const data = typeof r === 'function' ? r(body) : r;
     return json(data === undefined ? { ok: true } : data);
@@ -70,6 +70,12 @@ function installPluginStub(sw, state) {
       const body = opts.body == null ? null : (typeof opts.body === 'string' ? safeParse(opts.body) : opts.body);
       state.requests.push({ url: u, route, method, body, headers: opts.headers || {} });
       const respond = () => {
+        if (state.networkFail && state.networkFail.route === route) {
+          return Promise.reject(new TypeError('Failed to fetch'));
+        }
+        if (state.fail && state.fail.route === route) {
+          return json({ error: state.fail.error || 'refused' }, false, state.fail.status || 400);
+        }
         if (method === 'GET' && route === '/admin/plugins') return json(JSON.parse(JSON.stringify(state.doc)));
         return reportFor(route, body);
       };

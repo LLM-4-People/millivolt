@@ -43,6 +43,7 @@ module.exports = [
   require('./sections/plugins_staged'),
   require('./sections/plugins_descriptors'),
   require('./sections/plugins_mutations'),
+  require('./sections/plugins_receipts'),
   require('./sections/plugins_focus'),
   require('./sections/plugins_settings'),
 ];

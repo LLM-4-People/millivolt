@@ -115,6 +115,14 @@ module.exports = async function pluginsMutations(H) {
       check('the shared busy gate fires once and names the in-flight change',
         refused === false && postsTo(state, '/admin/plugins/rollback').length === 1 &&
         sd.getElementById('toast').textContent.includes('still in flight'));
+      // Through the plugin write path the same refusal lands on the pane's
+      // receipt, not the shared toast (H5): one live region per surface.
+      sw.pluginVerify();
+      await sleep(10);
+      check('the plugin-path busy refusal replaces the receipt and posts nothing',
+        sd.getElementById('plugin-status').textContent.includes('the plugin change is still in flight') &&
+        sd.getElementById('plugin-status').dataset.tone === 'err' &&
+        postsTo(state, '/admin/plugins').length === 0);
       release();
       await settleUntil(() => sw.eval('operatorState.plugins.busy') === false);
       check('the controls re-enable once the mutation settles',

@@ -468,17 +468,26 @@ function pluginClearNotice() {
 // pluginResync re-reads the management document after a mutation so the module
 // list reflects the change immediately instead of waiting for the next tick. It
 // captures the gate revision at issue time, so a newer mutation supersedes it.
+// A failed read is a refusal too: it lands on the same receipt line, replacing
+// the success receipt it follows, because the pane cannot confirm what the
+// write left behind.
 function pluginResync() {
   const revision = operatorState.plugins.revision;
   operatorJsonBody('/admin/plugins', {}, 'could not load the plugin status')
     .then(doc => applyPluginState(doc, revision))
-    .catch(err => operatorError('plugins', String((err && err.message) || 'could not refresh the plugin status')));
+    .catch(err => pluginReceipt(operatorFailureText(err, 'could not load the plugin status'), false, true));
 }
 
 // pluginMutate wraps the shared write path with the pane's busy sync: the
 // controls disable the moment the gate goes busy and re-enable when it settles.
+// Every refusal - server answer, cancelled prompt, transport failure or busy
+// gate - lands on the pane's one live region through the shared onError sink,
+// replacing the previous receipt instead of opening a toast or console banner.
 async function pluginMutate(body, after, request) {
-  const pending = mutateOperator('plugins', body, after, request);
+  const pending = mutateOperator('plugins', body, after, {
+    ...request,
+    onError: message => pluginReceipt(message, false, true),
+  });
   syncPluginControls();
   const ok = await pending;
   syncPluginControls();
@@ -505,7 +514,7 @@ function renderPluginCandidates() {
 async function pluginUpload() {
   const input = $('plugin-file');
   const file = input && input.files && input.files[0];
-  if (!file) { operatorError('plugins', 'choose a .mvplugin file first'); return; }
+  if (!file) { pluginReceipt('choose a .mvplugin file first', false, true); return; }
   const form = new FormData();
   form.append('file', file, file.name || 'plugin.mvplugin');
   await pluginMutate(null, report => {
@@ -518,7 +527,7 @@ async function pluginUpload() {
 async function pluginInstallSource() {
   const input = $('plugin-source');
   const source = ((input && input.value) || '').trim();
-  if (!source) { operatorError('plugins', 'enter a source reference first'); return; }
+  if (!source) { pluginReceipt('enter a source reference first', false, true); return; }
   await pluginMutate({ source }, report => {
     pluginReceipt('Installed ' + report.id + ' v' + report.version, report.restart_required, false, 'plugin-install-source');
     pluginResync();
