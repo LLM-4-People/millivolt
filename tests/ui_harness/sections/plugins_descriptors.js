@@ -34,8 +34,16 @@ module.exports = async function pluginsDescriptors(H) {
     const rolling = sd.querySelector('.plug-meter[data-window="rolling"]');
     check('the meter fill is the used percent and the label is the guest left value',
       rolling.querySelector('.plug-meter-rail i').style.width === '62%' &&
-      rolling.querySelector('.plug-meter-val').textContent.includes('38% left') &&
-      rolling.querySelector('.plug-meter-rail').getAttribute('aria-label').includes('62% used, 38% left'));
+      rolling.querySelector('.plug-meter-val').textContent.includes('38% left'));
+    // F18h: the rail is decorative and ONE textual label carries both facts
+    // once - the used percent rides a visually-hidden prefix beside the
+    // compact left readout, so a screen reader never hears the percentage
+    // twice (the old role=img label plus the visible value).
+    const rail = rolling.querySelector('.plug-meter-rail');
+    check('the rail is decorative and one textual label carries both facts once',
+      rail.getAttribute('aria-hidden') === 'true' && !rail.hasAttribute('aria-label') &&
+      !rail.hasAttribute('role') &&
+      rolling.querySelector('.plug-meter-val').textContent === '62% used, 38% left');
     check('the quota group is marked ok', sd.querySelector('.plug-quota').dataset.quota === 'ok');
     sw.close();
   }

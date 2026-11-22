@@ -659,9 +659,11 @@ The view has these surfaces:
   and model formatters, and every other key renders as bounded key/value text.
   Empty states: "No plugin panels have been declared." and "empty panel".
 
-A quota meter is an `img` with a label like "rolling: 40% used, 60% left"; a
-malformed or absent value renders "unavailable", never a fail-open gauge. Guest
-strings are escaped and bounded, model strings route through the shared
+A quota meter's rail is decorative (`aria-hidden`); one textual label carries
+both facts once, like "40% used, 60% left", with the used percent visually
+hidden beside the compact left readout and the full label in its hover title.
+A malformed or absent value renders "unavailable", never a fail-open gauge.
+Guest strings are escaped and bounded, model strings route through the shared
 canonicalizer, and money through the shared money formatter. There is no guest
 HTML, CSS or JavaScript and no provider-specific branch in the view.
 

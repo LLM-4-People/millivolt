@@ -304,10 +304,14 @@ function plugMeterHTML(window, data) {
   const usedText = pctValue(pct, 1, true);
   const leftText = pctValue(left, 1, true);
   const label = `${window}: ${usedText} used, ${leftText} left`;
+  // The rail is decorative (aria-hidden): the one textual label carries both
+  // facts once, so a screen reader never hears the percentage twice (F18h).
+  // The used percent rides a visually-hidden prefix beside the compact left
+  // readout; the vt title keeps the full label recoverable on hover.
   return `<div class="plug-meter" data-window="${window}" data-state="ok">` +
     `<span class="plug-meter-label">${window}</span>` +
-    `<span class="plug-meter-rail" role="img" aria-label="${escapeHtml(label)}"><i style="width:${pct}%"></i></span>` +
-    `<span class="plug-meter-val">${vt(leftText + ' left', label)}</span></div>`;
+    `<span class="plug-meter-rail" aria-hidden="true"><i style="width:${pct}%"></i></span>` +
+    `<span class="plug-meter-val"><span class="visually-hidden">${usedText} used, </span>${vt(leftText + ' left', label)}</span></div>`;
 }
 
 // plugQuotaHTML renders the structured quota group. A non-ok quota_status (or a
