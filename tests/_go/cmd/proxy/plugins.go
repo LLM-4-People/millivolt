@@ -750,6 +750,43 @@ func TestAdminPluginInboxScanInstallsValidFileAndKeepsInvalid(t *testing.T) {
 	}
 }
 
+// TestAdminPluginInboxScanConsumesInstalledArchives proves the inbox is a
+// queue, not a shelf: a committed install removes its inbox file after the
+// audit receipt, so a rescan reports no new work instead of an
+// already-installed failure and the 16-entry cap never accumulates consumed
+// archives (M11). Invalid files stay in place, covered by the sibling test.
+func TestAdminPluginInboxScanConsumesInstalledArchives(t *testing.T) {
+	cfg := pluginDirConfig(t)
+	cfg.PluginInboxDir = t.TempDir()
+	inboxPath := writePluginArchive(t, cfg.PluginInboxDir, "inbox-fixture", pluginArchiveBytes(t, "inbox-fixture", "0.1.0", "", nil))
+
+	scan := func() inboxInstallReport {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handlePluginInstall(cfg, nil, nil).ServeHTTP(rec, inboxRequest(t))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("inbox scan status = %d: %s", rec.Code, rec.Body.String())
+		}
+		var report inboxInstallReport
+		if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+
+	first := scan()
+	if first.Scanned != 1 || len(first.Installed) != 1 || len(first.Failed) != 0 || !first.RestartRequired {
+		t.Fatalf("first scan = %+v, want one committed install", first)
+	}
+	if _, err := os.Stat(inboxPath); !os.IsNotExist(err) {
+		t.Fatalf("installed inbox archive survived the scan: %v", err)
+	}
+	second := scan()
+	if second.Scanned != 0 || len(second.Installed) != 0 || len(second.Failed) != 0 || second.RestartRequired {
+		t.Fatalf("second scan = %+v, want no new work and no failure", second)
+	}
+}
+
 func TestAdminPluginInboxScanRejectsSymlink(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	cfg.PluginInboxDir = t.TempDir()

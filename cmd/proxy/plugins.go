@@ -408,6 +408,9 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 }
 
 // scanPluginInbox installs regular .mvplugin files from the configured inbox.
+// A committed install consumes its inbox file right after the ok-audit
+// receipt, so a rescan reports no new work instead of already-installed
+// failures and the entry cap never accumulates consumed archives (M11).
 // Invalid files remain in place and are reported; symlinks are never followed.
 // Every file outcome gets one audit line, so a refused install is as visible
 // as a committed one.
@@ -461,6 +464,13 @@ func scanPluginInbox(cfg *config.Config, trust *plugins.Trust) (inboxInstallRepo
 		}
 		report.Installed = append(report.Installed, installed)
 		auditLog("plugin_install", "id", installed.ID, "version", installed.Version, "file", name, "source", "inbox", "outcome", "ok")
+		// Post-commit consumption, audit-first: the receipt above is the
+		// durable record, so the inbox file goes right after it. A failed
+		// removal is a logged warning, never a mutation error (the shared
+		// post-commit cleanup policy, R1-35); the install already committed.
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logging.Printf("", "plugins: installed inbox archive %s but removing it failed: %v", name, err)
+		}
 	}
 	report.RestartRequired = len(report.Installed) > 0
 	return report, nil
