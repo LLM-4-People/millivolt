@@ -135,6 +135,25 @@ async def plugins_checks(page, base, results):
         require(not state['overflow'], state)
         results.append({'plugins_staged': state})
 
+        # The inbox install confirms through the real shared dialog before
+        # posting: cancel posts nothing (the receipt stays empty), confirm
+        # reaches the real disabled-server refusal.
+        await page.click('[data-operator="plugin-inbox"]')
+        await page.wait_for_selector('#oc-confirm-dialog')
+        body = await page.text_content('#oc-confirm-dialog .oc-confirm-body')
+        require('/inbox' in body and '16' in body, body)
+        await page.click('#oc-confirm-dialog [data-oc-confirm="cancel"]')
+        await page.wait_for_selector('#oc-confirm-dialog', state='detached')
+        receipt = await page.text_content('#plugin-status')
+        require(receipt == '', receipt)
+        await page.click('[data-operator="plugin-inbox"]')
+        await page.wait_for_selector('#oc-confirm-dialog')
+        await page.click('#oc-confirm-dialog [data-oc-confirm="ok"]')
+        await page.wait_for_function(
+            '() => document.getElementById("plugin-status").textContent === '
+            '"plugins are disabled; enable and restart"')
+        results.append({'plugins_inbox_confirm': {'body': body}})
+
         # A real mutation falls through to the disabled dev server: its 403
         # answer must replace the receipt on the pane's one live region (H5),
         # never a toast or the console banner.

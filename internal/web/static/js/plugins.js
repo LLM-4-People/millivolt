@@ -534,7 +534,21 @@ async function pluginInstallSource() {
   }, { route: '/admin/plugins/install', valid: pluginInstallValid, fail: 'could not install the plugin' });
 }
 
+// pluginInbox installs the inbox packages: a consequential bulk action (up to
+// maxInboxEntries packages at once), so it confirms through the shared operator
+// dialog naming the configured directory, like every other plugin mutation
+// that stages code. The count is not known without a dry run; the directory
+// and the cap are the honest pre-action facts.
 async function pluginInbox() {
+  const inboxDir = String((pluginDoc && pluginDoc.config && pluginDoc.config.inbox_dir) || '');
+  const ok = await ocConfirm({
+    title: 'Install from inbox',
+    body: 'Install the .mvplugin packages in ' + (inboxDir || 'the configured inbox directory') +
+      '? Up to 16 packages can be staged at once, and they load after a process restart.',
+    confirm: 'Install',
+    home: '#view-plugins',
+  });
+  if (!ok) return;
   await pluginMutate({ action: 'install_inbox' }, report => {
     const failed = Array.isArray(report.failed) ? report.failed : [];
     let message = 'Inbox scan: ' + report.installed.length + ' installed, ' + failed.length + ' failed of ' + report.scanned + ' scanned';

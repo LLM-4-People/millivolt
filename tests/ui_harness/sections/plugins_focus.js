@@ -12,7 +12,7 @@
 // settle enabled - success and rejection, dialog and non-dialog - while the
 // cancel path, an unchanged tick and focus the operator moved elsewhere stay
 // intact. The identity covers keyed controls and the static install-form
-// triggers (Upload, Install, Scan inbox), which carry no id or focus key and
+// triggers (Upload, Install, Install from inbox), which carry no id or focus key and
 // are captured through their unique data-operator identity.
 const { pluginDocFixture, neutralModule, pluginControlsReady, postsTo } = require('../plugin_fixtures');
 
@@ -186,6 +186,8 @@ module.exports = async function pluginsFocus(H) {
     ], failed: [], restart_required: true } } };
     const { sw, sd } = await pluginControlsReady(H, state);
     const observer = emulateBusyBlur(sw, sd);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
     try {
       const trigger = sd.querySelector('[data-operator="plugin-inbox"]');
       const key = sw.plugFocusKey(trigger);
@@ -200,7 +202,7 @@ module.exports = async function pluginsFocus(H) {
         sd.getElementById('plugin-status').textContent.includes('Inbox scan'));
       check('focus returns to the static inbox trigger after a successful mutation',
         sd.activeElement === trigger);
-    } finally { observer.disconnect(); sw.close(); }
+    } finally { observer.disconnect(); sw.ocConfirm = originalConfirm; sw.close(); }
   }
 
   // ---- module action, non-dialog: focus returns to the keyed module button ----

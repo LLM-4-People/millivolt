@@ -31,13 +31,33 @@ module.exports = async function pluginsMutations(H) {
     sw.close();
   }
 
-  // ---- inbox scan: action payload and counted receipt ----
+  // ---- inbox install: the shared confirmation names the directory; cancel
+  // posts nothing, confirm posts once ----
   {
     const state = { reports: { '/admin/plugins/install': { scanned: 2, installed: [installReport], failed: [{ file: 'bad.mvplugin', error: 'invalid filename' }], restart_required: true } } };
     const { sw, sd } = await pluginControlsReady(H, state);
-    sd.querySelector('[data-operator="plugin-inbox"]').click();
+    const trigger = sd.querySelector('[data-operator="plugin-inbox"]');
+    check('the inbox trigger names the install, not a read-only scan',
+      trigger.textContent === 'Install from inbox');
+    trigger.click();
+    const asked = await settleUntil(() => !!sd.getElementById('oc-confirm-dialog'));
+    const dlg = sd.getElementById('oc-confirm-dialog');
+    check('the inbox install opens the shared confirmation naming the configured directory and the bulk cap',
+      asked && !!dlg && dlg.querySelector('.oc-confirm-body').textContent.includes('/inbox') &&
+      dlg.querySelector('.oc-confirm-body').textContent.includes('16'));
+    check('the confirmation is titled and verbed as an install',
+      !!dlg && dlg.querySelector('#oc-confirm-title').textContent === 'Install from inbox' &&
+      dlg.querySelector('[data-oc-confirm="ok"]').textContent === 'Install');
+    if (dlg) dlg.querySelector('[data-oc-confirm="cancel"]').click();
+    await settleUntil(() => !sd.getElementById('oc-confirm-dialog'));
+    check('a cancelled inbox install posts nothing', postsTo(state, '/admin/plugins/install').length === 0);
+    trigger.click();
+    await settleUntil(() => !!sd.getElementById('oc-confirm-dialog'));
+    const dlg2 = sd.getElementById('oc-confirm-dialog');
+    if (dlg2) dlg2.querySelector('[data-oc-confirm="ok"]').click();
     await settleUntil(() => postsTo(state, '/admin/plugins/install').length === 1);
-    check('inbox scan posts the install_inbox action',
+    check('a confirmed inbox install posts the install_inbox action exactly once',
+      postsTo(state, '/admin/plugins/install').length === 1 &&
       postsTo(state, '/admin/plugins/install')[0].body.action === 'install_inbox');
     await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Inbox scan'));
     check('the inbox receipt counts installed/failed/scanned and names the failure',
@@ -55,6 +75,8 @@ module.exports = async function pluginsMutations(H) {
     const state = { reports: { '/admin/plugins/install': () => inboxReport } };
     const { sw, sd } = await pluginControlsReady(H, state);
     const status = () => sd.getElementById('plugin-status');
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
     sd.querySelector('[data-operator="plugin-inbox"]').click();
     await settleUntil(() => status().textContent.includes('Inbox scan'));
     check('a clean inbox receipt without a restart stays ok', status().dataset.tone === 'ok');
@@ -72,6 +94,7 @@ module.exports = async function pluginsMutations(H) {
       sw.getComputedStyle(status()).color !== sw.getComputedStyle(okProbe).color);
     errProbe.remove();
     okProbe.remove();
+    sw.ocConfirm = originalConfirm;
     sw.close();
   }
 
