@@ -3,6 +3,8 @@ package plugins
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,12 +155,27 @@ type instance struct {
 // Runtime owns all instantiated plugin modules. It is built once at boot;
 // plugin changes require a restart.
 type Runtime struct {
-	mu             sync.Mutex
-	rt             wazero.Runtime
-	host           api.Module
-	instances      []*instance
-	seq            atomic.Uint64
-	last           atomic.Value // *outputDocument
+	mu        sync.Mutex
+	rt        wazero.Runtime
+	host      api.Module
+	instances []*instance
+	seq       atomic.Uint64
+	last      atomic.Value // *outputDocument
+	// slowRev is the slow-content revision counter behind the status
+	// document's revision (F16). It bumps ONLY when descriptor-bearing state
+	// changes: module load, boot-recovery append, guest output publication and
+	// the Close clear. Failures, denials and metrics are fast facts the
+	// document carries per tick without a bump; the client's bounded fast walk
+	// owns those. The counter is seeded with a boot-unique random value (the
+	// feedID pattern) so two processes with identical config and load counts
+	// cannot answer the same revision for different descriptor content.
+	// Publication stores the output document BEFORE bumping, and the document
+	// builder reads the counter BEFORE the status snapshot: Go's sequentially
+	// consistent atomics then guarantee a snapshot taken after a counter read
+	// sees every publication the counter includes, so a fresh revision never
+	// rides stale descriptors. The reverse interleaving answers one stale
+	// revision tick and self-heals on the next.
+	slowRev        atomic.Uint64
 	trust          *Trust
 	lockPath       string
 	httpAllowHosts map[string]struct{}
@@ -216,6 +233,11 @@ func NewRuntime(ctx context.Context) (*Runtime, error) {
 		return nil, err
 	}
 	out := &Runtime{rt: r, httpAllowHosts: map[string]struct{}{}}
+	// The boot-unique revision seed: crypto/rand never fails on the supported
+	// platforms (Go 1.24+), the same read the ring's feedID owner makes.
+	var seed [8]byte
+	_, _ = rand.Read(seed[:])
+	out.slowRev.Store(binary.LittleEndian.Uint64(seed[:]))
 	host, err := registerHostFunctions(ctx, r, out)
 	if err != nil {
 		_ = r.Close(ctx)
@@ -387,6 +409,8 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 		name, state.Previous.Archive, pkg.Manifest.Version)
 	r.mu.Lock()
 	r.recoveries = append(r.recoveries, RecoveryEvent{ID: id, Archive: name, Version: pkg.Manifest.Version})
+	// The recovery event is slow content the status document carries.
+	r.slowRev.Add(1)
 	r.mu.Unlock()
 	return pkg, nil
 }
@@ -728,6 +752,9 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 	r.recordDenials(inst, state, "")
 	r.mu.Lock()
 	r.instances = append(r.instances, inst)
+	// A loaded module changes the slow content (status, and the descriptors
+	// it may publish): bump under the same lock that publishes the instance.
+	r.slowRev.Add(1)
 	r.mu.Unlock()
 	return nil
 }
@@ -740,6 +767,16 @@ func (r *Runtime) Enabled() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.instances) > 0
+}
+
+// SlowRevision reports the slow-content revision counter (see slowRev): the
+// document builder composes it into the status document's revision, and the
+// bootstrap echo gate compares against it. A nil runtime answers 0.
+func (r *Runtime) SlowRevision() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.slowRev.Load()
 }
 
 // PublishRecord fans out a finalized record to all loaded analyzers. Plugin
@@ -807,6 +844,10 @@ func (r *Runtime) PublishRecord(parent context.Context, rec *metrics.Record) {
 			doc := &outputDocument{raw: append([]byte(nil), state.output...), doc: state.outputDoc}
 			inst.lastOutput.Store(doc)
 			r.last.Store(doc)
+			// Store BEFORE bump: the document builder reads the counter before
+			// the snapshot, so a counter that includes this bump always rides
+			// a snapshot that includes this publication (see slowRev).
+			r.slowRev.Add(1)
 		}
 		r.recordDenials(inst, state, rec.ID)
 	}
@@ -883,6 +924,8 @@ func (r *Runtime) Close(ctx context.Context) error {
 	r.closed.Store(true)
 	instances := append([]*instance(nil), r.instances...)
 	r.instances = nil
+	// The clear empties the slow content (modules, descriptors, enabled).
+	r.slowRev.Add(1)
 	r.mu.Unlock()
 	var firstErr error
 	for _, inst := range instances {

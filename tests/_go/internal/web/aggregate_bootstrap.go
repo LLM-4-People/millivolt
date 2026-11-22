@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,7 +133,7 @@ func TestBootstrapCarriesRestartEligibility(t *testing.T) {
 // unwired provider omits the section.
 func TestBootstrapCarriesPluginsSection(t *testing.T) {
 	agg := NewAggAPI(metrics.NewBuffer(4), nil, time.Second)
-	agg.Plugins = func() any {
+	agg.Plugins = func(pluginsRev string) any {
 		return map[string]any{"status": map[string]any{"enabled": false}, "config": map[string]any{"enabled": false}}
 	}
 	p := get(t, http.HandlerFunc(agg.HandleBootstrap), "/metrics/bootstrap")
@@ -148,6 +149,135 @@ func TestBootstrapCarriesPluginsSection(t *testing.T) {
 	p2 := get(t, http.HandlerFunc(agg2.HandleBootstrap), "/metrics/bootstrap")
 	if _, ok := p2["plugins"]; ok {
 		t.Errorf("bootstrap carried a plugins section with no provider: %v", p2["plugins"])
+	}
+}
+
+// TestBootstrapPluginsRevisionGate pins the F16 wire contract through the real
+// handler: the validated plugins_rev echo reaches the provider, a matching
+// echo omits ONLY the descriptors (every other section stays per tick), an
+// absent or stale echo answers the full document, a malformed or repeated echo
+// is a 400 (the feed/since cursor trust rule), the fields probe views stay
+// unaffected, and the embedded HTML seed passes no echo (full first paint).
+// The provider fixture implements the one omission rule the production closure
+// owns (cmd/proxy pluginBootstrapDocument); the real document builder's
+// revision composition and omission are pinned beside it in cmd/proxy.
+func TestBootstrapPluginsRevisionGate(t *testing.T) {
+	rev := strings.Repeat("ab", 32)
+	stale := strings.Repeat("cd", 32)
+	var echoes []string
+	agg := NewAggAPI(metrics.NewBuffer(4), nil, time.Second)
+	agg.Plugins = func(pluginsRev string) any {
+		echoes = append(echoes, pluginsRev)
+		status := map[string]any{"enabled": true, "modules": []any{}}
+		if pluginsRev != rev {
+			status["descriptors"] = []any{map[string]any{"plugin_id": "example-plugin"}}
+		}
+		return map[string]any{
+			"revision":        rev,
+			"status":          status,
+			"config":          map[string]any{"enabled": true},
+			"installs":        []any{},
+			"restart_pending": false,
+			"delivery":        map[string]any{"queue_capacity": 256, "dropped": 0},
+		}
+	}
+	h := http.HandlerFunc(agg.HandleBootstrap)
+	section := func(p map[string]any) map[string]any {
+		t.Helper()
+		s, ok := p["plugins"].(map[string]any)
+		if !ok {
+			t.Fatalf("plugins section = %v, want the status document", p["plugins"])
+		}
+		return s
+	}
+	statusOf := func(s map[string]any) map[string]any {
+		t.Helper()
+		st, ok := s["status"].(map[string]any)
+		if !ok {
+			t.Fatalf("plugins status = %v", s["status"])
+		}
+		return st
+	}
+
+	// First GET: no echo, the full document with descriptors and the revision.
+	p := get(t, h, "/metrics/bootstrap")
+	s := section(p)
+	if s["revision"] != rev {
+		t.Fatalf("plugins revision = %v, want the provider revision", s["revision"])
+	}
+	if _, ok := statusOf(s)["descriptors"]; !ok {
+		t.Fatal("first bootstrap omitted the descriptors with no echo")
+	}
+	if echoes[len(echoes)-1] != "" {
+		t.Fatalf("provider echo = %q, want empty on the first GET", echoes[len(echoes)-1])
+	}
+
+	// Matching echo: ONLY the descriptors drop; every other section stays.
+	p = get(t, h, "/metrics/bootstrap?plugins_rev="+rev)
+	s = section(p)
+	if _, ok := statusOf(s)["descriptors"]; ok {
+		t.Fatal("matching echo still carried the descriptors")
+	}
+	if s["revision"] != rev || s["config"] == nil || s["installs"] == nil || s["delivery"] == nil || s["restart_pending"] != false {
+		t.Fatalf("matching echo dropped a non-descriptor section: %v", s)
+	}
+	if echoes[len(echoes)-1] != rev {
+		t.Fatalf("provider echo = %q, want the validated echo", echoes[len(echoes)-1])
+	}
+
+	// Stale echo: the full document again (the safe direction).
+	p = get(t, h, "/metrics/bootstrap?plugins_rev="+stale)
+	if _, ok := statusOf(section(p))["descriptors"]; !ok {
+		t.Fatal("stale echo omitted the descriptors")
+	}
+
+	// Empty-value echo reads as absent: full document, never a 400.
+	p = get(t, h, "/metrics/bootstrap?plugins_rev=")
+	if _, ok := statusOf(section(p))["descriptors"]; !ok {
+		t.Fatal("empty echo omitted the descriptors")
+	}
+
+	// Malformed and repeated echoes are 400s, the cursor trust rule.
+	for _, query := range []string{
+		"?plugins_rev=zzz",
+		"?plugins_rev=" + rev[:63],
+		"?plugins_rev=" + rev + "a",
+		"?plugins_rev=" + strings.ToUpper(rev),
+		"?plugins_rev=" + rev + "&plugins_rev=" + rev,
+		"?fields=storage&plugins_rev=zzz",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics/bootstrap"+query, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("bootstrap%s status = %d, want 400", query, rec.Code)
+		}
+	}
+
+	// The fields probe views stay unaffected: a valid echo rides along, the
+	// plugin provider is not called, and no plugins section appears.
+	before := len(echoes)
+	for _, fields := range []string{"storage", "live", "model_canon"} {
+		p = get(t, h, "/metrics/bootstrap?fields="+fields+"&plugins_rev="+rev)
+		if _, ok := p["plugins"]; ok {
+			t.Fatalf("fields=%s carried a plugins section", fields)
+		}
+	}
+	if len(echoes) != before {
+		t.Fatalf("fields views called the plugins provider %d times", len(echoes)-before)
+	}
+
+	// The embedded HTML seed always passes no echo: the first paint carries
+	// the full plugin document without a second round trip.
+	index := httptest.NewRecorder()
+	Handler(agg).ServeHTTP(index, httptest.NewRequest(http.MethodGet, "/", nil))
+	if index.Code != http.StatusOK {
+		t.Fatalf("embedded seed status = %d", index.Code)
+	}
+	if echoes[len(echoes)-1] != "" {
+		t.Fatalf("embedded seed echo = %q, want empty (always full)", echoes[len(echoes)-1])
+	}
+	if !strings.Contains(index.Body.String(), `"descriptors"`) {
+		t.Fatal("embedded seed omitted the descriptors")
 	}
 }
 

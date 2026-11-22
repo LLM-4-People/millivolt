@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,6 +141,12 @@ type pluginStatusDoc struct {
 	Installs       []plugins.InstallStatus `json:"installs"`
 	RestartPending bool                    `json:"restart_pending"`
 	InstallsError  string                  `json:"installs_error,omitempty"`
+	// Revision is the document's slow-content revision (sha256-hex, the
+	// observer-revision shape): the bootstrap echo gate compares against it
+	// and omits only the descriptors on a match. It covers the runtime's slow
+	// counter, the config facts and the committed install projection - never
+	// the descriptor bytes (F16).
+	Revision string `json:"revision"`
 }
 
 // pluginDeliveryStatus surfaces the async fan-out's bounded queue and its
@@ -159,6 +167,13 @@ type pluginDeliveryStatus struct {
 // committed install set is read once per request, and only while the platform
 // is enabled: a disabled platform opens no plugin document (H3).
 func pluginStatusDocument(runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust, rulePacks func() []config.RulePackOrigin) pluginStatusDoc {
+	// The slow counter is read BEFORE the status snapshot: a guest publication
+	// stores its output before bumping the counter, so a snapshot taken after
+	// this read sees every publication the counter includes (Go's sequentially
+	// consistent atomics). The reverse interleaving answers one stale-revision
+	// tick and self-heals on the next; a fresh revision riding stale descriptors
+	// would strand the client's retained panels instead (F16).
+	slowRev := runtime.SlowRevision()
 	doc := pluginStatusDoc{
 		Status:   runtime.Status(),
 		Config:   pluginConfigFrom(cfg, trust),
@@ -183,6 +198,47 @@ func pluginStatusDocument(runtime *plugins.Runtime, cfg *config.Config, delivery
 			QueueCapacity: pluginEventQueueCap,
 			Dropped:       delivery.dropped(),
 		}
+	}
+	doc.Revision = pluginDocRevision(slowRev, doc)
+	return doc
+}
+
+// pluginDocRevision composes the document's content revision: the identity
+// marshal -> sha256 -> hex discipline the model observer owns
+// (aggregate_observer.go), applied to the slow facts. The install projection
+// witnesses EVERY mutator (install, uninstall, update, rollback, pin, recovery,
+// boot adoption): each persists through Locks.Save and the builder re-reads the
+// lock per request, so no second counter exists to forget. The config facts are
+// boot-bound and the rule-pack origins read the live snapshot (a reload
+// re-merges packs). Descriptors are never hashed: guest output bumps the slow
+// counter. The identity is bounded-small (config plus the install set), so the
+// per-tick revision costs a few hundred bytes of marshal, never the 1.3 MB
+// descriptor document. The identity carries only plain data structs, so
+// marshaling cannot fail (the modelCanonIdentity contract).
+func pluginDocRevision(slowRev uint64, doc pluginStatusDoc) string {
+	identity, _ := json.Marshal(struct {
+		SlowRev        uint64                  `json:"slow_rev"`
+		Config         pluginConfig            `json:"config"`
+		Installs       []plugins.InstallStatus `json:"installs"`
+		RestartPending bool                    `json:"restart_pending"`
+		InstallsError  string                  `json:"installs_error"`
+	}{slowRev, doc.Config, doc.Installs, doc.RestartPending, doc.InstallsError})
+	sum := sha256.Sum256(identity)
+	return hex.EncodeToString(sum[:])
+}
+
+// pluginBootstrapDocument serves the bootstrap Plugins section: the full
+// management document, omitting ONLY the descriptors when the client's echoed
+// plugins_rev matches the current revision (F16). The client merges its
+// retained descriptors by reference on a match, so an unchanged tick carries
+// no descriptor bytes. An absent or stale echo answers the full document - the
+// safe direction. The admin GETs and the embedded seed pass no echo and always
+// answer full; the comparison lives here, at the one bootstrap call site, so
+// the document builder stays the full-document owner.
+func pluginBootstrapDocument(pluginsRev string, runtime *plugins.Runtime, cfg *config.Config, delivery *pluginDelivery, trust *plugins.Trust, rulePacks func() []config.RulePackOrigin) pluginStatusDoc {
+	doc := pluginStatusDocument(runtime, cfg, delivery, trust, rulePacks)
+	if pluginsRev != "" && pluginsRev == doc.Revision {
+		doc.Status.Descriptors = nil
 	}
 	return doc
 }

@@ -22,6 +22,7 @@ import (
 
 	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
+	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/plugins"
 	"github.com/LLM-4-People/millivolt/internal/plugins/wasmfixture"
 )
@@ -1244,5 +1245,163 @@ func TestAdminPluginsDocumentRulePackOrigins(t *testing.T) {
 	registerPluginAdminRoutes(nilMux, nil, cfg, nil, nil, nil, nil)
 	if packs = getPacks(nilMux); packs == nil || len(packs) != 0 {
 		t.Fatalf("nil provider rule_packs = %+v, want an empty array", packs)
+	}
+}
+
+// TestPluginDocumentRevisionAndOmission pins the F16 document contract end to
+// end with the real runtime and builder: the revision is a stable 64-hex over
+// the slow facts, every witness (install projection, rule-pack origins, config
+// facts, guest output) moves it, a delivery drop does NOT, and the bootstrap
+// provider omits ONLY the descriptors on a matching echo while the admin GET
+// always answers full. The bump points themselves are pinned in
+// internal/plugins (TestSlowRevisionBumpMatrix).
+func TestPluginDocumentRevisionAndOmission(t *testing.T) {
+	cfg := pluginDirConfig(t)
+	cfg.PluginsEnabled = true
+	writePluginArchive(t, cfg.PluginDir, "alpha", pluginArchiveWithCapabilities(t, "alpha", "0.1.0", "", nil, "declare_ui_panel"))
+	runtime, err := plugins.NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime.SetLockPath(cfg.PluginLockFile)
+	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.LoadDirWithPolicy(context.Background(), cfg.PluginDir, nil, locks); err != nil {
+		t.Fatal(err)
+	}
+	origins := []config.RulePackOrigin{}
+	rulePacks := func() []config.RulePackOrigin { return origins }
+	var delivery *pluginDelivery
+	build := func(echo string) pluginStatusDoc {
+		return pluginBootstrapDocument(echo, runtime, cfg, delivery, nil, rulePacks)
+	}
+	revisionOK := func(rev string) bool {
+		if len(rev) != 64 {
+			return false
+		}
+		b, err := hex.DecodeString(rev)
+		return err == nil && len(b) == 32 && hex.EncodeToString(b) == rev
+	}
+
+	// The guest publishes a panel: the full document carries descriptors and
+	// a well-formed revision, stable across identical reads.
+	runtime.PublishRecord(context.Background(), deliveryRecord())
+	full := build("")
+	if !revisionOK(full.Revision) {
+		t.Fatalf("revision = %q, want 64 lowercase hex", full.Revision)
+	}
+	if len(full.Status.Descriptors) != 1 {
+		t.Fatalf("descriptors = %+v, want the published panel", full.Status.Descriptors)
+	}
+	if again := build(""); again.Revision != full.Revision {
+		t.Fatalf("identical state answered two revisions: %q vs %q", again.Revision, full.Revision)
+	}
+
+	// A matching echo omits ONLY the descriptors: modules, config, installs
+	// and the revision itself stay per tick.
+	omitted := build(full.Revision)
+	if len(omitted.Status.Descriptors) != 0 {
+		t.Fatalf("matching echo carried descriptors: %+v", omitted.Status.Descriptors)
+	}
+	if omitted.Revision != full.Revision || len(omitted.Status.Modules) != 1 ||
+		omitted.Config.Enabled != full.Config.Enabled || len(omitted.Installs) != len(full.Installs) ||
+		omitted.RestartPending != full.RestartPending {
+		t.Fatalf("matching echo dropped a non-descriptor fact: %+v", omitted)
+	}
+	// A stale echo answers the full document (the safe direction).
+	if stale := build(strings.Repeat("0", 64)); len(stale.Status.Descriptors) != 1 {
+		t.Fatal("stale echo omitted the descriptors")
+	}
+	// The admin GET always answers full, whatever the bootstrap echo does.
+	rec := httptest.NewRecorder()
+	handlePlugins(runtime, cfg, nil, nil, rulePacks).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+	var admin pluginStatusDoc
+	if err := json.Unmarshal(rec.Body.Bytes(), &admin); err != nil {
+		t.Fatal(err)
+	}
+	if len(admin.Status.Descriptors) != 1 || admin.Revision != full.Revision {
+		t.Fatalf("admin GET = %+v, want the full document at the same revision", admin)
+	}
+
+	// The install projection witnesses every mutator: a committed install
+	// moves the revision without any runtime bump (the builder re-reads the
+	// lock per request).
+	if err := locks.SetInstall("beta", plugins.InstallState{
+		Version: "0.2.0", Archive: plugins.PackageArchiveName("beta"),
+		Source: "github:owner/repo@v0.2.0", ResolvedVersion: "0.2.0",
+		ArchiveSHA256: strings.Repeat("b", 64), InstalledAt: time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(cfg.PluginLockFile); err != nil {
+		t.Fatal(err)
+	}
+	staged := build("")
+	if staged.Revision == full.Revision || !staged.RestartPending {
+		t.Fatalf("a committed install did not move the revision: %q (pending %v)", staged.Revision, staged.RestartPending)
+	}
+
+	// The live rule-pack origins move it (a reload re-merges packs).
+	origins = append(origins, config.RulePackOrigin{File: "pack.yaml", Keys: []string{"model_rules"}})
+	if packed := build(""); packed.Revision == staged.Revision {
+		t.Fatal("a rule-pack re-merge did not move the revision")
+	}
+
+	// The boot-bound config facts move it.
+	cfg.PluginInboxDir = t.TempDir()
+	if configured := build(""); configured.Revision == staged.Revision {
+		t.Fatal("a config fact change did not move the revision")
+	}
+
+	// A guest output publication moves it (the slow counter).
+	before := build("").Revision
+	runtime.PublishRecord(context.Background(), deliveryRecord())
+	if published := build(""); published.Revision == before {
+		t.Fatal("a guest output publication did not move the revision")
+	}
+
+	// A delivery drop is a fast fact: the drop total moves, the revision does
+	// not. The blocked fan-out keeps the dispatcher off the guest, so no
+	// output publication rides along.
+	d := newPluginDelivery(runtime)
+	t.Cleanup(d.shutdown)
+	started := make(chan struct{}, 1)
+	d.fanOut = func(ctx context.Context, rec *metrics.Record) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+	}
+	delivery = d
+	beforeDrop := build("")
+	// One event reaches the blocked dispatcher first; the queue then fills
+	// and the last publish drops (the fanOut write precedes every publish,
+	// the same ordering the delivery mechanics tests use).
+	d.publish(context.Background(), deliveryRecord())
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the dispatcher never picked up the event")
+	}
+	for i := 0; i < pluginEventQueueCap+1; i++ {
+		d.publish(context.Background(), deliveryRecord())
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for d.dropped() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if d.dropped() == 0 {
+		t.Fatal("the full queue counted no drop")
+	}
+	afterDrop := build("")
+	if afterDrop.Revision != beforeDrop.Revision {
+		t.Fatalf("a delivery drop moved the revision: %q vs %q", afterDrop.Revision, beforeDrop.Revision)
+	}
+	if afterDrop.Delivery == nil || afterDrop.Delivery.Dropped == beforeDrop.Delivery.Dropped {
+		t.Fatalf("the drop total did not ride the document: %+v vs %+v", afterDrop.Delivery, beforeDrop.Delivery)
 	}
 }

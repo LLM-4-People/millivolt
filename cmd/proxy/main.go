@@ -513,9 +513,11 @@ func main() {
 	// GET /admin/plugins. A nil runtime answers the disabled, empty status,
 	// so the section is safe when plugins are off; the config half reads the
 	// boot snapshot because every plugin key is boot-bound, while the pack
-	// origins read the LIVE merged snapshot (a reload re-merges packs).
-	agg.Plugins = func() any {
-		return pluginStatusDocument(pluginRuntime, bootCfg, pluginDelivery, trust, liveRulePackOrigins)
+	// origins read the LIVE merged snapshot (a reload re-merges packs). The
+	// validated revision echo lets the provider omit unchanged descriptors
+	// (F16); the admin GETs and the embedded seed always answer full.
+	agg.Plugins = func(pluginsRev string) any {
+		return pluginBootstrapDocument(pluginsRev, pluginRuntime, bootCfg, pluginDelivery, trust, liveRulePackOrigins)
 	}
 	// Model canonicalization rules (config.CanonicalModel semantics) ride the
 	// bootstrap so the client mirror groups identically to the server fold;
