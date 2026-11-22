@@ -247,13 +247,16 @@ module.exports = async function pluginsDescriptors(H) {
   // RENDER boundary (F18i): one owner cleans every guest string, keys
   // included, before any escape sink. Cleaning is render-time only - the
   // retained document keeps its raw strings, so a retention merge stays
-  // idempotent - and normal text (symbols, accents, CJK) is untouched. ----
+  // idempotent - and normal text (symbols, accents, CJK) is untouched. Cf
+  // includes the zero-width joiner, so emoji ZWJ sequences render split:
+  // accepted for this text-only surface and pinned here (A2-N2). ----
   {
     const hostile = 'price\u202E100\u200B\uFEFF';
     const doc = pluginDocFixture({ status: { descriptors: [
       descriptor(
         [panel('p\u200B', { ['note\u202E']: hostile, cost: '1.5', ['__proto__']: 'plain' }, 'Title\u2066x\u2069'),
-          panel('normal', { note: '▰ REQ 12 · ▰ ERR 0', accent: 'café 模型' })],
+          panel('normal', { note: '▰ REQ 12 · ▰ ERR 0', accent: 'café 模型' }),
+          panel('emoji', { family: '👨\u200D👩\u200D👧 🚀' })],
         [{ name: 'tool\u200B', capability: 'log', description: 'desc\u202Eend' }],
       ),
     ] } });
@@ -273,9 +276,13 @@ module.exports = async function pluginsDescriptors(H) {
       kv('__proto__') === 'plain' && !box.querySelector('.plug-quota'));
     check('normal descriptor text is untouched by the stripping',
       box.textContent.includes('▰ REQ 12 · ▰ ERR 0') && box.textContent.includes('café 模型'));
+    check('an emoji ZWJ sequence renders split and a standalone emoji survives',
+      kv('family') === '👨👩👧 🚀');
     const retained = sw.eval('pluginDoc');
     check('the retained document keeps its raw strings (render-time cleaning only)',
       retained.status.descriptors[0].panels[0].data['note\u202E'] === hostile);
+    check('the retained document keeps the raw ZWJ sequence (render-time split only)',
+      retained.status.descriptors[0].panels[2].data.family === '👨\u200D👩\u200D👧 🚀');
     const hasCleaner = sw.eval('typeof plugStripFormatControls === "function"');
     check('stripping is idempotent, so a retention merge never double-applies it',
       hasCleaner && sw.eval('JSON.stringify(plugStripFormatControls(plugStripFormatControls(pluginDoc.status.descriptors[0]))) === JSON.stringify(plugStripFormatControls(pluginDoc.status.descriptors[0]))'));

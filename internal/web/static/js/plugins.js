@@ -365,9 +365,12 @@ function plugDescriptorHTML(d) {
 // (F18i). It is the one owner at the descriptor RENDER boundary - every guest
 // string passes through it before any escape sink - and it runs at render
 // time only: the retained document keeps its raw strings, so a retention
-// merge stays idempotent. Normal text (symbols, accents, CJK, emoji) is
-// untouched. Rebuilt objects are null-prototype so a guest __proto__ key
-// becomes an own plain entry, never a prototype assignment.
+// merge stays idempotent. Cf includes the zero-width joiner, so emoji ZWJ
+// sequences render split into their component emoji - accepted for this
+// text-only descriptor surface. Other normal text (symbols, accents, CJK,
+// standalone emoji) is untouched. Rebuilt objects are null-prototype so a
+// guest __proto__ key becomes an own plain entry, never a prototype
+// assignment.
 function plugStripFormatControls(value) {
   if (typeof value === 'string') return value.replace(/\p{Cf}/gu, '');
   if (Array.isArray(value)) return value.map(plugStripFormatControls);
