@@ -1177,6 +1177,15 @@ function fetchBootstrap(mode, after) {
   if (mode === 'resume' && feedId && lastSeq > 0) {
     q.push('since=' + String(lastSeq), 'feed=' + encodeURIComponent(feedId));
   }
+  // The plugin revision echo (F16): a matching echo lets the server omit the
+  // descriptor document, and the pane merges its retained descriptors by
+  // reference. Full resyncs omit the echo and always receive the full
+  // document; the retained owner is plugins.js. The revision is validated
+  // 64-hex, so it needs no URL escaping.
+  if (mode !== 'full' && typeof pluginRetainedRevision === 'function') {
+    const pluginsRev = pluginRetainedRevision();
+    if (pluginsRev) q.push('plugins_rev=' + pluginsRev);
+  }
   const embedded = mode === 'full' ? takeEmbeddedBootstrap() : null;
   const response = embedded ? Promise.resolve(embedded)
     : operatorJson('/metrics/bootstrap' + (q.length ? '?' + q.join('&') : ''));

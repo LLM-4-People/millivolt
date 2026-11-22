@@ -5,11 +5,13 @@
 // gates in chrome_operator.js (mutateOperator/operatorState/[data-operator]).
 //
 // Binding design notes:
-// - The render is signature-gated like the KPI swap gate in live.js: an
-//   unchanged bootstrap tick does no paint work, so focus, selection and scroll
-//   survive. The module/descriptor regions rebuild only when their own content
-//   changes; the install form is static and never rebuilt, so a draft
-//   file/source survives every tick.
+// - The render is revision-gated (F16): the document carries the server's
+//   slow-content revision, and an unchanged bootstrap tick returns before any
+//   serialization or DOM write, so focus, selection and scroll survive. The
+//   module region rebuilds only when the revision or the fast facts change;
+//   the descriptor region rebuilds only on a new descriptor array reference or
+//   a model-rule change. The install form is static and never rebuilt, so a
+//   draft file/source survives every tick.
 // - Descriptors are data, never markup. Every guest string is escaped through
 //   core's escapeHtml and bounded with vt(); there is no provider literal and
 //   no id branch anywhere in this module. Structured numeric quota keys render
@@ -20,12 +22,31 @@
 //   counters through the isCount predicate - the shared owners, not copies.
 
 let pluginDoc = null;
-// Full-document signature: the one gate every accepted status document passes.
-let _pluginSig = '';
-// Region signatures: the module list and the descriptors repaint independently
-// so a metric tick never rebuilds the other region (or the static form).
-let _pluginModulesSig = '';
-let _pluginDescriptorsSig = '';
+// The retained document's validated revision ('' when absent or invalid: an
+// unversioned document is always-changed, deny by default). pluginRetainedRevision
+// is the one owner the bootstrap echo reads; the server keeps no last-sent
+// memo, so two tabs with different retained states each echo their own.
+let _pluginRevision = '';
+// The model revision at the last adoption: a grouping-rule change repaints the
+// canonicalized guest strings even when the plugin document is unchanged.
+let _pluginModelRevision = null;
+// The module region's gate fact, set by the apply owner: true when the revision
+// or the fast facts changed (the region's content), false for a model-only
+// repaint (the descriptor region owns that).
+let _pluginModulesDirty = true;
+// The descriptor region gates on the array reference and the model revision:
+// retention merges by reference, so an omitted tick keeps the same array and
+// skips the repaint. The empty fallback is one shared array so an absent
+// descriptor set keeps a stable reference too.
+const PLUG_NO_DESCRIPTORS = [];
+let _pluginDescriptorsRef = null;
+let _pluginDescriptorsModelRevision = null;
+// PLUG_REVISION_RE is the plugin document boundary's revision shape: the
+// observer sha256-hex (64 lowercase hex), the same width MODEL_REVISION_RE
+// mirrors for the model observer and the Go pluginsRevisionRE validates on the
+// bootstrap echo. Each boundary owns its mirror; the payload tests pin the
+// shared width.
+const PLUG_REVISION_RE = /^[a-f0-9]{64}$/;
 // pluginNotice is the last mutation receipt (message + outcome + restart
 // truth). The management mutations own it; the status line renders it.
 let pluginNotice = null;
@@ -53,17 +74,72 @@ const PLUG_KEY_FORMATTERS = new Map([
   ['model_list', text => vt(plugModelListLabel(text))],
 ]);
 
-// applyPluginState is the plugins gate's apply owner: accept through the shared
-// revision/busy gate, then dedupe by the full document signature so an unchanged
-// poll never repaints. Mutation reports are not status documents and fail the
-// gate's shape check here; their receipt is rendered by the mutation callback.
+// pluginRetainedRevision is the one owner of the bootstrap echo: the retained
+// document's validated revision, or '' when the pane holds no versioned state
+// (the server then answers the full document). The echo is stateless per tab.
+function pluginRetainedRevision() { return _pluginRevision; }
+
+// pluginRevisionOf validates the document's revision at the boundary: a
+// non-string or malformed revision reads as absent, so the document is
+// always-changed (deny by default, never a client shim for a bad server).
+function pluginRevisionOf(doc) {
+  const rev = doc && doc.revision;
+  return typeof rev === 'string' && PLUG_REVISION_RE.test(rev) ? rev : '';
+}
+
+// pluginFastChanged walks the document's fast-changing facts against the
+// retained state: per-module failures, denials and metric name/value pairs,
+// plus the delivery drop total and capacity. These move per request without a
+// revision bump (the revision covers the slow content: modules, descriptors,
+// installs, config, packs). The walk is bounded by the ABI caps (16 modules x
+// 64 metrics), allocates nothing, and treats any structural mismatch as
+// changed. Module identity rides the walk so counters never compare across
+// different rows; versions, capabilities and the install set are slow facts
+// the revision covers.
+function pluginFastChanged(doc, retained) {
+  const mods = doc.status && Array.isArray(doc.status.modules) ? doc.status.modules : [];
+  const old = retained.status && Array.isArray(retained.status.modules) ? retained.status.modules : [];
+  if (mods.length !== old.length) return true;
+  for (let i = 0; i < mods.length; i++) {
+    const m = mods[i], o = old[i];
+    if (!m || !o || m.id !== o.id || m.failures !== o.failures || m.denials !== o.denials) return true;
+    const mm = Array.isArray(m.metrics) ? m.metrics : [];
+    const om = Array.isArray(o.metrics) ? o.metrics : [];
+    if (mm.length !== om.length) return true;
+    for (let j = 0; j < mm.length; j++) {
+      if (!mm[j] || !om[j] || mm[j].name !== om[j].name || mm[j].value !== om[j].value) return true;
+    }
+  }
+  const d = doc.delivery, od = retained.delivery;
+  if (!!d !== !!od) return true;
+  if (d && (d.dropped !== od.dropped || d.queue_capacity !== od.queue_capacity)) return true;
+  return false;
+}
+
+// applyPluginState is the plugins gate's ONE signature owner (F16): accept
+// through the shared revision/busy gate, then gate on the document's content
+// revision plus the bounded fast-fingerprint walk. An unchanged tick returns
+// before any serialization or DOM write. When the revision matches, the
+// retained descriptors merge BY REFERENCE: the server omits them on a matching
+// echo, and equal revision means no guest publication between the reads, so
+// the retained array is the current content (the page-global pluginDoc stays
+// the one retained state - no second cache). An absent or invalid revision is
+// always-changed and the document is adopted whole. Mutation reports are not
+// status documents and fail the gate's shape check here; their receipt is
+// rendered by the mutation callback.
 function applyPluginState(doc, revision = operatorState.plugins.revision) {
   if (!acceptOperator('plugins', doc, revision)) return;
-  // The model revision rides the signature so a grouping-rule change repaints
-  // the canonicalized guest model strings even when the raw document is unchanged.
-  const sig = JSON.stringify(doc) + '|' + modelRevision;
-  if (sig === _pluginSig) return;
-  _pluginSig = sig;
+  const rev = pluginRevisionOf(doc);
+  const revChanged = rev === '' || rev !== _pluginRevision;
+  const fastChanged = !pluginDoc || pluginFastChanged(doc, pluginDoc);
+  const modelChanged = modelRevision !== _pluginModelRevision;
+  if (!revChanged && !fastChanged && !modelChanged) return;
+  if (!revChanged && pluginDoc) {
+    doc.status.descriptors = pluginDoc.status.descriptors;
+  }
+  _pluginRevision = rev;
+  _pluginModelRevision = modelRevision;
+  _pluginModulesDirty = revChanged || fastChanged;
   pluginDoc = doc;
   renderPluginSurface();
 }
@@ -230,15 +306,15 @@ function plugRecoveriesHTML(recoveries) {
 function renderPluginModules() {
   const box = $('plugin-modules');
   if (!box) return;
+  // The apply owner sets the gate fact (F16): the region repaints when the
+  // revision or the fast facts changed - a staged-only install change, a
+  // counter tick, a delivery drop - and never on a model-only or unchanged
+  // tick. No serialization: the revision and the fast walk are the signature.
+  if (!_pluginModulesDirty) return;
+  _pluginModulesDirty = false;
   const st = pluginDoc.status || {};
   const modules = Array.isArray(st.modules) ? st.modules : [];
   const installs = Array.isArray(pluginDoc.installs) ? pluginDoc.installs : [];
-  // The region signature covers the committed install set and the pending
-  // fact too: a staged-only change (an install, update, rollback or uninstall
-  // between restarts) must repaint even when the loaded modules are unchanged.
-  const sig = JSON.stringify({ modules, installs, restart_pending: pluginDoc.restart_pending === true, delivery: pluginDoc.delivery || null, recoveries: st.recoveries || [] });
-  if (sig === _pluginModulesSig) return;
-  _pluginModulesSig = sig;
   const staged = installs.filter(i => i && (i.staged === 'load' || i.staged === 'unload'));
   const list = (modules.length ? modules.map(plugModuleHTML).join('')
     : '<p class="plug-empty">No plugin modules are loaded.</p>') +
@@ -385,15 +461,19 @@ function plugStripFormatControls(value) {
 function renderPluginDescriptors() {
   const box = $('plugin-descriptors');
   if (!box) return;
-  const descriptors = Array.isArray(pluginDoc.status?.descriptors) ? pluginDoc.status.descriptors : [];
-  // The model revision rides the signature: guest model strings are canonicalized
-  // at render time, so a grouping-rule change must repaint the panels even when
-  // the raw document is unchanged.
-  const sig = JSON.stringify(descriptors) + '|' + modelRevision;
-  if (sig === _pluginDescriptorsSig) return;
-  _pluginDescriptorsSig = sig;
-  // The signature gates on the raw document; the Cf cleaning happens per
-  // repaint on a copy, so the retained document is never mutated (F18i).
+  const descriptors = Array.isArray(pluginDoc.status?.descriptors) ? pluginDoc.status.descriptors : PLUG_NO_DESCRIPTORS;
+  // The region gates on the array reference and the model revision (F16):
+  // retention merges descriptors by reference, so an omitted tick keeps the
+  // same array and skips the repaint; a fresh array (a revision change) or a
+  // grouping-rule change repaints, because guest model strings are
+  // canonicalized at render time. No serialization: the document is never
+  // mutated in place, so reference equality is content equality.
+  if (descriptors === _pluginDescriptorsRef && modelRevision === _pluginDescriptorsModelRevision) return;
+  _pluginDescriptorsRef = descriptors;
+  _pluginDescriptorsModelRevision = modelRevision;
+  // The gate reads the raw document; the Cf cleaning happens per repaint on a
+  // copy, so the retained document is never mutated (F18i) and the retention
+  // merge stays idempotent.
   box.innerHTML = descriptors.length ? descriptors.map(d => plugDescriptorHTML(plugStripFormatControls(d))).join('')
     : '<p class="plug-empty">No plugin panels have been declared.</p>';
 }

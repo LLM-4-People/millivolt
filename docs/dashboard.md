@@ -603,8 +603,11 @@ failure behavior, [containers and data](containers.md) for restart, and
 The Plugins view is an operator-controlled top-level tab beside Traffic, inside
 the main landmark. It renders the boot-loaded plugin status document the
 bootstrap already carries and drives every management mutation through the
-shared operator gates. The [plugin ecosystem](plugin-ecosystem.md) owns the
-model; [operations](operations.md#plugin-operations) owns the procedures.
+shared operator gates. The document carries a server revision: an unchanged
+poll echoes it, receives no descriptor bytes and does no paint work, so focus,
+selection and scroll survive; the pane keeps its retained descriptors by
+reference until the revision changes. The [plugin ecosystem](plugin-ecosystem.md)
+owns the model; [operations](operations.md#plugin-operations) owns the procedures.
 
 The tab strip is a `tablist`: each tab carries `aria-selected` and
 `aria-controls` with a roving tabindex, and each panel is a `tabpanel` labelled

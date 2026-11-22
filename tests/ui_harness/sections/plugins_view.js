@@ -327,9 +327,14 @@ module.exports = async function pluginsView(H) {
       !!hint && hint.textContent === 'unavailable: set plugin_downloads_enabled');
     state.doc = pluginDocFixture();
     await sw.fetchBootstrap('full');
-    await settleUntil(() => !checkBtn.disabled);
+    // The revision gate rebuilds the module region on any revision change
+    // (F16), so the assertion reads the LIVE control by its delegated
+    // identity, never a node handle held across the tick.
+    const liveCheck = () => sd.querySelector('[data-operator="plugin-check"]');
+    await settleUntil(() => !liveCheck().disabled);
+    const enabled = liveCheck();
     check('enabling the named setting re-enables the control and clears its explanation',
-      !checkBtn.disabled && !checkBtn.title && !checkBtn.hasAttribute('aria-describedby') &&
+      !enabled.disabled && !enabled.title && !enabled.hasAttribute('aria-describedby') &&
       !sd.getElementById('plug-hint-check-example-plugin'));
     sw.close();
   }

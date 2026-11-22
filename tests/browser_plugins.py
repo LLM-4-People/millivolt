@@ -8,8 +8,10 @@ every bootstrap response; mutations fall through to the real server, whose
 disabled refusal is the real 403 (H3).
 """
 
+import hashlib
+import itertools
 import json
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 
 from .support import require
 
@@ -62,21 +64,35 @@ def staged_doc():
         restart_pending=True)
 
 
+# One revision per injection, mirroring the server's content revision (F16):
+# the fixture stamps the observer sha256-hex shape the client boundary
+# validates, so the echo/omission path runs through the real fetch pipeline.
+_revision_seq = itertools.count(1)
+
+
 async def inject_plugin_doc(page, doc):
     """Durably serve the fixture through the real fetch paths.
 
     Page routes take precedence over the context's same-origin forwarder;
     route.fetch keeps the real server answer (auth, status) and the fixture
     replaces only the plugin document. Every other request falls back to the
-    context route, so mutations reach the real server untouched.
+    context route, so mutations reach the real server untouched. The document
+    carries a per-injection revision: a matching plugins_rev echo on the
+    bootstrap omits only the descriptors (the server's one wire-saving rule,
+    F16), while the admin GET always answers full. The caller's doc is never
+    mutated; the served copies are shallow beside the omitted status dict.
     """
+    revision = hashlib.sha256(f'plugin-fixture-{next(_revision_seq)}'.encode()).hexdigest()
+    full = dict(doc, revision=revision)
+
     async def handle(route):
         request = route.request
-        path = urlparse(request.url).path
+        url = urlparse(request.url)
+        path = url.path
         if path == '/admin/plugins' and request.method == 'GET':
             response = await route.fetch(max_redirects=0)
             try:
-                await route.fulfill(response=response, json=doc)
+                await route.fulfill(response=response, json=full)
             finally:
                 await response.dispose()
             return
@@ -84,7 +100,12 @@ async def inject_plugin_doc(page, doc):
             response = await route.fetch(max_redirects=0)
             try:
                 body = await response.json()
-                body['plugins'] = doc
+                echo = parse_qs(url.query).get('plugins_rev', [''])[0]
+                served = full
+                if echo == revision:
+                    served = dict(full)
+                    served['status'] = {k: v for k, v in full['status'].items() if k != 'descriptors'}
+                body['plugins'] = served
                 await route.fulfill(response=response, json=body)
             finally:
                 await response.dispose()
@@ -231,6 +252,66 @@ async def open_plugins_view(page):
     """Select the Plugins view through the real tab and force one real tick."""
     await page.click('#view-tab-plugins')
     await page.evaluate('fetchBootstrap("resume")')
+
+
+async def plugins_revision_checks(page, results):
+    """F16: a matching revision echo omits the descriptors on the wire while
+    the pane retains its panels by reference; the module region, focus and
+    scroll survive the unchanged tick. The payload is captured from the real
+    fetch pipeline, so the assertion reads the served bytes, not the DOM."""
+    saved_hash = await page.evaluate('location.hash')
+    doc = fixture_doc(status={
+        'descriptors': [{
+            'plugin_id': 'example-plugin', 'tools': [],
+            'panels': [{'id': 'usage', 'title': 'Usage', 'data': {'note': 'ok'}}],
+        }],
+    })
+    await inject_plugin_doc(page, doc)
+    try:
+        await open_plugins_view(page)
+        await page.wait_for_function(
+            '() => pluginDoc && pluginDoc.status.descriptors.length === 1')
+        state = await page.evaluate('''async () => {
+            const pane = document.getElementById('view-plugins');
+            const trigger = document.querySelector('[data-focus-key="check-example-plugin"]');
+            trigger.focus();
+            pane.scrollTop = 30;
+            const scrollBefore = pane.scrollTop;
+            const descRef = pluginDoc.status.descriptors;
+            const moduleNode = document.querySelector('.plug-module');
+            const payloads = [];
+            const orig = window.fetch;
+            window.fetch = (url, opts) => Promise.resolve(orig(url, opts)).then(async r => {
+                if (String(url).includes('/metrics/bootstrap')) {
+                    const p = await r.json();
+                    payloads.push({ url: String(url), plugins: p.plugins });
+                    return { ...r, json: async () => p };
+                }
+                return r;
+            });
+            await fetchBootstrap('resume');
+            await new Promise(res => setTimeout(res, 100));
+            window.fetch = orig;
+            const last = payloads[payloads.length - 1];
+            return {
+                echoed: !!last && last.url.includes('plugins_rev=' + pluginRetainedRevision()),
+                omitted: !!last && !!last.plugins && !('descriptors' in last.plugins.status)
+                    && !!last.plugins.config && Array.isArray(last.plugins.installs),
+                retained: pluginDoc.status.descriptors === descRef,
+                panels: document.querySelectorAll('#plugin-descriptors .plug-panel').length,
+                moduleKept: document.querySelector('.plug-module') === moduleNode,
+                focus: document.activeElement === trigger,
+                scroll: pane.scrollTop === scrollBefore,
+            };
+        }''')
+        require(state['echoed'] and state['omitted'], state)
+        require(state['retained'] and state['panels'] == 1, state)
+        require(state['moduleKept'] and state['focus'] and state['scroll'], state)
+        results.append({'plugins_revision': state})
+    finally:
+        await uninject_plugin_doc(page)
+        await page.evaluate('location.hash = ' + json.dumps(saved_hash))
+        await page.wait_for_function('() => currentDashView === "traffic"')
 
 
 async def plugins_boot_history_checks(page, results):

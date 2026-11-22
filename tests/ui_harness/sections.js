@@ -49,4 +49,5 @@ module.exports = [
   require('./sections/plugins_receipts'),
   require('./sections/plugins_focus'),
   require('./sections/plugins_settings'),
+  require('./sections/plugins_revision'),
 ];

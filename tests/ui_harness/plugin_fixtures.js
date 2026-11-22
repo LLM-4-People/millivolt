@@ -4,6 +4,7 @@
 // document into the bootstrap the shared stub already builds, so an isolated
 // page boots and ticks exactly as in production. Mutation responses, refusals
 // and a hold gate are rebindable per scenario through the returned state.
+const { createHash } = require('crypto');
 
 // neutralModule is one loaded module in the server's ModuleStatus shape.
 const neutralModule = (id, over = {}) => ({
@@ -57,6 +58,32 @@ function installPluginStub(sw, state) {
   state.requests = [];
   state.doc = state.doc || pluginDocFixture();
   state.reports = state.reports || {};
+  // One revision per served document OBJECT IDENTITY, mirroring the server's
+  // content revision (F16): a section replacing state.doc wholesale stages a
+  // new revision; the same object keeps its revision across ticks. The WeakMap
+  // keeps the stamp off the fixture itself, so sections asserting on state.doc
+  // see exactly what they built. The shape is the observer sha256-hex the
+  // client boundary validates.
+  const revisions = new WeakMap();
+  let revSeq = 0;
+  const revisionFor = doc => {
+    let rev = revisions.get(doc);
+    if (!rev) {
+      revSeq += 1;
+      rev = createHash('sha256').update('plugin-fixture-' + revSeq).digest('hex');
+      revisions.set(doc, rev);
+    }
+    return rev;
+  };
+  // served copies the document and stamps its revision; the bootstrap merge
+  // omits ONLY the descriptors on a matching echo (the server's one
+  // wire-saving rule), while the admin GET always answers full.
+  const served = (doc, omitDescriptors) => {
+    const copy = JSON.parse(JSON.stringify(doc));
+    copy.revision = revisionFor(doc);
+    if (omitDescriptors && copy.status) delete copy.status.descriptors;
+    return copy;
+  };
   const original = sw.fetch;
   const json = (data, ok = true, status = 200) => ({ ok, status, json: async () => data });
   const reportFor = (route, body, url) => {
@@ -78,7 +105,7 @@ function installPluginStub(sw, state) {
         if (state.fail && state.fail.route === route) {
           return json({ error: state.fail.error || 'refused' }, false, state.fail.status || 400);
         }
-        if (method === 'GET' && route === '/admin/plugins') return json(JSON.parse(JSON.stringify(state.doc)));
+        if (method === 'GET' && route === '/admin/plugins') return json(served(state.doc, false));
         return reportFor(route, body, u);
       };
       return state.hold ? Promise.resolve(state.hold).then(respond) : Promise.resolve(respond());
@@ -86,7 +113,8 @@ function installPluginStub(sw, state) {
     if (u.includes('/metrics/bootstrap')) {
       return Promise.resolve(original(url, opts)).then(async r => {
         const p = await r.json();
-        p.plugins = JSON.parse(JSON.stringify(state.doc));
+        const echo = new URL(u, 'http://x').searchParams.get('plugins_rev');
+        p.plugins = served(state.doc, echo !== null && echo === revisionFor(state.doc));
         return json(p);
       });
     }
