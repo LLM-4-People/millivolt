@@ -387,6 +387,43 @@ function pluginRestoreFocus(token) {
   }
 }
 
+// plugControlGate is the one owner of a management control's config
+// availability AND its explanation (F11): the same gate facts decide the
+// disabled state and name the missing settings, so the five route gate chains
+// and the reason cannot drift. The reason is '' when the control is available.
+// Availability mirrors every route's full config-level gate chain, so a
+// control is enabled exactly when each config gate on its route passes
+// (R2-C18, V2-1): requirePluginStorage (dir + lock_file) guards every
+// install-mode dispatch, the core Update and Rollback refuse empty storage
+// as well, the remote check, remote install and update require downloads
+// plus the boot-loaded trust policy's configured fact (trust_configured in
+// the document), Pin adds the boot-bound runtime-existence gate (enabled
+// mirrors plugins_enabled at boot; a disabled platform leaves the runtime
+// nil and Pin refuses) and the core dir gate to the handler's lock gate,
+// and Verify accepts an empty dir with an empty ok report. Filesystem and
+// content state (inbox contents, installed ids, signatures, network) remain
+// honest server refusals the document cannot carry.
+function plugControlGate(action, cfg) {
+  const missing = [];
+  const storage = () => {
+    if (!cfg.dir) missing.push('plugin_dir');
+    if (!cfg.lock_file) missing.push('plugin_lock_file');
+  };
+  const remote = () => {
+    if (!cfg.downloads_enabled) missing.push('plugin_downloads_enabled');
+    if (!cfg.trust_configured) missing.push('plugin_trust_file');
+  };
+  if (action === 'plugin-check') remote();
+  else if (action === 'plugin-install-source' || action === 'plugin-update') { remote(); storage(); }
+  else if (action === 'plugin-inbox') { if (!cfg.inbox_dir) missing.push('plugin_inbox_dir'); storage(); }
+  else if (action === 'plugin-upload' || action === 'plugin-uninstall' || action === 'plugin-rollback') storage();
+  else if (action === 'plugin-pin') { if (!cfg.enabled) missing.push('plugins_enabled'); storage(); }
+  if (!missing.length) return { unavailable: false, reason: '' };
+  const list = missing.length === 1 ? missing[0]
+    : missing.slice(0, -1).join(', ') + ' and ' + missing[missing.length - 1];
+  return { unavailable: true, reason: 'unavailable: set ' + list };
+}
+
 // syncPluginControls reflects the shared busy gate and the config-driven
 // availability on every management control without rebuilding the pane, so a
 // mutation in flight disables the controls and a draft form keeps its values.
@@ -401,29 +438,38 @@ function syncPluginControls() {
   if (pane) pane.setAttribute('aria-busy', String(busy));
   const focused = captureFocus(pane, plugFocusKey);
   if (focused) pluginBusyFocus = focused;
-  // Availability mirrors every route's full config-level gate chain, so a
-  // control is enabled exactly when each config gate on its route passes
-  // (R2-C18, V2-1): requirePluginStorage (dir + lock_file) guards every
-  // install-mode dispatch, the core Update and Rollback refuse empty storage
-  // as well, the remote check, remote install and update require downloads
-  // plus the boot-loaded trust policy's configured fact (trust_configured in
-  // the document), Pin adds the boot-bound runtime-existence gate (enabled
-  // mirrors plugins_enabled at boot; a disabled platform leaves the runtime
-  // nil and Pin refuses) and the core dir gate to the handler's lock gate,
-  // and Verify accepts an empty dir with an empty ok report. Filesystem and
-  // content state (inbox contents, installed ids, signatures, network) remain
-  // honest server refusals the document cannot carry.
-  const storageReady = !!cfg.dir && !!cfg.lock_file;
-  const remoteReady = !!cfg.downloads_enabled && !!cfg.trust_configured;
   document.querySelectorAll('#view-plugins [data-operator]').forEach(btn => {
-    const action = btn.dataset.operator;
-    let unavailable = false;
-    if (action === 'plugin-check') unavailable = !remoteReady;
-    else if (action === 'plugin-install-source' || action === 'plugin-update') unavailable = !remoteReady || !storageReady;
-    else if (action === 'plugin-inbox') unavailable = !cfg.inbox_dir || !storageReady;
-    else if (action === 'plugin-upload' || action === 'plugin-uninstall' || action === 'plugin-rollback') unavailable = !storageReady;
-    else if (action === 'plugin-pin') unavailable = !cfg.enabled || !cfg.lock_file || !cfg.dir;
-    btn.disabled = busy || unavailable;
+    const gate = plugControlGate(btn.dataset.operator, cfg);
+    btn.disabled = busy || gate.unavailable;
+    // The explanation rides the control from the same gate facts: a title for
+    // pointer users and a visually-hidden described-by hint for assistive
+    // technology. The hint is a sibling, never a child, so it cannot join the
+    // button's accessible name (the per-module names stay exact). Its id
+    // mirrors plugFocusKey's identity precedence: explicit focus key, else the
+    // delegated operator identity. Reasons require known facts: before the
+    // first document the controls stay deny-by-default disabled, but naming
+    // settings the pane has not read yet would be a guess. A config reason
+    // survives the busy cycle (the pane's aria-busy explains the transient
+    // disable), so the explanation never flickers during a mutation.
+    const reason = pluginDoc ? gate.reason : '';
+    const hintId = 'plug-hint-' + (btn.dataset.focusKey ||
+      btn.dataset.operator + (btn.dataset.value ? '-' + btn.dataset.value : ''));
+    let hint = document.getElementById(hintId);
+    if (reason) {
+      if (!hint) {
+        hint = document.createElement('span');
+        hint.id = hintId;
+        hint.className = 'visually-hidden';
+        btn.after(hint);
+      }
+      setText(hint, reason);
+      btn.title = reason;
+      btn.setAttribute('aria-describedby', hintId);
+    } else {
+      if (hint) hint.remove();
+      btn.removeAttribute('title');
+      btn.removeAttribute('aria-describedby');
+    }
   });
   if (!busy) {
     const token = pluginBusyFocus;

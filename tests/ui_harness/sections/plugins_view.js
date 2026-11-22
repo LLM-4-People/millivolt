@@ -138,7 +138,9 @@ module.exports = async function pluginsView(H) {
   // dir on top of the handler's lock gate, and Verify accepts an empty dir
   // with an empty ok report. Each row is one documented config state and the
   // disabled set must match exactly, so an over-disabling mirror reddens
-  // too. ----
+  // too. Every disabled control must also explain itself from the same gate
+  // facts (F11): a title and a visually-hidden described-by hint naming the
+  // missing settings, while an available control carries neither. ----
   {
     const control = (sd, action) => sd.querySelector(`[data-operator="${action}"]`);
     const actions = ['plugin-check', 'plugin-install-source', 'plugin-inbox', 'plugin-upload',
@@ -148,18 +150,41 @@ module.exports = async function pluginsView(H) {
     const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' };
     const rows = [
       { name: 'fully configured', config: {}, disabled: [], updateDisabled: false },
-      { name: 'dir-empty lock-set', config: { dir: '' }, disabled: [...storage, 'plugin-pin'], updateDisabled: true },
-      { name: 'lock-empty dir-set', config: { lock_file: '' }, disabled: [...storage, 'plugin-pin'], updateDisabled: true },
-      { name: 'storage unconfigured', config: { dir: '', lock_file: '' }, disabled: [...storage, 'plugin-pin'] },
-      { name: 'downloads disabled', config: { downloads_enabled: false }, disabled: ['plugin-check', 'plugin-install-source'] },
-      { name: 'trust unconfigured', config: { trust_configured: false }, disabled: ['plugin-check', 'plugin-install-source'] },
-      { name: 'inbox unconfigured', config: { inbox_dir: '' }, disabled: ['plugin-inbox'] },
+      { name: 'dir-empty lock-set', config: { dir: '' }, disabled: [...storage, 'plugin-pin'], updateDisabled: true, reason: 'unavailable: set plugin_dir' },
+      { name: 'lock-empty dir-set', config: { lock_file: '' }, disabled: [...storage, 'plugin-pin'], updateDisabled: true, reason: 'unavailable: set plugin_lock_file' },
+      { name: 'storage unconfigured', config: { dir: '', lock_file: '' }, disabled: [...storage, 'plugin-pin'], reason: 'unavailable: set plugin_dir and plugin_lock_file' },
+      { name: 'downloads disabled', config: { downloads_enabled: false }, disabled: ['plugin-check', 'plugin-install-source'], reason: 'unavailable: set plugin_downloads_enabled' },
+      { name: 'trust unconfigured', config: { trust_configured: false }, disabled: ['plugin-check', 'plugin-install-source'], reason: 'unavailable: set plugin_trust_file' },
+      { name: 'inbox unconfigured', config: { inbox_dir: '' }, disabled: ['plugin-inbox'], reason: 'unavailable: set plugin_inbox_dir' },
       // The boot-bound runtime-existence gate (R3-C4): with the platform
       // disabled but storage configured, only Pin refuses (the boot left the
       // runtime nil); every package-level action stays available. The exact
       // set reddens over-disabling too.
-      { name: 'platform disabled', config: { enabled: false }, disabled: ['plugin-pin'] },
+      { name: 'platform disabled', config: { enabled: false }, disabled: ['plugin-pin'], reason: 'unavailable: set plugins_enabled' },
+      // Several gates missing at once: each control names exactly its own
+      // missing subset, in the route's gate order, never the whole category.
+      { name: 'remote and storage unconfigured', config: { downloads_enabled: false, trust_configured: false, dir: '' },
+        disabled: ['plugin-check', ...storage, 'plugin-pin'], updateDisabled: true,
+        reasons: {
+          'plugin-check': 'unavailable: set plugin_downloads_enabled and plugin_trust_file',
+          'plugin-install-source': 'unavailable: set plugin_downloads_enabled, plugin_trust_file and plugin_dir',
+          'plugin-update': 'unavailable: set plugin_downloads_enabled, plugin_trust_file and plugin_dir',
+          'plugin-inbox': 'unavailable: set plugin_dir',
+          'plugin-upload': 'unavailable: set plugin_dir',
+          'plugin-uninstall': 'unavailable: set plugin_dir',
+          'plugin-rollback': 'unavailable: set plugin_dir',
+          'plugin-pin': 'unavailable: set plugin_dir',
+        } },
     ];
+    // explanationOk reads the control's own explanation sinks: the title and
+    // the described-by hint must both carry the expected reason, and an
+    // available control must carry neither.
+    const explanationOk = (sd, el, want) => {
+      const hintId = el.getAttribute('aria-describedby');
+      const hint = hintId ? sd.getElementById(hintId) : null;
+      return (el.title || '') === want &&
+        (want ? !!hint && hint.textContent === want && hint.classList.contains('visually-hidden') : !hintId);
+    };
     for (const row of rows) {
       const state = { doc: pluginDocFixture({ config: row.config }) };
       if (row.updateDisabled !== undefined) {
@@ -173,17 +198,50 @@ module.exports = async function pluginsView(H) {
       const wanted = actions.filter(a => expected.has(a));
       check('availability in the ' + row.name + ' state matches the full route gate chain',
         JSON.stringify(actual) === JSON.stringify(wanted));
+      const reasonFor = action => (row.reasons && row.reasons[action]) || row.reason || '';
+      const drift = actions.filter(a => !explanationOk(page.sd, control(page.sd, a), expected.has(a) ? reasonFor(a) : ''));
+      check('every control explanation in the ' + row.name + ' state names its own missing settings' +
+        (drift.length ? ' (drift: ' + drift.join(', ') + ')' : ''), drift.length === 0);
       if (row.updateDisabled !== undefined) {
         // The update control only renders after a check report; its mirror
         // must still answer the storage gates when the check itself passed,
         // because the check route reads lock install state, not the dir.
-        control(page.sd, 'plugin-check').click();
+        // Where the check control is itself config-disabled (the combined
+        // row), drive the real check action directly: the mirror under test
+        // is the update control's own gate, not the check button's fence.
+        if (control(page.sd, 'plugin-check').disabled) page.sw.pluginCheck('example-plugin');
+        else control(page.sd, 'plugin-check').click();
         await settleUntil(() => control(page.sd, 'plugin-update') && page.sw.eval('operatorState.plugins.busy') === false);
+        const updateEl = control(page.sd, 'plugin-update');
         check('the update control mirrors storage in the ' + row.name + ' state',
-          control(page.sd, 'plugin-update').disabled === row.updateDisabled);
+          !!updateEl && updateEl.disabled === row.updateDisabled);
+        check('the update control explanation in the ' + row.name + ' state names its own missing settings',
+          !!updateEl && explanationOk(page.sd, updateEl, row.updateDisabled ? reasonFor('plugin-update') : ''));
       }
       page.sw.close();
     }
+  }
+
+  // ---- enabling the named setting clears the explanation (F11): the reason
+  // is a live gate fact, not a sticky annotation. ----
+  {
+    const state = { doc: pluginDocFixture({ config: { downloads_enabled: false } }) };
+    const { sw, sd } = await pluginPage(H, state);
+    sw.setDashView('plugins');
+    await settleUntil(() => sd.getElementById('plugin-summary').textContent.length > 0);
+    const checkBtn = sd.querySelector('[data-operator="plugin-check"]');
+    const hintId = checkBtn.getAttribute('aria-describedby');
+    const hint = hintId ? sd.getElementById(hintId) : null;
+    check('a downloads-disabled check names the missing switch',
+      checkBtn.disabled && checkBtn.title === 'unavailable: set plugin_downloads_enabled' &&
+      !!hint && hint.textContent === 'unavailable: set plugin_downloads_enabled');
+    state.doc = pluginDocFixture();
+    await sw.fetchBootstrap('full');
+    await settleUntil(() => !checkBtn.disabled);
+    check('enabling the named setting re-enables the control and clears its explanation',
+      !checkBtn.disabled && !checkBtn.title && !checkBtn.hasAttribute('aria-describedby') &&
+      !sd.getElementById('plug-hint-check-example-plugin'));
+    sw.close();
   }
 
   // ---- empty and disabled states: the summary reads the platform switch
