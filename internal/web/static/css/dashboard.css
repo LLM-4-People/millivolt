@@ -481,7 +481,6 @@
   .plug-module-hd { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0; }
   .plug-id { font: 650 12px var(--mono); color: var(--text); overflow-wrap: anywhere; }
   .plug-ver { font: 10.5px var(--mono); color: var(--accent); overflow-wrap: anywhere; }
-  .plug-abi { font: 10px var(--mono); color: var(--muted); }
   /* Staged install rows reuse the module card; the marker chip carries the
      restart state on the shared pill tint ladder (the strong rung: it flags
      an operator-visible pending change). Staged rows render no actions. */

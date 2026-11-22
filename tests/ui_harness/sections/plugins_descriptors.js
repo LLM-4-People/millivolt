@@ -166,6 +166,21 @@ module.exports = async function pluginsDescriptors(H) {
     sw.close();
   }
 
+  // ---- the ABI chip is gone (F18f): the manifest boundary rejects every
+  // value but v1 (PluginManifest.Validate), so a per-row chip could never
+  // differ from the current ABI - repeated noise on every module row. ----
+  {
+    const { sw, sd } = await pluginPage(H, {});
+    sw.setDashView('plugins');
+    await settleUntil(() => sd.querySelector('.plug-module'));
+    const hd = sd.querySelector('.plug-module-hd');
+    check('the module header renders id and version without a constant ABI chip',
+      !sd.querySelector('.plug-abi') && !!hd.querySelector('.plug-id') && !!hd.querySelector('.plug-ver'));
+    const css = H.fs.readFileSync(H.path.join(H.STATIC, 'css', 'dashboard.css'), 'utf8');
+    check('no orphaned plug-abi rule remains in the stylesheet', !css.includes('.plug-abi'));
+    sw.close();
+  }
+
   // ---- unknown shapes degrade to key/value text; money/model reuse owners ----
   {
     const doc = pluginDocFixture({ status: { descriptors: [descriptor([panel('p', {

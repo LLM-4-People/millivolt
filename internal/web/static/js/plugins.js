@@ -171,10 +171,11 @@ function plugModuleHTML(m) {
     .map(x => `<span class="plug-metric">${escapeHtml(x.name)} <b>${vt(fmt(x.value), fmtFull(x.value))}</b></span>`)
     .join('');
   const id = escapeHtml(String(m.id));
+  // No ABI chip: the manifest boundary rejects every value but v1, so a
+  // per-row chip could never differ from the current ABI (F18f).
   return `<div class="plug-module" data-plugin-id="${id}" role="group" aria-label="Module ${id}">` +
     `<h3 class="plug-module-hd"><span class="plug-id">${id}</span>` +
-    `<span class="plug-ver">v${escapeHtml(String(m.version))}</span>` +
-    `<span class="plug-abi">${escapeHtml(String(m.abi))}</span></h3>` +
+    `<span class="plug-ver">v${escapeHtml(String(m.version))}</span></h3>` +
     `<div class="plug-module-meta"><span class="plug-file">${vt(String(m.module || ''))}</span>` +
     (m.license ? `<span class="plug-license">${vt(String(m.license))}</span>` : '') + `</div>` +
     `<div class="plug-caps">${caps || '<span class="plug-none">no capabilities</span>'}</div>` +

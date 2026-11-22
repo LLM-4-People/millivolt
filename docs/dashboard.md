@@ -621,7 +621,7 @@ The view has these surfaces:
   so an enabled platform with zero loaded modules or a pack-only deployment
   reads `enabled`, not `disabled` - the merged rule-pack count, and
   `restart pending` when the server document's `restart_pending` is set.
-- **Module list.** Each loaded module shows its id, version, ABI, module file and
+- **Module list.** Each loaded module shows its id, version, module file and
   license, capability chips, failure and denial counts with distinct tones, and
   its latest numeric observations. Every card is a labelled group (`Module <id>`)
   with an h3 heading; staged rows carry the same group and heading treatment.
