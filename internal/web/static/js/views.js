@@ -41,13 +41,18 @@ function rememberDashView(view) {
   storage.set(DASH_VIEW_STORAGE_KEY, view);
 }
 
-// setDashView is the operator's tab press: apply immediately, persist the
-// choice, then write the hash so the URL carries the view for deep links and
-// back/forward. The navigation callback re-applies the same view idempotently.
+// setDashView is the operator's tab press: a deliberate press always
+// persists the choice as the default - even when the pressed view is already
+// displayed, because a deep link applied it without persisting and the press
+// is the operator making it the default (F13/N2). The apply and hash write
+// are separate: they stay a no-op for the current view, so a same-view press
+// never disturbs the explorer scope or history. The navigation callback
+// re-applies a changed view idempotently.
 function setDashView(view) {
-  if (!DASH_VIEWS.includes(view) || view === currentDashView) return;
-  applyDashView(view);
+  if (!DASH_VIEWS.includes(view)) return;
   rememberDashView(view);
+  if (view === currentDashView) return;
+  applyDashView(view);
   const st = explorerState();
   navigateTo(buildExplorerHash(st.filters, st.activeDim, view));
 }

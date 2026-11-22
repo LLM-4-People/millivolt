@@ -139,6 +139,27 @@ module.exports = async function pluginsView(H) {
     sw.close();
   }
 
+  // ---- a deliberate press persists even when the view is already displayed
+  // (N2): after a deep link, pressing the displayed view's own tab makes it
+  // the operator's default (the F13 contract). The apply and hash write stay
+  // a no-op for the current view, so scope and history are untouched. ----
+  {
+    const { sw, sd } = await pluginPage(H);
+    sw.localStorage.setItem('dash.view', 'plugins');
+    sw.location.hash = '#/view/traffic';
+    sw.syncDashView();
+    check('the traffic deep link applies without persisting over the saved plugins default',
+      sw.eval('currentDashView') === 'traffic' && sw.localStorage.getItem('dash.view') === 'plugins');
+    const before = sw.history.length;
+    sd.getElementById('view-tab-traffic').click();
+    await sleep(20);
+    check("pressing the displayed view's own tab persists it as the default",
+      sw.localStorage.getItem('dash.view') === 'traffic' && sw.eval('currentDashView') === 'traffic');
+    check('the same-view press writes no hash or history entry',
+      sw.location.hash === '#/view/traffic' && sw.history.length === before);
+    sw.close();
+  }
+
   // ---- the boot seed pushes no history entry (F14): reloading with a saved
   // non-default view keeps history.length unchanged, so Back leaves the page
   // instead of returning to the same document in the default view. The seeded
