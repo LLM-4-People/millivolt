@@ -188,8 +188,16 @@ exports as sensitive data.
 This helper backs up the database, not configuration. Operators can also
 download a self-checked config and/or database archive from
 [Settings backup and restore](containers.md#settings-backup-and-restore). For image-only
-deployments and both persistent volumes, use
+deployments and the persistent volumes, use
 [container backup and restore](containers.md#image-only-backup-and-restore).
+
+Plugin state is outside the Settings archive: the archives and rule packs in
+`plugin_dir`, the trust, lock and credentials files beside the operator config,
+and the optional inbox are separate files on their volumes. Back them up with
+those volumes. A config restore preflights the restored plugin documents with
+the same boot order (credentials, trust, rule packs, locks) and refuses an
+enabled config whose documents cannot load, before writing anything; a disabled
+platform opens no plugin document and a missing lock is empty committed state.
 
 ## Plugin operations
 

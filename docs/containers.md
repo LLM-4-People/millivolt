@@ -227,7 +227,7 @@ and database only; back up the `plugins` volume alongside `data` and `config`.
 
 ### Image-only backup and restore
 
-The supplied deployment can back up both named volumes without a source checkout,
+The supplied deployment can back up its named volumes without a source checkout,
 Python, a shell inside the image or a helper image. This is an **offline** backup:
 stop callers first, allow active work to finish, and keep the service stopped
 while copying. Run from the deployment directory with the same Compose project
@@ -235,9 +235,10 @@ and environment used to start it. If you use `-p`, repeat that selection on ever
 Compose command. Do not concurrently replace or restart the source container.
 
 The following saves the original Compose file, the pulled image's registry digest,
-and both volume archives in a new private directory. It expects the supplied
-single-service layout, `/data` and `/config`, with a saved `proxy.yaml` present.
-Privately retain any local `.env` or other deployment inputs as well.
+and the volume archives in a new private directory. It expects the supplied
+single-service layout, `/data`, `/config` and `/plugins`, with a saved
+`proxy.yaml` present. Privately retain any local `.env` or other deployment
+inputs as well.
 
 ```sh
 (
@@ -254,15 +255,19 @@ Privately retain any local `.env` or other deployment inputs as well.
   test "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$container_id")" = 'exited 0'
   docker compose cp millivolt:/data/. - > "$backup_dir/data.tar"
   docker compose cp millivolt:/config/. - > "$backup_dir/config.tar"
+  docker compose cp millivolt:/plugins/. - > "$backup_dir/plugins.tar"
   docker compose start millivolt
 )
 ```
 
 A failed stop or copy exits without automatically restarting the service; inspect
 the failure before resuming. Copy the completed backup to protected independent
-storage. The data archive includes any WAL/SHM files, not just `proxy.db`. Never
-use this file-copy procedure while SQLite is open. An archive cannot recover
-records already dropped or writes lost through forced termination.
+storage. The data archive includes any WAL/SHM files, not just `proxy.db`. The
+plugins archive carries the installed archives, rule packs and retained rollback
+archives; the trust, lock and credentials files ride in the config archive when
+they are placed beside the operator config as documented. Never use this
+file-copy procedure while SQLite is open. An archive cannot recover records
+already dropped or writes lost through forced termination.
 
 Restore into a **new project and fresh volumes**, leaving the original deployment
 and backups untouched. Enter the completed backup directory and an unused
@@ -278,6 +283,7 @@ names or bind mounts, which can point the new project at existing data.
   IFS= read -r backup_dir
   test -s "$backup_dir/data.tar"
   test -s "$backup_dir/config.tar"
+  test -s "$backup_dir/plugins.tar"
   MILLIVOLT_IMAGE="$(head -n 1 "$backup_dir/image.txt")"
   case "$MILLIVOLT_IMAGE" in *@sha256:*) ;; *) exit 1 ;; esac
   printf 'Unused loopback host port: '
@@ -299,6 +305,7 @@ names or bind mounts, which can point the new project at existing data.
   restore_compose create millivolt
   restore_compose cp --archive - millivolt:/data < "$backup_dir/data.tar"
   restore_compose cp --archive - millivolt:/config < "$backup_dir/config.tar"
+  restore_compose cp --archive - millivolt:/plugins < "$backup_dir/plugins.tar"
   restore_compose up -d millivolt
   restore_compose logs --tail 100 millivolt
   printf 'Restored project: %s\nCompose directory: %s\nHost port: %s\n' "$restore_project" "$restore_dir" "$MILLIVOLT_PORT"
@@ -307,7 +314,8 @@ names or bind mounts, which can point the new project at existing data.
 
 Keep the tar streams intact and retain `--archive` on restore: the private config
 must remain owned by runtime UID/GID `65532:65532` with mode `0600`; the restored
-database is subject to the same ownership and mode check at boot.
+database is subject to the same ownership and mode check at boot, and the plugin
+archives keep their runtime-owned private modes the same way.
 Check Settings and retained history on the new private port before redirecting
 clients. Save the printed project name and deployment inputs for later commands;
 the example bypasses automatic `.env` loading during recovery.
@@ -327,6 +335,14 @@ The dashboard Settings Backup category downloads and restores a self-checked
 SQLite snapshot (`VACUUM INTO`, so free pages are not copied) and/or the
 schema YAML, then zstd-compressed with a content checksum and an outer SHA-256
 of the uncompressed payload.
+
+The archive carries configuration and database only. Plugin state is separate
+files: the archives and rule packs in `plugin_dir` (the `plugins` volume in the
+supplied deployment), the trust, lock and credentials files beside the operator
+config, and the optional inbox. None of them enters the `.mvb` archive; back
+them up with the volumes that hold them. A config-only restore onto fresh
+volumes therefore needs the plugin files restored too: the restore preflight
+refuses an enabled config whose documents cannot load, before writing anything.
 
 Encoding streams each member into the compressor while hashing and counting it,
 writes the archive once into a staging file, and self-checks that file before
@@ -361,6 +377,14 @@ Restore validates that hash, the zstd frame, member framing and config
 into its private staging file first, then must pass `PRAGMA integrity_check`;
 only that checked file is published as the pending snapshot, which restore then
 preflights for admission before the config member is written.
+
+A restored config that enables plugins also preflights the plugin documents
+before anything is written: the same boot order (credentials, trust, rule
+packs, locks) runs against the effective restored config under the CLI
+overrides, so a restore cannot persist a `plugins_enabled` document the next
+boot would refuse. The boot policy mirrors exactly: a disabled platform opens
+no plugin document, and a missing lock file is empty committed state, not an
+error.
 
 Decode holds the uncompressed payload to the same `backup_max_bytes` ceiling as
 the upload (and to the Schema maximum, whichever is lower), so a small

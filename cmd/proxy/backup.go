@@ -681,7 +681,8 @@ func buildBackup(ctx context.Context, wantConfig, wantDB bool) (backup.Archive, 
 
 // restoreConfigPlan is the prepared, not-yet-applied config member of a
 // restore. Preparation is read-only: it loads and validates the incoming
-// config, applies merge/CLI overrides, validates the effective config, and
+// config, applies merge/CLI overrides, validates the effective config,
+// preflights the restored plugin documents with the boot order (M10), and
 // computes the db_path the next boot will open. previousBytes/previousLive are
 // the exact pre-restore state a failed write or reload must put back.
 type restoreConfigPlan struct {
@@ -764,6 +765,18 @@ func prepareRestoreConfig(raw []byte, mode string) (*restoreConfigPlan, error) {
 	// path the next boot will actually open.
 	effective := next.Clone()
 	applyCLIOverrides(effective)
+	// Preflight the restored plugin state with the same document order boot
+	// runs after CLI overrides (credentials -> trust -> rule packs -> locks),
+	// so a config restore cannot persist a plugins_enabled document the next
+	// boot refuses (M10). This is the ValidatePendingSnapshot principle -
+	// check the pending state before writing - and stays outside
+	// config.Validate, which owns path shape, not document reads. The boot
+	// policy mirrors exactly: a disabled platform opens no document, and a
+	// missing lock is empty committed state. Independent of db_path: the
+	// database member has its own preflight.
+	if _, err := loadPluginDocuments(effective); err != nil {
+		return nil, fmt.Errorf("plugin state preflight: %w", err)
+	}
 	return &restoreConfigPlan{
 		path:           path,
 		next:           next,
