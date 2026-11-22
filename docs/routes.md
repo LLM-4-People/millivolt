@@ -1115,7 +1115,11 @@ The statement gate also denies the read-only capabilities SQLite exposes
 outside ordinary tables and columns: `ATTACH`, `DETACH`, `PRAGMA`, `LOAD_EXTENSION`, the `sqlite_dbpage` and `dbstat`
 table-valued functions, the whole result-bearing `pragma_*` family and the `readfile`/`writefile`
 functions. Those would read raw pages, page statistics or the absolute
-database path, which is not part of this console's surface.
+database path, which is not part of this console's surface. It also denies
+`request_debug`: captured request/response bodies are audit-class, and the one
+body path is the capture endpoint (`GET /admin/debug/capture`) or the MCP
+`audit_capture_get` tool, not ad-hoc SQL. The record tables, including the
+`requests.debug` flag column, stay readable.
 
 The denial is lexical over the raw query text, string literals included, so a
 keyword spelled inside a literal is refused too: `SELECT 'attach' AS x` and

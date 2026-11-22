@@ -126,33 +126,33 @@ after any page, title or navigation change. The tools never call the proxy,
 read storage, or use the operator credential. A full page is capped at 256 KiB
 by `internal/mcp/tools_docs.go`.
 
-| Tool | Purpose |
-| --- | --- |
-| `describe` | Live SQLite schema, the complete `requests`/`request_debug`/`meta` column reference, the exact health predicates, a value vocabulary for every filter dimension, the live known client/provider/model and tool names, the indexes, the complete result-limit set (the query row default and explicit `max_rows` ceiling, query bytes, log page band, default page size, explorer group and chart bucket caps, Prometheus line cap and capture byte budget), and the working SQL idioms for this build. |
-| `docs_list` | Every published documentation page in navigation order, with its path, title, description, public URL, Markdown URL and section count. Starts the docs flow; local only. |
-| `docs_search` | Ranked section search across titles, headings and body text, with path, anchor, heading context and a snippet. Every query word must match; the result reports its total and truncation. Local only. |
-| `docs_read` | One page by path, or one anchored section by heading id. Full-page Markdown is capped at 256 KiB with an explicit marker. This is the canonical explanation of millivolt's routes, configuration, protocol and operator behavior. Local only. |
-| `query` | One bounded `SELECT`, clamped on both rows and encoded size, truncating with an explicit marker. The only tool that can express a time range. |
-| `values` | The distinct values one dimension has in durable history, most frequent first, so a filter value is discovered rather than guessed. |
-| `explore` | Faceted breakdown over all matching history by one dimension, with at most 24 groups. No time window. |
-| `chart` | Server-authoritative time series, at most 31 clock-aligned buckets. Cannot group. |
-| `records` | One durable newest-first log page, with the paired `before_ms`/`before_id` cursor and the page's `model_canon` map. |
-| `snapshot` | The dashboard's live snapshot: sequence, feed, counters, storage signal, recent records. With durable storage enabled, a full snapshot is capped at `2 * dash_log_rows`; with storage off the ring is the only history and the snapshot is not capped. |
-| `prometheus` | The text exposition, which covers the ring rather than durable since-inception totals. |
-| `audit_status` | Capture sessions, their scope and live capture counts, the scope vocabularies, and the storage prerequisite. |
-| `audit_start` | Start or edit one capture session. Requires `confirm: "start capture"` and refuses when durable storage is off. |
-| `audit_stop` | Stop one session by id, or every session with `stop_all: "stop every capture session"`. |
-| `audit_captures_list` | Page the requests that have a stored capture, through a bounded `SELECT` over `requests WHERE debug = 1` whose `request_debug` sidecar exists and has not expired. Ids are canonical: empty and whitespace-padded record ids are excluded because `audit_capture_get` could not read them back. |
-| `audit_capture_get` | Read one capture document by request record id. |
-| `operator_state` | Pause, limits, quota/storm and restart status in one call. |
-| `set_pause` | Create, edit or resume pause holds. |
-| `set_throttle` | Set, merge or clear one provider's caps, including the optional anti-burst pair. |
-| `resume_quota` | Close one provider's open retry-mode quota gate. |
-| `set_config` | Revision-checked partial configuration patch. Pack-owned keys present in the patch are left unchanged and named in `pack_keys_skipped`. |
-| `config_get` | The live configuration document: values, running overrides (the keys the process pins outside the file, which `set_config` strips), the merged rule packs (whose keys `set_config` skips), the canonical usage and model metadata field names, defaults, per-key schema, restart-required set and the revision a patch must echo. Credential-class provider headers and last-reload error text are redacted; use the operator CLI with `--reveal` for the raw bytes. |
-| `reload_config` | Re-read the configuration file. |
-| `purge_preview` | Count what a filter would delete, without deleting. |
-| `purge` | Delete matching history permanently. |
+| Tool | Required capabilities | Purpose |
+| --- | --- | --- |
+| `describe` | `read:audit`, `read:metrics`, `read:records` | Live SQLite schema, the complete `requests`/`request_debug`/`meta` column reference, the exact health predicates, a value vocabulary for every filter dimension, the live known client/provider/model and tool names, the indexes, the complete result-limit set (the query row default and explicit `max_rows` ceiling, query bytes, log page band, default page size, explorer group and chart bucket caps, Prometheus line cap and capture byte budget), and the working SQL idioms for this build. |
+| `docs_list` | local | Every published documentation page in navigation order, with its path, title, description, public URL, Markdown URL and section count. Starts the docs flow; local only. |
+| `docs_search` | local | Ranked section search across titles, headings and body text, with path, anchor, heading context and a snippet. Every query word must match; the result reports its total and truncation. Local only. |
+| `docs_read` | local | One page by path, or one anchored section by heading id. Full-page Markdown is capped at 256 KiB with an explicit marker. This is the canonical explanation of millivolt's routes, configuration, protocol and operator behavior. Local only. |
+| `query` | `read:records` | One bounded `SELECT`, clamped on both rows and encoded size, truncating with an explicit marker. The only tool that can express a time range. `request_debug` is denied: capture bodies are audit-class and read only through `audit_capture_get`. |
+| `values` | `read:metrics`, `read:records` | The distinct values one dimension has in durable history, most frequent first, so a filter value is discovered rather than guessed. |
+| `explore` | `read:metrics` | Faceted breakdown over all matching history by one dimension, with at most 24 groups. No time window. The `key` facet is a records-class elevation: it needs `read:records` and is refused at call time without it. |
+| `chart` | `read:metrics` | Server-authoritative time series, at most 31 clock-aligned buckets. Cannot group. |
+| `records` | `read:metrics`, `read:records` | One durable newest-first log page, with the paired `before_ms`/`before_id` cursor and the page's `model_canon` map. |
+| `snapshot` | `read:metrics`, `read:records` | The dashboard's live snapshot: sequence, feed, counters, storage signal, recent records. With durable storage enabled, a full snapshot is capped at `2 * dash_log_rows`; with storage off the ring is the only history and the snapshot is not capped. |
+| `prometheus` | `read:metrics` | The text exposition, which covers the ring rather than durable since-inception totals. |
+| `audit_status` | `read:audit`, `read:metrics` | Capture sessions, their scope and live capture counts, the scope vocabularies, and the storage prerequisite. |
+| `audit_start` | `control:audit`, `read:audit`, `read:metrics` | Start or edit one capture session. Requires `confirm: "start capture"` and refuses when durable storage is off. |
+| `audit_stop` | `control:audit` | Stop one session by id, or every session with `stop_all: "stop every capture session"`. |
+| `audit_captures_list` | `read:metrics`, `read:records` | Page the requests a capture session matched, through a bounded `SELECT` over `requests WHERE debug = 1`. It does not probe the `request_debug` sidecar, so a listed id's document may be absent or expired and `audit_capture_get` answers 404 for it. Ids are canonical: empty and whitespace-padded record ids are excluded because `audit_capture_get` could not read them back. |
+| `audit_capture_get` | `read:audit` | Read one capture document by request record id. The one path to captured request/response bodies. |
+| `operator_state` | `admin:config`, `control:pause` | Pause, limits, quota/storm and restart status in one call. |
+| `set_pause` | `control:pause` | Create, edit or resume pause holds. |
+| `set_throttle` | `control:pause`, `read:audit` | Set, merge or clear one provider's caps, including the optional anti-burst pair. |
+| `resume_quota` | `control:pause` | Close one provider's open retry-mode quota gate. |
+| `set_config` | `admin:config`, `read:config` | Revision-checked partial configuration patch. Pack-owned keys present in the patch are left unchanged and named in `pack_keys_skipped`. |
+| `config_get` | `read:config` | The live configuration document: values, running overrides (the keys the process pins outside the file, which `set_config` strips), the merged rule packs (whose keys `set_config` skips), the canonical usage and model metadata field names, defaults, per-key schema, restart-required set and the revision a patch must echo. Credential-class provider headers and last-reload error text are redacted; use the operator CLI with `--reveal` for the raw bytes. |
+| `reload_config` | `admin:config` | Re-read the configuration file. |
+| `purge_preview` | `admin:history` | Count what a filter would delete, without deleting. |
+| `purge` | `admin:history` | Delete matching history permanently. A filter that reaches a captured request deletes its stored capture document too. |
 
 The routes are a closed set owned beside the HTTP client, so no tool can name
 an arbitrary path: nothing reaches the proxy's transparent inference
@@ -331,15 +331,20 @@ guard cannot be applied at all.
 **Read-back is by record id.** `audit_capture_get` takes the REQUEST RECORD id
 (`requests.id`), not the session id. There is no listing endpoint, so
 `audit_captures_list` discovers those ids by querying `requests WHERE debug = 1`
-with an existing, unexpired `request_debug` sidecar and reports that it does so.
+and reports that it does so. The listing is sidecar-free: it does not probe
+`request_debug` (the query route denies that table), so a listed id's document
+may be absent after a failed save or expired past `debug_capture_ttl`, and
+`audit_capture_get` answers 404 for it.
 
 The listing also excludes an id that is empty or padded with whitespace: the
 capture route trims the id before lookup while the sidecar key is stored
-verbatim, so such an id could be advertised but never fetched. Every listed id
-is therefore readable.
+verbatim, so such an id could be advertised but never fetched.
 
-Captured documents are sensitive: credentials are
-redacted from headers, but body content is not sanitized.
+**Bodies are audit-class.** `audit_capture_get` is the one path to captured
+request/response bodies and requires `read:audit`. The `query` tool denies
+`request_debug`, so a `read:records` credential cannot read bodies through
+ad-hoc SQL. Captured documents are sensitive: credentials are redacted from
+headers, but body content is not sanitized.
 
 **Sessions survive a restart.** The proxy restores them from its own state, so a
 start list may already contain sessions this server did not create.
@@ -496,6 +501,28 @@ The scope vocabulary is closed and owned by the MCP capability owner:
 error. `read:config` here is the MCP operator permission, distinct from the
 plugin guest capability vocabulary, which has no config access at all.
 
+One capability is one data class. The route table is keyed by the full call
+shape: the method, the route, and the closed selector that changes the class
+(`fields` on bootstrap, `dim` on explorer). A credential is granted the class a
+shape actually returns, not a flat per-route label:
+
+| Capability | Data class | What it grants |
+| --- | --- | --- |
+| `read:metrics` | aggregates | counts, cost, tokens, percentiles, the time series, the storage and `model_canon` probes, and every explorer facet except `key`. No record rows and no identity fields. |
+| `read:records` | record rows | the durable log and ad-hoc `SELECT` over the record tables, including `key_hash` and `client_ip`, and the explorer `key` facet. Not capture bodies. |
+| `read:audit` | capture bodies | the stored request/response documents through `audit_capture_get`, and the capture session state. |
+| `read:config` | configuration | the live configuration document. |
+| `control:pause` | operator controls | pause holds, provider limits and quota gates. |
+| `control:audit` | capture control | starting and stopping capture sessions. |
+| `admin:config` | configuration writes | config patches, reload, restart, backup and restore. |
+| `admin:history` | destructive history | `purge_preview` and `purge`, which delete matching records and their stored capture documents. |
+
+The selector-shaped calls are re-checked at call time by the same gate: a
+`read:metrics` credential keeps `explore` but is refused on `dim=key`, and
+`snapshot` (which returns the recent record rows) needs `read:records` too.
+`query` denies `request_debug` for every caller, so capture bodies have one
+path: `audit_capture_get`. An unknown route, method or selector is 403.
+
 A scoped credential is accepted as a Bearer only on `/mcp` and on the transport's
 unforgeable context-marked internal calls. It never mints a session cookie and
 never reaches the dashboard plane: a scoped Bearer on any other gated route is
@@ -505,10 +532,12 @@ internal headers are ignored because the mark is a context value, not a header.
 The registered tool surface is derived from the granted capabilities plus the
 three local docs registrations, which need no capability. The full operator
 surface remains 25 tools. Each tool's required set is the union of its declared
-internal routes' requirements, computed from one route table, so admission,
-registration and the gate's internal-call enforcement cannot drift. Two
-derivations worth knowing: `set_throttle` needs `read:audit` for its provider
-vocabulary guard, and `values` needs `read:records` plus `read:metrics`.
+internal call shapes' requirements, computed from one route table, so admission,
+registration and the gate's internal-call enforcement cannot drift; the per-tool
+sets are the capability column of the tools table above. Derivations worth
+knowing: `snapshot` needs `read:records` because it returns the recent record
+rows, `set_throttle` needs `read:audit` for its provider vocabulary guard, and
+`values` needs `read:records` plus `read:metrics`.
 
 Scoped admission is lockout-neutral: it neither clears nor burns the operator
 brute-force budget. A locked-out IP is denied the operator plane while scoped
@@ -539,15 +568,18 @@ runs outside that harness on purpose:
   asserts it received nothing, so "we refused the redirect" is an observation
   rather than an assertion about an error string.
 - the capture listing test executes the generated `SELECT` against a real
-  SQLite schema with empty, space-padded, tab-padded and NBSP-padded sidecars,
-  and asserts they are excluded while every returned id has an unexpired
-  sidecar and is the exact spelling `audit_capture_get` can fetch.
+  SQLite schema. It asserts the listing is sidecar-free (it never names
+  `request_debug`), that empty, space-padded, tab-padded and NBSP-padded ids are
+  excluded, and that a matched row is listed even when its sidecar is expired or
+  missing, with `audit_capture_get` the one place that answers 404 for it.
 
 This page is mechanically pinned by `tests/python/mcp_docs.py`: the tool table
 must match the `addTool` registrations, every "<n> tools" mention must match
 that count, every route the client owns must appear in the
 [routes and debugging route table](routes.md#operator-and-data-routes), and this page
-may name no operator path the client does not own.
+may name no operator path the client does not own. The tools table's capability
+column is pinned to the derived `ToolRequirements()` by a Go contract test, so a
+route-table change forces the column to follow.
 
 The live integration test starts a private instance through
 [scripts/dev.sh](../scripts/dev.sh) on a port and scratch database of its own, so

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -730,6 +731,73 @@ func TestToolTableMatchesTheRegistry(t *testing.T) {
 	for _, tool := range listed.Tools {
 		if seen[tool.Name] == 0 {
 			t.Fatalf("the tools table omits %s, which the registry serves", tool.Name)
+		}
+	}
+}
+
+// TestToolTableCapabilityColumnMatchesTheOwner pins the tools table's capability
+// column to the derived ToolRequirements(), the single source of the tool-level
+// boundary. The column is the second cell of each row; only that cell is parsed,
+// so a capability name mentioned in a description cannot satisfy the pin. A
+// route-table change that alters a tool's required set reddens here until the
+// column follows, and a doc-only edit to the column fails too. The local-only
+// docs tools carry no capability and must show an empty set.
+func TestToolTableCapabilityColumnMatchesTheOwner(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "mcp.md"))
+	if err != nil {
+		t.Fatalf("read the MCP guide: %v", err)
+	}
+	const heading = "## Tools"
+	index := strings.Index(string(guide), heading)
+	if index < 0 {
+		t.Fatalf("docs/mcp.md must keep the %q section that lists every tool", heading)
+	}
+	requirements := ToolRequirements()
+	vocabulary := Vocabulary()
+	toolName := regexp.MustCompile("`([a-z][a-z0-9_]*)`")
+	capabilityToken := regexp.MustCompile("`([a-z]+:[a-z]+)`")
+	seen := map[string]bool{}
+	started := false
+	for _, line := range strings.Split(string(guide)[index+len(heading):], "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "|") {
+			if started && trimmed != "" {
+				break
+			}
+			continue
+		}
+		started = true
+		// cells[0] is empty (before the first '|'), cells[1] is the tool cell,
+		// cells[2] the capability cell. A description that itself contains '|'
+		// only adds cells after the capability column, so this stays correct.
+		cells := strings.Split(trimmed, "|")
+		if len(cells) < 3 {
+			continue
+		}
+		nameMatch := toolName.FindStringSubmatch(cells[1])
+		if nameMatch == nil {
+			continue // header or separator row
+		}
+		name := nameMatch[1]
+		if seen[name] {
+			t.Fatalf("the tools table lists %s twice", name)
+		}
+		seen[name] = true
+		got := []string{}
+		for _, match := range capabilityToken.FindAllStringSubmatch(cells[2], -1) {
+			if slices.Contains(vocabulary, Capability(match[1])) {
+				got = append(got, match[1])
+			}
+		}
+		slices.Sort(got)
+		want := requirements[name].Strings()
+		if !slices.Equal(got, want) {
+			t.Errorf("tools table capability column for %s = %v, want the derived %v", name, got, want)
+		}
+	}
+	for name := range requirements {
+		if !seen[name] {
+			t.Errorf("the tools table omits %s, which the capability owner derives", name)
 		}
 	}
 }

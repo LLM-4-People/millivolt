@@ -84,6 +84,18 @@ entries, and admits only the closed capability vocabulary: `read:metrics`,
 `admin:config`, `admin:history`. An unknown capability is a load error, never a
 silently ignored string.
 
+One capability is one data class: `read:metrics` is aggregates only,
+`read:records` is record rows including `key_hash` and `client_ip`, and
+`read:audit` is captured request/response bodies. The route table is keyed by
+the call shape (method, route and the closed selector: bootstrap `fields`,
+explorer `dim`), and the gate enforces the class a shape returns at call time.
+`snapshot` returns record rows, so it needs `read:records`; the explorer `key`
+facet needs `read:records`; `query` denies `request_debug` for every caller, so
+capture bodies are read only through `audit_capture_get` (`read:audit`).
+`admin:history` reaches the destructive `purge`, which deletes matching records
+and their stored capture documents. The [MCP guide](docs/mcp.md#scoped-plugin-credentials)
+publishes the per-tool capability table and the data-class boundary.
+
 A scoped credential is accepted as a Bearer only on `/mcp` and on the transport's
 unforgeable context-marked internal calls. It never mints a session cookie and
 never reaches the dashboard plane (403). Unmapped routes or methods and missing
