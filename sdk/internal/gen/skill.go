@@ -264,13 +264,26 @@ func SkillBuildPublish(root string) ([]byte, error) {
 	for _, f := range flags {
 		fmt.Fprintf(&out, "| `-%s` | %s | %s |\n", f.name, strconv.Quote(f.def), f.usage)
 	}
-	out.WriteString("\n## Shape\n\n```sh\ngo run ./cmd/pluginpkg -dir demo-plugins/<name> -out <dir> \\\n  [-key <file> -signer <id>] [-save-key <file>]\n```\n\n")
-	out.WriteString("The producer builds the WASI guest (`GOOS=wasip1 GOARCH=wasm`,\n")
+	out.WriteString("\n## Shape\n\n```sh\ngo run ./cmd/pluginpkg -dir demo-plugins/<name> -out <dir> \\\n  [-key <file> -signer <id>] [-save-key <file>]\ngo run ./cmd/pluginpkg -rulepack <pack.yaml> [-key <file> -signer <id>] [-save-key <file>]\nprintf '%s' \"$PLUGIN_TOKEN\" | go run ./cmd/pluginpkg -credential <id> -scopes <cap,cap>\n```\n\n")
+	out.WriteString("The three modes are mutually exclusive; each refuses the flags that belong to\n")
+	out.WriteString("another. `-dir` builds the WASI guest (`GOOS=wasip1 GOARCH=wasm`,\n")
 	fmt.Fprintf(&out, "`-buildmode=%s`, `-trimpath`), stamps `min_millivolt` from VERSION and the\n", mode)
 	out.WriteString("guest version from plugin.json, signs with ed25519, packages `manifest.json` +\n")
 	out.WriteString("`module.wasm`, and verifies through the real core host in both trust arms before\n")
 	out.WriteString("writing `<id>.mvplugin`. The stdout summary carries `ed25519_public` for the\n")
-	out.WriteString("operator trust file. See docs/plugin-package.md.\n")
+	out.WriteString("operator trust file. See docs/plugin-package.md.\n\n")
+	out.WriteString("`-rulepack` signs one `.yaml`/`.yml` rule pack in place: it reads the pack under\n")
+	out.WriteString("the merge's byte cap, signs the shared domain-separated payload\n")
+	out.WriteString("(`millivolt-rulepack:<filename>:<sha256>`), verifies the sidecar through the real\n")
+	out.WriteString("core trust boundary, then writes `<filename>.sig` (`{signer,signature}`) beside\n")
+	out.WriteString("the pack and prints the public-key summary. See docs/plugin-package.md.\n\n")
+	out.WriteString("`-credential` provisions one scoped MCP credential entry: the raw token is read\n")
+	out.WriteString("from stdin (one trailing newline stripped), must fit the operator credential\n")
+	out.WriteString("band, and the scopes come from the closed MCP capability vocabulary. The emitted\n")
+	out.WriteString("`{id,hash,scopes}` entry is round-trip validated through the boot credential\n")
+	out.WriteString("loader before it reaches stdout; the token itself is never printed. Merge the\n")
+	out.WriteString("entry into `plugin_credentials_file`; rotation and revocation are file edits\n")
+	out.WriteString("plus a restart. See docs/mcp.md.\n")
 	return out.Bytes(), nil
 }
 

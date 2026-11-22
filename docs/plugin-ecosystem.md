@@ -51,7 +51,7 @@ guests supply only bounded data.
 | Dashboard | [internal/web/static/js/plugins.js](../internal/web/static/js/plugins.js) | the Plugins view: modules, delivery, descriptors, management actions |
 | ABI contract | [sdk/abi/v1](../sdk/abi/v1/schema.json) | the canonical schema, generated wire types and contract document |
 | SDK toolkit | [sdk](../sdk/README.md) | Go guest API, mock host, conformance suite, generator |
-| Producer | [cmd/pluginpkg](../cmd/pluginpkg/main.go) | builds, signs, packages and verifies one installable archive |
+| Producer | [cmd/pluginpkg](../cmd/pluginpkg/main.go) | builds, signs, packages and verifies one installable archive; signs rule-pack sidecars and provisions scoped credential entries |
 | Demos | [demo-plugins](../demo-plugins/README.md) | two working guests with source, tests and READMEs |
 
 The SDK is an in-repo Go module, `github.com/LLM-4-People/millivolt/sdk`. There

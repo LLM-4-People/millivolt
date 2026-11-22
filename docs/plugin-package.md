@@ -80,6 +80,27 @@ A rule pack uses a domain-separated sidecar signature instead: the payload is
 as `<filename>.sig`. A module signature can never be replayed as a pack
 signature, and the filename binds a signature to one exact file.
 
+The producer signs a pack in place, so the payload is never hand-computed:
+
+```sh
+go run ./cmd/pluginpkg -rulepack packs/overrides.yaml -key operator.key -signer release
+```
+
+`-rulepack` is exclusive with `-dir` and `-credential`. It reads one regular
+`.yaml`/`.yml` file under the same 256 KiB cap the boot merge enforces, signs
+the shared payload with the same key lifecycle as the package flow (`-key`,
+`-save-key`, `-signer`), verifies the sidecar through the real core trust
+boundary, then writes it beside the pack and prints a summary carrying
+`ed25519_public` for the trust file. The sidecar is bounded JSON:
+
+```json
+{"signer": "release", "signature": "<128 lowercase hex>"}
+```
+
+The signer id must match a key in the operator trust file; an unknown signer,
+a malformed signature or changed pack bytes refuse the merge. Without
+`plugin_trust_file`, unsigned packs remain the documented development mode.
+
 ## Trust policy
 
 - Local unsigned development installs are allowed only while `plugin_trust_file`

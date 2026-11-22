@@ -495,6 +495,36 @@ raw tokens, so a settings backup cannot export a usable credential. It is loaded
 once at boot (restart to apply), holds at most 64 entries, and any malformed
 entry fails the whole load.
 
+The file is one bounded JSON document (at most 64 KiB):
+
+```json
+{"credentials": [{"id": "analyzer", "hash": "<64 lowercase hex>", "scopes": ["read:metrics", "read:records"]}]}
+```
+
+`id` is a non-empty label of at most 128 bytes without whitespace, unique
+within the file; `hash` is the SHA-256 of the raw token, and duplicate hashes
+are refused; `scopes` is a non-empty list from the closed vocabulary below.
+Provision an entry with the producer instead of hashing by hand:
+
+```sh
+printf '%s' "$PLUGIN_TOKEN" | go run ./cmd/pluginpkg -credential analyzer -scopes read:metrics,read:records
+```
+
+The token is read from stdin as raw bytes (one trailing newline is stripped so
+`echo` pipelines hash the token the client will present) and must fit the
+operator credential band, 16 to 512 bytes. The producer emits the single
+`{id,hash,scopes}` entry on stdout only after the boot credential loader has
+accepted it and looked the token up, so an emitted entry always authenticates
+its token. Merge the entry into the file's `credentials` array; the raw token
+never enters the file, a log line or the summary.
+
+Rotation and revocation are file edits plus a restart. Rotate by replacing an
+entry's `hash` with the new token's digest (the id may stay or change); revoke
+by removing the entry. The store loads once at boot, so a changed file never
+alters the running admit set until restart. An empty `plugin_credentials_file`
+disables scoped admission entirely; a configured path that cannot load fails
+boot closed.
+
 The scope vocabulary is closed and owned by the MCP capability owner:
 `read:metrics`, `read:records`, `read:audit`, `read:config`, `control:pause`,
 `control:audit`, `admin:config`, `admin:history`. An unknown capability is a load
