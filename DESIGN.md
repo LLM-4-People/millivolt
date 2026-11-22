@@ -237,8 +237,10 @@ with their OFL notice), variable across the 400-700 weight ramp, so every surfac
 renders the same type without a third-party request; the system stacks are
 fallbacks only. Instrument Sans is the committed brand face: the design
 detector's overused-font warning on it is a recorded exception, not drift. The
-face is self-hosted and owner-committed, and the only overused-list member in the
-stack is the Roboto fallback.
+face is self-hosted and owner-committed. The trigger is Instrument Sans itself,
+which sits on the detector's overused match list: the two warnings flag its
+@font-face declarations, not the Roboto fallback in the stack (the rule's prose
+names a different face set than the match list that actually fires).
 
 **Character:** The mono is the instrument's voice and the sans is the technician's marginal note. Measured facts never leave the mono; explanation never enters it.
 
