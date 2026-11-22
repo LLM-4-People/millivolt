@@ -233,6 +233,37 @@ async def open_plugins_view(page):
     await page.evaluate('fetchBootstrap("resume")')
 
 
+async def plugins_boot_history_checks(page, results):
+    """F14: reloading with a saved non-default view seeds the boot hash without
+    a history entry, so Back leaves the page instead of returning to the same
+    document in the default view. A reload replaces the current entry, so the
+    seed must keep history.length unchanged; the pushed seed would add one.
+    """
+    saved_hash = await page.evaluate('location.hash')
+    saved_view = await page.evaluate('localStorage.getItem("dash.view")')
+    before = await page.evaluate('history.length')
+    await page.evaluate('localStorage.setItem("dash.view", "plugins")')
+    await page.reload(wait_until='domcontentloaded')
+    await page.wait_for_function('() => currentDashView === "plugins"')
+    state = await page.evaluate('''() => ({
+        view: currentDashView,
+        hash: location.hash,
+        length: history.length,
+        routed: _routedHash === location.hash,
+    })''')
+    require(state['view'] == 'plugins', state)
+    require('view/plugins' in state['hash'], state)
+    require(state['length'] == before, state)
+    require(state['routed'], state)
+    results.append({'plugins_boot_history': {'before': before, **state}})
+    if saved_view is None:
+        await page.evaluate('localStorage.removeItem("dash.view")')
+    else:
+        await page.evaluate('localStorage.setItem("dash.view", ' + json.dumps(saved_view) + ')')
+    await page.evaluate('location.hash = ' + json.dumps(saved_hash))
+    await page.wait_for_function('() => currentDashView === "traffic"')
+
+
 async def plugins_checks(page, base, results):
     """Staged installs render from the injected server document (H4)."""
     saved_hash = await page.evaluate('location.hash')

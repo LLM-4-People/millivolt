@@ -71,15 +71,41 @@ let _lastNavHash = null;
 function _dispatchNav() {
   const h = location.hash || '';
   if (h === _lastNavHash) return; // same target - skip double-render
+  // Before onNavigate registers there is no render to dedupe: leave the hash
+  // unconsumed so registration's initial dispatch owns the first render. A
+  // boot replaceHash dispatches here pre-registration and must not swallow it.
+  if (!_navCallback) return;
   _lastNavHash = h;
-  if (_navCallback) _navCallback(parseHash());
+  _navCallback(parseHash());
 }
 
-// navigateTo(segments) - the only write path. Assigning location.hash creates
-// a history entry and fires hashchange → _dispatchNav. (Assigning the current
+// writeHash is the one hash-write path, with two history modes: push assigns
+// location.hash (a new history entry, hashchange fires asynchronously);
+// replace rewrites the current entry through history.replaceState, which fires
+// no hashchange, so it dispatches directly. navigateTo and replaceHash are the
+// two mode owners; no other code writes the hash.
+function writeHash(segments, replace) {
+  const hash = buildHash(segments);
+  if (replace) {
+    history.replaceState(null, '', hash);
+    _dispatchNav();
+  } else {
+    location.hash = hash;
+  }
+}
+
+// navigateTo(segments) - the push mode. Assigning location.hash creates a
+// history entry and fires hashchange → _dispatchNav. (Assigning the current
 // hash fires no hashchange, so repeat navigation to the same target is a no-op.)
 function navigateTo(segments) {
-  location.hash = buildHash(segments);
+  writeHash(segments, false);
+}
+
+// replaceHash(segments) - the replace mode: the boot seed rewrites the current
+// entry instead of pushing one, so Back after reloading a saved non-default
+// view leaves the page rather than returning to the same document (F14).
+function replaceHash(segments) {
+  writeHash(segments, true);
 }
 
 // onNavigate(cb) - register the render-layer callback. Fires on every real

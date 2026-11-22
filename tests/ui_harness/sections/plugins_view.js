@@ -139,6 +139,32 @@ module.exports = async function pluginsView(H) {
     sw.close();
   }
 
+  // ---- the boot seed pushes no history entry (F14): reloading with a saved
+  // non-default view keeps history.length unchanged, so Back leaves the page
+  // instead of returning to the same document in the default view. The seeded
+  // hash still reaches the navigation callback, and a later push still adds
+  // an entry. ----
+  {
+    const dom = dashboardDOM(assembleHTML(), { ...pageOptions,
+      beforeParse(win) {
+        pageOptions.beforeParse(win);
+        win.localStorage.setItem('dash.view', 'plugins');
+      } });
+    await loaded(dom);
+    const sw = dom.window;
+    await settleUntil(() => sw.eval('currentDashView') === 'plugins' && sw.location.hash.includes('view/plugins'));
+    check('the boot seed restores the saved view without a history entry',
+      sw.history.length === 1 && sw.location.hash.includes('view/plugins'));
+    await settleUntil(() => sw.eval('_routedHash') === sw.location.hash);
+    check('the seeded hash still reaches the navigation callback',
+      sw.eval('_routedHash') === sw.location.hash);
+    const afterBoot = sw.history.length;
+    sw.navigateTo([{ dim: 'provider', id: 'p.example' }]);
+    await settleUntil(() => sw.location.hash.includes('provider/p.example') && sw.eval('_routedHash') === sw.location.hash);
+    check('a later push navigation still creates a history entry', sw.history.length === afterBoot + 1);
+    sw.close();
+  }
+
   // ---- render gate: focus + selection survive an unchanged tick ----
   {
     const { sw, sd, state } = await pluginPage(H);

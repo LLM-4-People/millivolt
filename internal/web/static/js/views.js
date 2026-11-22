@@ -74,7 +74,10 @@ function bootDashView() {
   const view = DASH_VIEWS.includes(saved) ? saved : DASH_VIEWS[0];
   applyDashView(view);
   rememberDashView(view);
-  if (view !== DASH_VIEWS[0]) navigateTo(buildExplorerHash(st.filters, st.activeDim, view));
+  // The seed rewrites the current history entry, never pushes one: Back after
+  // a reload of the saved view leaves the page instead of returning to the
+  // same document in the default view (F14).
+  if (view !== DASH_VIEWS[0]) replaceHash(buildExplorerHash(st.filters, st.activeDim, view));
 }
 
 // The strip is a real tablist: a click selects, and arrows/Home/End move
