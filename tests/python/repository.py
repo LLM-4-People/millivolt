@@ -131,6 +131,23 @@ class RepositoryChecks(unittest.TestCase):
         for asset in ("uplot.js", "uplot.css", "uplot.LICENSE"):
             self.assertTrue((root / "internal/web/static/vendor" / asset).is_file(), asset)
 
+    def test_static_js_files_end_with_exactly_one_newline(self):
+        """Every shipped static JS file ends with exactly one newline.
+
+        plugins.js and views.js shipped without one while every sibling had
+        one (F18d). The rule is mechanical and general - no filename pins -
+        so a new module cannot reintroduce the drift, and a double newline
+        is the same defect as none.
+        """
+        root = check.ROOT / "internal/web/static"
+        offenders = []
+        for path in sorted(root.rglob("*.js")):
+            data = path.read_bytes()
+            if not data.endswith(b"\n") or data.endswith(b"\n\n"):
+                offenders.append(str(path.relative_to(check.ROOT)))
+        self.assertEqual([], offenders,
+                         "static JS files must end with exactly one newline")
+
     def test_compose_defaults_match_the_documented_defaults(self):
         """Compose owns each deployment default; the docs restate some of them.
 
