@@ -236,7 +236,33 @@ module.exports = async function pluginsMutations(H) {
       check('update with the allowance posts confirm_capability_change true',
         postsTo(state, '/admin/plugins/update')[1].body.confirm_capability_change === true &&
         asked.body.includes('allowed.'));
+      await settleUntil(() => sd.getElementById('plugin-status').textContent.includes('Updated example-plugin'));
+      check('a successful update consumes the capability allowance',
+        sd.getElementById('plugin-allow-cap').checked === false);
     } finally { sw.ocConfirm = originalConfirm; }
+    sw.close();
+  }
+
+  // ---- the allowance is a per-update grant: checking a different module
+  // disarms it, re-checking the same module keeps it (F12) ----
+  {
+    const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' };
+    const state = {
+      doc: pluginDocFixture({ status: { modules: [neutralModule('example-plugin'), neutralModule('second-plugin')] } }),
+      reports: { '/admin/plugins/updates/check': (body, url) => ({ candidates: url.includes('id=second-plugin') ? [] : [candidate] }) },
+    };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const checks = () => state.requests.filter(r => r.route === '/admin/plugins/updates/check');
+    const allow = sd.getElementById('plugin-allow-cap');
+    sd.querySelector('[data-focus-key="check-example-plugin"]').click();
+    await settleUntil(() => checks().length === 1 && sw.eval('operatorState.plugins.busy') === false);
+    allow.checked = true;
+    sd.querySelector('[data-focus-key="check-example-plugin"]').click();
+    await settleUntil(() => checks().length === 2 && sw.eval('operatorState.plugins.busy') === false);
+    check('re-checking the same module keeps the armed allowance', allow.checked === true);
+    sd.querySelector('[data-focus-key="check-second-plugin"]').click();
+    await settleUntil(() => checks().length === 3 && sw.eval('operatorState.plugins.busy') === false);
+    check('checking a different module disarms the allowance', allow.checked === false);
     sw.close();
   }
 

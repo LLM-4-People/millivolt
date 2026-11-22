@@ -310,4 +310,16 @@ module.exports = async function pluginsView(H) {
       note[1].includes('color: var(--muted)') &&
       !!status && /font:\s*11px\s+var\(--mono\)/.test(status[1]));
   }
+
+  // ---- the allowance checkbox's keyboard ring shares the plugin-field
+  // focus token (F12): the card's one security control never falls back to
+  // the UA outline while every sibling field owns the accent ring. ----
+  {
+    const css = H.fs.readFileSync(H.path.join(H.STATIC, 'css', 'dashboard.css'), 'utf8');
+    const field = /\.plug-file-input:focus-visible, \.plug-source-input:focus-visible \{([^}]*)\}/.exec(css);
+    const allow = /\.plug-allow-label input:focus-visible \{([^}]*)\}/.exec(css);
+    check('the capability checkbox focus ring shares the plugin-field focus token',
+      !!field && /outline:\s*var\(--focus-outline\)/.test(field[1]) &&
+      !!allow && /outline:\s*var\(--focus-outline\)/.test(allow[1]) && /outline-offset:\s*2px/.test(allow[1]));
+  }
 };

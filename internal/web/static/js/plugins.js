@@ -633,8 +633,22 @@ async function pluginPin() {
   }, { valid: pluginPinValid, fail: 'could not pin the plugins' });
 }
 
+// The capability allowance is a per-update grant, never a standing
+// permission (F12): a successful update consumes it, and checking a different
+// module starts a fresh context. pluginLastCheckId is the module the current
+// check context belongs to; pluginDisarmAllowance is the one reset owner both
+// arms call, so the armed state cannot leak into the next update's
+// confirmation. A refused update keeps the grant for the retry.
+let pluginLastCheckId = null;
+function pluginDisarmAllowance() {
+  const input = $('plugin-allow-cap');
+  if (input) input.checked = false;
+}
+
 async function pluginCheck(id) {
   await pluginMutate(null, report => {
+    if (id !== pluginLastCheckId) pluginDisarmAllowance();
+    pluginLastCheckId = id;
     pluginCandidates = report.candidates;
     renderPluginCandidates();
     if (!pluginCandidates.length) pluginReceipt('No newer verified release for ' + id, false, false, 'plugin-check');
@@ -661,6 +675,7 @@ async function pluginUpdate(button) {
     const added = report.capability_changes && Array.isArray(report.capability_changes.added) ? report.capability_changes.added : [];
     if (added.length) message += ' (capabilities added: ' + added.join(', ') + ')';
     pluginReceipt(message, report.restart_required, false, 'plugin-update');
+    pluginDisarmAllowance();
     pluginCandidates = [];
     renderPluginCandidates();
     pluginResync();

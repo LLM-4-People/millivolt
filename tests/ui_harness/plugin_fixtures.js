@@ -46,21 +46,22 @@ const pluginDocFixture = (over = {}) => ({
 const safeParse = text => { try { return JSON.parse(text); } catch (e) { return text; } };
 
 // installPluginStub wraps the page's fetch. state.doc is the served status
-// document; state.reports maps a route to its response (value or body-function);
-// state.fail simulates a refusal on any method of that route (including the
-// status GET, so a resync failure is reachable); state.networkFail rejects the
-// route with the browser's own transport TypeError; state.hold holds mutation
-// responses open so a scenario can exercise the busy gate; state.requests
-// records every call.
+// document; state.reports maps a route to its response (value or body-function
+// (body, url) - the url lets a GET report answer per query, e.g. the per-id
+// update check); state.fail simulates a refusal on any method of that route
+// (including the status GET, so a resync failure is reachable);
+// state.networkFail rejects the route with the browser's own transport
+// TypeError; state.hold holds mutation responses open so a scenario can
+// exercise the busy gate; state.requests records every call.
 function installPluginStub(sw, state) {
   state.requests = [];
   state.doc = state.doc || pluginDocFixture();
   state.reports = state.reports || {};
   const original = sw.fetch;
   const json = (data, ok = true, status = 200) => ({ ok, status, json: async () => data });
-  const reportFor = (route, body) => {
+  const reportFor = (route, body, url) => {
     const r = state.reports[route];
-    const data = typeof r === 'function' ? r(body) : r;
+    const data = typeof r === 'function' ? r(body, url) : r;
     return json(data === undefined ? { ok: true } : data);
   };
   sw.fetch = (url, opts = {}) => {
@@ -78,7 +79,7 @@ function installPluginStub(sw, state) {
           return json({ error: state.fail.error || 'refused' }, false, state.fail.status || 400);
         }
         if (method === 'GET' && route === '/admin/plugins') return json(JSON.parse(JSON.stringify(state.doc)));
-        return reportFor(route, body);
+        return reportFor(route, body, u);
       };
       return state.hold ? Promise.resolve(state.hold).then(respond) : Promise.resolve(respond());
     }

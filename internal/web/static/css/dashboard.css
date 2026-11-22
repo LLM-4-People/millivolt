@@ -544,6 +544,9 @@
   .plug-file-input:focus-visible, .plug-source-input:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
   .plug-update-allow { margin-top: 2px; }
   .plug-allow-label { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font: 10.5px var(--mono); cursor: pointer; }
+  /* The allowance checkbox is the card's one security control: its keyboard
+     ring uses the same --focus-outline token as the plugin fields (F12). */
+  .plug-allow-label input:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
   .plug-candidate { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 7px; background: var(--panel2); padding: 7px 10px; margin-top: 6px; }
   @media (max-width: 800px) {
     .plug-file-input, .plug-source-input { min-height: var(--tap); flex-basis: 100%; }
