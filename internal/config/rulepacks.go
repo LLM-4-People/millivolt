@@ -43,17 +43,83 @@ type RulePackOrigin struct {
 	Keys []string `json:"keys"`
 }
 
-// rulePackKeys is the whole set of config keys a pack may contribute. Adding a
-// key here is a compatibility decision: it gives third-party data a new place
-// to write, so new keys must still pass Validate with the same caps as the
-// operator's own config. The plugins_enabled schema help generates its key
-// enumeration from this slice, so the documented allowlist cannot drift.
-var rulePackKeys = []string{
-	"model_rules",
-	"provider_aliases",
-	"providers",
-	"request_overrides",
-	"sub_conversations",
+// rulePackKeyRule is one allowlisted rule-pack key with its entry count and
+// merge behavior. rulePackKeyTable is the single owner of the keys a pack may
+// contribute: the allowlist (rulePackKeys) and the plugins_enabled schema
+// enumeration derive from it, and the count and merge dispatch read it, so a
+// new key joins in exactly one place and the three cannot drift. Adding a key
+// is a compatibility decision: it gives third-party data a new place to write,
+// so new keys must still pass Validate with the same caps as the operator's
+// own config.
+type rulePackKeyRule struct {
+	key   string
+	count func(*Config) int
+	merge func(dst, pack *Config) error
+}
+
+var rulePackKeyTable = []rulePackKeyRule{
+	{key: "model_rules",
+		count: func(c *Config) int { return len(c.ModelRules) },
+		merge: func(dst, pack *Config) error {
+			dst.ModelRules = append(dst.ModelRules, pack.ModelRules...)
+			return nil
+		}},
+	{key: "provider_aliases",
+		count: func(c *Config) int { return len(c.ProviderAliases) },
+		merge: func(dst, pack *Config) error {
+			merged, err := mergeRulePackMap(dst.ProviderAliases, pack.ProviderAliases, "provider_aliases")
+			if err != nil {
+				return err
+			}
+			dst.ProviderAliases = merged
+			return nil
+		}},
+	{key: "providers",
+		count: func(c *Config) int { return len(c.Providers) },
+		merge: func(dst, pack *Config) error {
+			merged, err := mergeRulePackMap(dst.Providers, pack.Providers, "providers")
+			if err != nil {
+				return err
+			}
+			dst.Providers = merged
+			return nil
+		}},
+	{key: "request_overrides",
+		count: func(c *Config) int { return len(c.RequestOverrides) },
+		merge: func(dst, pack *Config) error {
+			dst.RequestOverrides = append(dst.RequestOverrides, pack.RequestOverrides...)
+			return nil
+		}},
+	{key: "sub_conversations",
+		count: func(c *Config) int { return len(c.SubConversations) },
+		merge: func(dst, pack *Config) error {
+			dst.SubConversations = append(dst.SubConversations, pack.SubConversations...)
+			return nil
+		}},
+}
+
+// rulePackKeys is the allowlist derived from the one key table, in table order.
+// The plugins_enabled schema help generates its enumeration from this slice, so
+// the documented allowlist cannot drift from the keys the merge actually handles.
+var rulePackKeys = func() []string {
+	keys := make([]string, len(rulePackKeyTable))
+	for i, r := range rulePackKeyTable {
+		keys[i] = r.key
+	}
+	return keys
+}()
+
+// rulePackKeyRuleFor returns the one table rule for key. The allowlist gate in
+// ApplyRulePacks runs first, so a key reaching the count or merge dispatch is
+// always present; an unknown key returns false and is skipped, exactly as the
+// former per-key switches did.
+func rulePackKeyRuleFor(key string) (rulePackKeyRule, bool) {
+	for _, r := range rulePackKeyTable {
+		if r.key == key {
+			return r, true
+		}
+	}
+	return rulePackKeyRule{}, false
 }
 
 // PackVerifier approves one rule pack's exact bytes before any of its keys
@@ -216,17 +282,8 @@ func rulePackPresentKeys(path string, body []byte) ([]string, error) {
 func rulePackEntryCount(pack *Config, keys []string) int {
 	count := 0
 	for _, key := range keys {
-		switch key {
-		case "model_rules":
-			count += len(pack.ModelRules)
-		case "provider_aliases":
-			count += len(pack.ProviderAliases)
-		case "providers":
-			count += len(pack.Providers)
-		case "request_overrides":
-			count += len(pack.RequestOverrides)
-		case "sub_conversations":
-			count += len(pack.SubConversations)
+		if r, ok := rulePackKeyRuleFor(key); ok {
+			count += r.count(pack)
 		}
 	}
 	return count
@@ -234,25 +291,10 @@ func rulePackEntryCount(pack *Config, keys []string) int {
 
 func mergeRulePack(dst, pack *Config, keys []string) error {
 	for _, key := range keys {
-		switch key {
-		case "model_rules":
-			dst.ModelRules = append(dst.ModelRules, pack.ModelRules...)
-		case "request_overrides":
-			dst.RequestOverrides = append(dst.RequestOverrides, pack.RequestOverrides...)
-		case "sub_conversations":
-			dst.SubConversations = append(dst.SubConversations, pack.SubConversations...)
-		case "provider_aliases":
-			merged, err := mergeRulePackMap(dst.ProviderAliases, pack.ProviderAliases, "provider_aliases")
-			if err != nil {
+		if r, ok := rulePackKeyRuleFor(key); ok {
+			if err := r.merge(dst, pack); err != nil {
 				return err
 			}
-			dst.ProviderAliases = merged
-		case "providers":
-			merged, err := mergeRulePackMap(dst.Providers, pack.Providers, "providers")
-			if err != nil {
-				return err
-			}
-			dst.Providers = merged
 		}
 	}
 	return nil

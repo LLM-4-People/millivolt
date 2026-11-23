@@ -581,6 +581,69 @@ func TestRulePackKeysHelpTie(t *testing.T) {
 	}
 }
 
+// TestRulePackKeyTableIsTheSingleOwner is the L5 regression: the allowlist, the
+// entry count and the merge all derive from one key table, so a new key joins
+// in exactly one place and the three cannot drift. The allowlist equals the
+// table keys in order, every allowlisted key has exactly one table rule, and
+// each rule counts and merges its own key behaviorally.
+func TestRulePackKeyTableIsTheSingleOwner(t *testing.T) {
+	keys := make([]string, len(rulePackKeyTable))
+	for i, r := range rulePackKeyTable {
+		keys[i] = r.key
+	}
+	if !reflect.DeepEqual(rulePackKeys, keys) {
+		t.Fatalf("rulePackKeys = %v, want the table keys %v", rulePackKeys, keys)
+	}
+	// One single-entry pack fixture per key, built directly so the count and
+	// merge dispatch are exercised without the YAML pipeline.
+	fixture := map[string]func(*Config){
+		"model_rules":       func(c *Config) { c.ModelRules = []ModelRule{{Mode: "lower"}} },
+		"provider_aliases":  func(c *Config) { c.ProviderAliases = map[string]string{"old.example": "new.example"} },
+		"providers":         func(c *Config) { c.Providers = map[string]ProviderOverride{"p.example": {}} },
+		"request_overrides": func(c *Config) { c.RequestOverrides = []RequestOverride{{Client: "c"}} },
+		"sub_conversations": func(c *Config) { c.SubConversations = []SubConversation{{Client: "c", Params: []string{"f"}}} },
+	}
+	for _, r := range rulePackKeyTable {
+		t.Run(r.key, func(t *testing.T) {
+			build, ok := fixture[r.key]
+			if !ok {
+				t.Fatalf("no single-entry fixture for table key %q", r.key)
+			}
+			if r.count == nil || r.merge == nil {
+				t.Fatalf("table key %q missing a count or merge function", r.key)
+			}
+			pack := Default()
+			build(pack)
+			if got := r.count(pack); got != 1 {
+				t.Fatalf("count(%q) = %d, want 1", r.key, got)
+			}
+			if got := rulePackEntryCount(pack, []string{r.key}); got != 1 {
+				t.Fatalf("rulePackEntryCount(%q) = %d, want 1", r.key, got)
+			}
+			dst := &Config{}
+			if err := mergeRulePack(dst, pack, []string{r.key}); err != nil {
+				t.Fatalf("mergeRulePack(%q): %v", r.key, err)
+			}
+			if got := r.count(dst); got != 1 {
+				t.Fatalf("merged %q count = %d, want 1", r.key, got)
+			}
+		})
+	}
+	// Every allowlisted key has exactly one table rule: no unhandled allowlist
+	// entry (the old drift) and no duplicate rule.
+	for _, key := range rulePackKeys {
+		n := 0
+		for _, r := range rulePackKeyTable {
+			if r.key == key {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("allowlisted key %q has %d table rules, want exactly 1", key, n)
+		}
+	}
+}
+
 func TestAdminConfigDocReportsRulePackOrigins(t *testing.T) {
 	h := &Handler{
 		Path:    filepath.Join(t.TempDir(), "config.yaml"),
