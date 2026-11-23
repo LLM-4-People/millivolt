@@ -50,7 +50,7 @@ func TestSecureTransportHeaders(t *testing.T) {
 func TestSecureTransportHeadersPrecedesABodylessRefusal(t *testing.T) {
 	server := newHTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
-	}), 0, 0, nil, t.Context())
+	}), 0, 0, 0, nil, t.Context())
 	if server.Handler == nil {
 		t.Fatal("no handler installed")
 	}

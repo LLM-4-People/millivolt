@@ -505,6 +505,12 @@ type Config struct {
 	// long-lived SSE streams.
 	ReadHeaderTimeout time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
 	IdleTimeout       time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
+	// RequestHeaderMaxBytes caps the inbound request header block (request line
+	// plus all header fields) the HTTP server accepts. Past it net/http answers
+	// 431 Request Header Fields Too Large before any handler or upstream send.
+	// It is distinct from max_request_bytes, which bounds the request body.
+	// Restart required: the server is built at boot and rebuilt on restart.
+	RequestHeaderMaxBytes ByteSize `yaml:"request_header_max_bytes" json:"request_header_max_bytes"`
 
 	// RequestBodyIdleTimeout bounds one inbound body read. It is re-armed
 	// before every read and cleared at EOF or Close, so it cannot expire while

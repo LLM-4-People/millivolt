@@ -182,6 +182,9 @@ func (c *Config) Validate() error {
 	if err := checkByteSize("max_request_bytes", c.MaxRequestBytes, MaxRequestBytesMin, MaxRequestBytesMax); err != nil {
 		return err
 	}
+	if err := checkByteSize("request_header_max_bytes", c.RequestHeaderMaxBytes, RequestHeaderMaxBytesMin, RequestHeaderMaxBytesMax); err != nil {
+		return err
+	}
 	if err := checkByteSize("translated_response_max_bytes", c.TranslatedResponseMaxBytes, TranslatedResponseMaxBytesMin, TranslatedResponseMaxBytesMax); err != nil {
 		return err
 	}

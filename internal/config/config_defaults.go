@@ -73,6 +73,13 @@ const (
 	// Inbound body band (Validate, overlay, Schema).
 	MaxRequestBytesMin = 1024
 	MaxRequestBytesMax = 1 << 30
+	// Inbound request-header band (Validate, overlay, Schema). The default is
+	// Go's own 1 MiB; the floor admits a minimal header block and the ceiling
+	// bounds client-controlled header memory well above any legitimate header
+	// set while staying far below the body budget. Zero is refused: net/http
+	// would silently fall back to its own default instead of honoring it.
+	RequestHeaderMaxBytesMin = 1024
+	RequestHeaderMaxBytesMax = 16 << 20
 	// Model discovery entry band and translated-response body band (Validate,
 	// overlay, Schema).
 	ModelsDiscoveryMaxEntriesMin  = 100
@@ -340,6 +347,8 @@ func Default() *Config {
 
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		// Go's net/http default header block cap, made explicit and tunable.
+		RequestHeaderMaxBytes: 1 << 20,
 
 		RequestBodyIdleTimeout: 30 * time.Second,
 		RequestBodyReadTimeout: 10 * time.Minute,

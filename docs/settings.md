@@ -77,6 +77,14 @@ Default `2m` · Accepted >= 0s (0s = no timeout) · Restart required
 
 Keep-alive idle connections. No write timeout (it would kill SSE). Restart required.
 
+#### `request_header_max_bytes`
+
+Request header max bytes · `bytes`
+
+Default `1MiB` · Accepted 1KiB..16MiB · Restart required
+
+Inbound request header block (request line plus all header fields) the HTTP server accepts. Past it the request fails with 431 Request Header Fields Too Large before any handler or upstream send. This bounds headers only, distinct from max_request_bytes which bounds the request body. Restart required.
+
 #### `request_body_idle_timeout`
 
 Request body idle timeout · `duration`

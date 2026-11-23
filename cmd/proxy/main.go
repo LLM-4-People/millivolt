@@ -91,12 +91,13 @@ func rejectUnless(w http.ResponseWriter, r *http.Request, method string) (refusa
 
 // newHTTPServer builds the proxy's http.Server: the caller-supplied request
 // timeouts (the boot config's values, or the live config's read under liveMu
-// by the restart handoff's clone), no WriteTimeout (it would cut off
-// long-lived SSE streams), and the shared base context cancelled on shutdown
-// so in-flight SSE streams abort immediately and Shutdown is never gated on
-// their timeout. The main server and the restart handoff's clone share this
-// one constructor.
-func newHTTPServer(handler http.Handler, readHeaderTimeout, idleTimeout time.Duration, policy func() deadlinePolicy, srvCtx context.Context) *http.Server {
+// by the restart handoff's clone), the inbound request-header byte cap
+// (over-cap headers answer 431 before any handler), no WriteTimeout (it would
+// cut off long-lived SSE streams), and the shared base context cancelled on
+// shutdown so in-flight SSE streams abort immediately and Shutdown is never
+// gated on their timeout. The main server and the restart handoff's clone
+// share this one constructor.
+func newHTTPServer(handler http.Handler, readHeaderTimeout, idleTimeout time.Duration, maxHeaderBytes int, policy func() deadlinePolicy, srvCtx context.Context) *http.Server {
 	return &http.Server{
 		// The deadline layer arms a per-request body-read bound and a per-write
 		// progress bound, so no handler can pin a connection forever while the
@@ -104,6 +105,7 @@ func newHTTPServer(handler http.Handler, readHeaderTimeout, idleTimeout time.Dur
 		Handler:           secureTransportHeaders(deadlineHandler{next: handler, policy: policy}),
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 		// No WriteTimeout: it would cut off long-lived SSE streams.
 		BaseContext: func(net.Listener) context.Context { return srvCtx },
 	}
@@ -665,7 +667,7 @@ func main() {
 			responseWrite: liveCfg.ResponseWriteTimeout,
 		}
 	}
-	httpSrv := newHTTPServer(handler, cfg.ReadHeaderTimeout, cfg.IdleTimeout, deadlinePolicyFn, srvCtx)
+	httpSrv := newHTTPServer(handler, cfg.ReadHeaderTimeout, cfg.IdleTimeout, int(cfg.RequestHeaderMaxBytes), deadlinePolicyFn, srvCtx)
 	// Serve in a goroutine; main blocks on the shutdown signal so we can shut
 	// down gracefully and close storage only after in-flight requests finish.
 
@@ -685,8 +687,9 @@ func main() {
 			// reloadConfig (the drainTimeout precedent below).
 			liveMu.Lock()
 			readHeaderTimeout, idleTimeout := liveCfg.ReadHeaderTimeout, liveCfg.IdleTimeout
+			maxHeaderBytes := int(liveCfg.RequestHeaderMaxBytes)
 			liveMu.Unlock()
-			return newHTTPServer(handler, readHeaderTimeout, idleTimeout, deadlinePolicyFn, srvCtx)
+			return newHTTPServer(handler, readHeaderTimeout, idleTimeout, maxHeaderBytes, deadlinePolicyFn, srvCtx)
 		},
 		closeFeeds: buf.CloseFeeds,
 		flushStore: func(ctx context.Context) error {

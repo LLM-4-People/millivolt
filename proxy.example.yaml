@@ -76,6 +76,14 @@ read_header_timeout: 10s
 #   type: duration · range >= 0s (0s = no timeout) · default 2m
 idle_timeout: 2m
 
+# Inbound request header block (request line plus all header fields) the HTTP server
+# accepts. Past it the request fails with 431 Request Header Fields Too Large before any
+# handler or upstream send. This bounds headers only, distinct from max_request_bytes
+# which bounds the request body. Restart required.
+# Hot-reload: NO (restart required).
+#   type: bytes · range 1KiB..16MiB · default 1MiB
+request_header_max_bytes: 1MiB
+
 # How long one inbound body read may wait for progress. Re-armed before every read and
 # cleared at EOF or Close. Must not exceed request_body_read_timeout. Applies to requests
 # started after reload.

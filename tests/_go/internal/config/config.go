@@ -97,6 +97,54 @@ func TestProxyExampleMatchesExample(t *testing.T) {
 	}
 }
 
+// TestRequestHeaderMaxBytesConfig is the L10 regression: the inbound
+// request-header byte cap is a config-owned setting (default Go's 1 MiB) with
+// a declared band, wired to http.Server.MaxHeaderBytes so over-cap headers
+// answer 431 before any upstream send. Before L10 the key was absent and the
+// cap was Go's implicit default, untunable.
+func TestRequestHeaderMaxBytesConfig(t *testing.T) {
+	f := FieldByKey("request_header_max_bytes")
+	if f == nil {
+		t.Fatal("request_header_max_bytes missing from Schema()")
+	}
+	if f.Kind != KindBytes || f.HotReload {
+		t.Fatalf("kind=%v hotReload=%v, want a restart-required byte size", f.Kind, f.HotReload)
+	}
+	if f.Min == nil || f.Max == nil {
+		t.Fatal("request_header_max_bytes must declare a band")
+	}
+	// The shipped default is Go's 1 MiB and loads cleanly.
+	c := Default()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("default config rejected: %v", err)
+	}
+	if got := c.Map()["request_header_max_bytes"]; got != "1MiB" {
+		t.Fatalf("default request_header_max_bytes = %v, want 1MiB", got)
+	}
+	// The band admits the default and a tight header block, and refuses zero
+	// (net/http would silently fall back to its own default) and an oversized
+	// ceiling that could only amplify client-controlled header memory.
+	for _, tc := range []struct {
+		val   any
+		valid bool
+	}{
+		{"1MiB", true}, {1 << 20, true}, {"4KiB", true},
+		{0, false}, {"0B", false}, {1, false}, {"1GiB", false},
+	} {
+		c := Default()
+		if err := c.Apply(map[string]any{"request_header_max_bytes": tc.val}); err != nil {
+			t.Fatalf("Apply %v: %v", tc.val, err)
+		}
+		err := c.Validate()
+		if tc.valid && err != nil {
+			t.Fatalf("in-band %v rejected: %v", tc.val, err)
+		}
+		if !tc.valid && err == nil {
+			t.Fatalf("out-of-band %v accepted", tc.val)
+		}
+	}
+}
+
 // TestBackupHelpDescribesStreamingStaging pins the backup_max_bytes wording to
 // the archive implementation: downloads and restores stream through private
 // staging files. The old help claimed the archive was buffered in the process,
