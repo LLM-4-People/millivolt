@@ -44,8 +44,11 @@ let _pluginDescriptorsModelRevision = null;
 // PLUG_REVISION_RE is the plugin document boundary's revision shape: the
 // observer sha256-hex (64 lowercase hex), the same width MODEL_REVISION_RE
 // mirrors for the model observer and the Go pluginsRevisionRE validates on the
-// bootstrap echo. Each boundary owns its mirror; the payload tests pin the
-// shared width.
+// bootstrap echo. Each boundary owns its mirror, pinned separately: the Go
+// pluginsRevisionRE width by the payload 400 arms in
+// TestBootstrapPluginsRevisionGate (tests/_go/internal/web/aggregate_bootstrap.go),
+// and this client mirror by the plugin revision width gate in
+// tests/ui_harness/sections/w16_mirrors.js.
 const PLUG_REVISION_RE = /^[a-f0-9]{64}$/;
 // pluginNotice is the last mutation receipt (message + outcome + restart
 // truth). The management mutations own it; the status line renders it.
