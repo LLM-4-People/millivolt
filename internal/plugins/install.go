@@ -90,10 +90,7 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 	if pluginDir == "" || lockPath == "" {
 		return InstallReport{}, errPluginStorageUnconfigured
 	}
-	if err := RequirePlainDir(pluginDir); err != nil {
-		return InstallReport{}, err
-	}
-	if err := RequirePlainDir(filepath.Dir(lockPath)); err != nil {
+	if err := requirePluginStorageDirs(pluginDir, lockPath); err != nil {
 		return InstallReport{}, err
 	}
 	pkg, err := ReadPackage(raw)
@@ -190,10 +187,7 @@ func Uninstall(pluginDir, lockPath, id string) error {
 	if pluginDir == "" || lockPath == "" {
 		return errPluginStorageUnconfigured
 	}
-	if err := RequirePlainDir(pluginDir); err != nil {
-		return err
-	}
-	if err := RequirePlainDir(filepath.Dir(lockPath)); err != nil {
+	if err := requirePluginStorageDirs(pluginDir, lockPath); err != nil {
 		return err
 	}
 
@@ -454,6 +448,20 @@ func RequirePlainDir(path string) error {
 		return fmt.Errorf("%q is not a plain directory", path)
 	}
 	return nil
+}
+
+// requirePluginStorageDirs is the one plain-dir precondition every plugin
+// mutator shares inside the mutation fence: the plugin directory and the lock
+// file's parent must both be plain directories, so a mutation never stages,
+// replaces or removes through a symlink, file or missing entry it did not
+// validate. It is distinct from the transport-level configured-key check
+// (cmd/proxy requirePluginStorage) and from the inbox scan's own RequirePlainDir
+// on plugin_inbox_dir, which guards a different directory.
+func requirePluginStorageDirs(pluginDir, lockPath string) error {
+	if err := RequirePlainDir(pluginDir); err != nil {
+		return err
+	}
+	return RequirePlainDir(filepath.Dir(lockPath))
 }
 
 func requireRegularFile(path string) error {

@@ -723,6 +723,24 @@ func TestPinRefusesDuplicateID(t *testing.T) {
 	}
 }
 
+// TestPinRefusesSymlinkedPluginDir is the L4 regression: Pin shares the one
+// plain-dir precondition the install core uses, inside the mutation fence. A
+// symlinked plugin directory is refused, never pinned through the link.
+func TestPinRefusesSymlinkedPluginDir(t *testing.T) {
+	real := t.TempDir()
+	writePlugin(t, real, "fixture", fixtureModule(), []string{"log"})
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
+	r := newTestRuntime(t)
+	_, err := r.Pin(link, lockPath)
+	if err == nil || !strings.Contains(err.Error(), "not a plain directory") {
+		t.Fatalf("Pin error = %v, want a plain-dir refusal for a symlinked plugin dir", err)
+	}
+}
+
 func TestRuntimeMinMillivoltEnforcedAtBoot(t *testing.T) {
 	dir := t.TempDir()
 	code := fixtureModule()

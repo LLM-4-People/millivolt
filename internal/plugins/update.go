@@ -164,6 +164,9 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
+	if err := requirePluginStorageDirs(pluginDir, lockPath); err != nil {
+		return report, err
+	}
 	locks, err = LoadLocks(lockPath)
 	if err != nil {
 		return report, err
@@ -286,6 +289,9 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 	defer mutationMu.Unlock()
 	if pluginDir == "" || lockPath == "" {
 		return report, errPluginStorageUnconfigured
+	}
+	if err := requirePluginStorageDirs(pluginDir, lockPath); err != nil {
+		return report, err
 	}
 	if !pluginIDPattern.MatchString(id) {
 		return report, errInvalidPluginID(id)

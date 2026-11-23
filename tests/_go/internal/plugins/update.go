@@ -412,6 +412,47 @@ func TestUpdateDerivesStateFromFetchedBytes(t *testing.T) {
 	}
 }
 
+// TestRollbackRefusesSymlinkedPluginDir is the L4 regression: Rollback shares
+// the one plain-dir precondition inside the mutation fence, so a symlinked
+// plugin directory is refused before any archive is read or restored.
+func TestRollbackRefusesSymlinkedPluginDir(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
+	_, err = Rollback(link, lockPath, "fixture", trustedTestTrust(t, key))
+	if err == nil || !strings.Contains(err.Error(), "not a plain directory") {
+		t.Fatalf("Rollback error = %v, want a plain-dir refusal for a symlinked plugin dir", err)
+	}
+}
+
+// TestUpdateRefusesSymlinkedPluginDir is the L4 regression: Update shares the
+// one plain-dir precondition inside the mutation fence, so a symlinked plugin
+// directory is refused before the fetched bytes are committed through it.
+func TestUpdateRefusesSymlinkedPluginDir(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	future := fetchedArchive(t, "fixture", "0.2.0", key)
+	_, err = Update(context.Background(), UpdateRequest{ID: "fixture"}, link, lockPath, trustedTestTrust(t, key), fakeSource{fetched: future})
+	if err == nil || !strings.Contains(err.Error(), "not a plain directory") {
+		t.Fatalf("Update error = %v, want a plain-dir refusal for a symlinked plugin dir", err)
+	}
+}
+
 func TestUpdateRestoresOnLockCommitFailure(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

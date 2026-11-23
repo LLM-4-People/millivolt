@@ -423,6 +423,9 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	if r == nil || dir == "" {
 		return nil, fmt.Errorf("plugin dir is required")
 	}
+	if err := requirePluginStorageDirs(dir, lockPath); err != nil {
+		return nil, err
+	}
 	// Install and update commit state to the lock file without hot-swapping
 	// the boot-loaded runtime. Read the committed document here so an explicit
 	// pin cannot overwrite newer install metadata with the boot snapshot. A
