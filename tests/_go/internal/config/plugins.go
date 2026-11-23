@@ -107,6 +107,21 @@ func TestPluginHTTPAllowHostsValidation(t *testing.T) {
 		{"newline inside", []string{"plugins\nexample.invalid"}, false},
 		{"carriage return inside", []string{"plugins\rexample.invalid"}, false},
 		{"second entry invalid", []string{"plugins.example.invalid", ""}, false},
+		// The canonical host[:port] grammar (L1): dead forms the charset
+		// check alone admitted are refused at load, never clamped.
+		{"wildcard prefix", []string{"*.example.invalid"}, false},
+		{"wildcard inside", []string{"plugins.*.invalid"}, false},
+		{"port zero", []string{"plugins.example.invalid:0"}, false},
+		{"port above the band", []string{"plugins.example.invalid:65536"}, false},
+		{"non-numeric port", []string{"plugins.example.invalid:abc"}, false},
+		{"empty port", []string{"plugins.example.invalid:"}, false},
+		{"hostless port", []string{":8443"}, false},
+		{"unbracketed ipv6", []string{"2001:db8::1"}, false},
+		{"bracketed ipv6", []string{"[2001:db8::1]"}, true},
+		{"bracketed ipv6 with port", []string{"[::1]:8443"}, true},
+		{"bracketed non-ip host", []string{"[plugins.example.invalid]"}, false},
+		{"uppercase host", []string{"PLUGINS.example.invalid"}, false},
+		{"percent-escaped host", []string{"plugins%2eexample.invalid"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := Default()
@@ -124,6 +139,14 @@ func TestPluginHTTPAllowHostsValidation(t *testing.T) {
 				}
 			}
 		})
+	}
+	// A non-lowercase spelling is refused with the canonical image to use,
+	// the same remedy the allowed_base_urls dead-form gate gives.
+	upper := Default()
+	upper.PluginHTTPAllowHosts = []string{"PLUGINS.example.invalid"}
+	err := upper.Validate()
+	if err == nil || !strings.Contains(err.Error(), `use "plugins.example.invalid"`) {
+		t.Fatalf("uppercase host refusal must name the canonical spelling: %v", err)
 	}
 	// The clone copies the slice (no aliasing of the source): the same
 	// fully-independent-snapshot contract every other top-level list

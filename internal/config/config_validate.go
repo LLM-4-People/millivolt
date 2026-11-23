@@ -32,6 +32,44 @@ func ValidURLPort(port string) bool {
 	return err == nil && n >= 1 && n <= 65535
 }
 
+// CanonicalPluginFetchHost is the one grammar owner for a plugin_http_allow_hosts
+// entry: an exact lowercase host or host:port (bracketed IPv6 literal, numeric
+// port 1-65535) with no scheme, userinfo, path, query, fragment, whitespace or
+// wildcard. It returns the canonical spelling, which for a valid entry is the
+// entry itself, or an error naming the dead form. The loader (validatePlugins)
+// and the runtime allowlist normalization (plugins.normalizeHTTPHosts) share it
+// so an entry that loads always keys the fetch boundary with the same spelling
+// the guest URL is matched against.
+//
+// Dead forms are refused, never clamped, like allowed_base_urls: a wildcard
+// (the match is exact, never a suffix pattern), an out-of-band or non-numeric
+// port, an unbracketed IPv6 literal, a bracketed non-IP host, a hostless port,
+// an empty trailing-port colon, or a percent-escape url.Parse folds all can
+// never match a guest fetch URL. url.Parse rejects the malformed authorities
+// outright; the round-trip (u.Host == entry) ensures the whole entry is consumed
+// as the authority and nothing was normalized away. A non-lowercase spelling is
+// refused separately so the allowlist keys one canonical image (the runtime
+// lowercases the guest host, so casing is not a match concern, only a single
+// stored spelling). Reachability is a runtime concern, never checked.
+func CanonicalPluginFetchHost(entry string) (string, error) {
+	if entry == "" || strings.TrimSpace(entry) != entry || strings.ContainsAny(entry, "/?#@ \t\r\n*") {
+		return "", fmt.Errorf("invalid host %q", entry)
+	}
+	u, err := url.Parse("https://" + entry)
+	if err != nil || u.Host != entry || u.Hostname() == "" {
+		return "", fmt.Errorf("invalid host %q", entry)
+	}
+	// A trailing colon parses to an empty port, which ValidURLPort admits as
+	// "absent"; an explicit empty port is a dead form, so refuse it here.
+	if !ValidURLPort(u.Port()) || strings.HasSuffix(entry, ":") {
+		return "", fmt.Errorf("invalid host %q", entry)
+	}
+	if canonical := strings.ToLower(entry); canonical != entry {
+		return "", fmt.Errorf("host %q must be lowercase: the allowlist keys one canonical spelling; use %q", entry, canonical)
+	}
+	return entry, nil
+}
+
 // Validate checks the merged config for type and range sanity, failing closed
 // at the load boundary. Ranges are deliberately permissive guardrails (catch
 // nonsense like a negative count, a negative duration, or a zero idle-per-host
@@ -784,9 +822,10 @@ func validateClientErrorClass(c *Config) error {
 // into a plugin directory, the one attacker-writable placement the
 // follow-commit contract and the boot trust reads cannot safely serve. The
 // allowlist is the fetch boundary for guest outbound
-// requests, so its shape is denied at load, never clamped: an entry is an
-// exact host or host:port with no scheme, userinfo, path, query, fragment or
-// whitespace.
+// requests, so its shape is denied at load, never clamped: each entry passes
+// CanonicalPluginFetchHost, the one grammar owner the runtime normalization
+// shares, an exact lowercase host or host:port with no scheme, userinfo, path,
+// query, fragment, whitespace or wildcard.
 func validatePlugins(c *Config) error {
 	for _, path := range [...]struct {
 		key   string
@@ -809,9 +848,11 @@ func validatePlugins(c *Config) error {
 		return fmt.Errorf("plugin_http_allow_hosts: at most %d entries are allowed", PluginHTTPAllowHostsMax)
 	}
 	for _, host := range c.PluginHTTPAllowHosts {
-		if host == "" || len(host) > PluginHTTPAllowHostMaxLen || strings.TrimSpace(host) != host ||
-			strings.ContainsAny(host, "/?#@ \t\r\n") {
+		if len(host) > PluginHTTPAllowHostMaxLen {
 			return fmt.Errorf("plugin_http_allow_hosts: invalid host %q", host)
+		}
+		if _, err := CanonicalPluginFetchHost(host); err != nil {
+			return fmt.Errorf("plugin_http_allow_hosts: %w", err)
 		}
 	}
 	return nil

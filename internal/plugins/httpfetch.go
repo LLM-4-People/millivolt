@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
+	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 	"github.com/LLM-4-People/millivolt/internal/plugincred"
 )
@@ -89,10 +90,16 @@ var pluginHTTPClient = &http.Client{
 func normalizeHTTPHosts(hosts []string) map[string]struct{} {
 	out := make(map[string]struct{}, len(hosts))
 	for _, host := range hosts {
-		host = strings.ToLower(strings.TrimSpace(host))
-		if host != "" {
-			out[host] = struct{}{}
+		// The loader validates every entry through the same grammar owner, so
+		// a loaded allowlist is already canonical. Normalizing through it here
+		// keeps the runtime key spelling identical to the validated one and
+		// drops any dead form a direct caller supplies, fail closed, instead of
+		// folding it into the boundary.
+		canonical, err := config.CanonicalPluginFetchHost(host)
+		if err != nil {
+			continue
 		}
+		out[canonical] = struct{}{}
 	}
 	return out
 }

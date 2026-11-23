@@ -1103,7 +1103,7 @@ Plugin HTTP fetch hosts · `strings`
 
 Default `[]` · Accepted <= 64 · Restart required
 
-Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest chooses the destination within the allowlist and reads the response body, so list only hosts a plugin should reach; the allowlist is not a credential guarantee. At most 64 entries, each at most 253 bytes, with no scheme, userinfo, path, query, fragment or whitespace. Restart required.
+Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest chooses the destination within the allowlist and reads the response body, so list only hosts a plugin should reach; the allowlist is not a credential guarantee. At most 64 entries, each at most 253 bytes: an exact lowercase host or host:port (bracketed IPv6 literal, numeric port 1-65535), with no scheme, userinfo, path, query, fragment, whitespace or wildcard. Restart required.
 
 #### `plugin_boot_recovery`
 

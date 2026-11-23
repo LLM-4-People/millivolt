@@ -30,6 +30,40 @@ func fetchRequestJSON(t *testing.T, req httpFetchRequest) []byte {
 
 func intPtr(v int) *int { return &v }
 
+// TestNormalizeHTTPHostsSharesConfigGrammar pins the runtime allowlist
+// normalization to the one config canonicalizer the loader validates through
+// (L1). A canonical entry keys its exact lowercase host[:port] image; a dead
+// or non-canonical spelling the loader refuses (wildcard, out-of-band port,
+// uppercase, surrounding whitespace) is dropped, never folded into the set.
+// Before the shared owner, normalizeHTTPHosts lowercased and trimmed every
+// non-empty string, so a wildcard or a :0 port silently widened the boundary.
+func TestNormalizeHTTPHostsSharesConfigGrammar(t *testing.T) {
+	got := normalizeHTTPHosts([]string{
+		"plugins.example.invalid",
+		"plugins.example.invalid:8443",
+		"[2001:db8::1]:443",
+		"PLUGINS.example.invalid",
+		" plugins.example.invalid ",
+		"*.example.invalid",
+		"plugins.example.invalid:0",
+		"plugins.example.invalid:65536",
+		"",
+	})
+	want := map[string]struct{}{
+		"plugins.example.invalid":      {},
+		"plugins.example.invalid:8443": {},
+		"[2001:db8::1]:443":            {},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("normalizeHTTPHosts kept %d entries, want %d: %#v", len(got), len(want), got)
+	}
+	for host := range want {
+		if _, ok := got[host]; !ok {
+			t.Fatalf("normalizeHTTPHosts dropped canonical host %q: %#v", host, got)
+		}
+	}
+}
+
 func TestFetchHTTPEnforcesAllowlistAndBodyCap(t *testing.T) {
 	server, allowed, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"percent":62}`))
