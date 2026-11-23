@@ -355,14 +355,12 @@ func Default() *Config {
 func Example() *Config {
 	c := Default()
 	const grokVersion = "1.0.13" // Keep the compatibility identity internally consistent.
-	// The opencode CLI's composite User-Agent: its own version, the
-	// @ai-sdk/openai-compatible provider-utils build, and the bun runtime.
-	// Keep the three-part identity internally consistent.
-	const (
-		opencodeCLI      = "1.18.32"
-		opencodeProvider = "4.0.23"
-		opencodeRuntime  = "1.3.14"
-	)
+	// The opencode CLI's v2 User-Agent is opencode/<channel>/<version>/<name>.
+	// The v1 composite identity was excluded from the free tier upstream
+	// around 2026-10-21/23. This is an editable compatibility snapshot; keep
+	// the channel/version/name parts internally consistent with
+	// x-opencode-client.
+	const opencodeUserAgent = "opencode/latest/2.3.2/cli"
 	c.SubConversations = []SubConversation{
 		// opencode identifies its sub-conversations through promptCacheKey in
 		// the request body; the tracked value rides the k: conversation
@@ -412,14 +410,18 @@ func Example() *Config {
 			// choice skips injection). A check on
 			// 2026-09-24 found the free models then served under the
 			// anonymous public bearer with this signature; that is an
-			// observation about that day, not an entitlement. The profile is
-			// not an account, key or permission, and there is no zen login
-			// helper.
+			// observation about that day, not an entitlement. Upstream later
+			// excluded v1-era clients (around 2026-10-21/23) and documents
+			// the free tier as OpenCode-app-only; a 2026-11-23 check found
+			// relayed requests without the current v2 identity receive 429
+			// FreeUsageLimitError whose Retry-After is only the next daily
+			// reset, not a retry that will succeed. The profile is not an
+			// account, key or permission, and there is no zen login helper.
 			UsageKeys:   map[string]string{},
 			ModelsKeys:  map[string]string{},
 			EnsureTools: []string{"bash", "read"},
 			Headers: map[string]string{
-				"User-Agent":         "opencode/" + opencodeCLI + " ai-sdk/provider-utils/" + opencodeProvider + " runtime/bun/" + opencodeRuntime,
+				"User-Agent":         opencodeUserAgent,
 				"x-opencode-client":  "cli",
 				"x-opencode-project": "global",
 				"x-opencode-request": "{{opencode-msg-id}}",
