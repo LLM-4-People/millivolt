@@ -46,6 +46,13 @@ func TestPluginSecurityFilePlacementGate(t *testing.T) {
 			c.PluginDir = dir
 		case "plugin_inbox_dir":
 			c.PluginInboxDir = dir
+			// The inbox cross-field dependency (L14) requires plugin_dir and
+			// plugin_lock_file. Supply valid outside ones so the placement
+			// gate, not the dead-pair rule, is the refusal this test exercises.
+			// A plugin_lock_file test key overwrites the lock below with its own
+			// (inside or outside) value, which is exactly the shape under test.
+			c.PluginDir = t.TempDir()
+			c.PluginLockFile = filepath.Join(t.TempDir(), "lock.json")
 		}
 		set(c, file)
 		return c.Validate()

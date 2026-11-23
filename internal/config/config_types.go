@@ -650,11 +650,15 @@ type Config struct {
 	PluginLockFile string `yaml:"plugin_lock_file" json:"plugin_lock_file"`
 	// PluginInboxDir is an optional directory of .mvplugin files scanned on
 	// demand by the operator install route. Empty disables inbox scanning.
-	// Restart required.
+	// Requires PluginDir and PluginLockFile: the inbox install route stores
+	// verified modules under the lock's digest pins, so an inbox without both
+	// is refused at load. Restart required.
 	PluginInboxDir string `yaml:"plugin_inbox_dir" json:"plugin_inbox_dir"`
 	// PluginDownloadsEnabled permits the operator install/update routes to
 	// fetch signed plugins from allowlisted GitHub release URLs. Remote
-	// sources are refused while false. Restart required.
+	// sources are refused while false. Requires PluginTrustFile: remote
+	// installs fetch signed plugins, so downloads without a trust file are
+	// refused at load. Restart required.
 	PluginDownloadsEnabled bool `yaml:"plugin_downloads_enabled" json:"plugin_downloads_enabled"`
 	// PluginHTTPAllowHosts is the exact host[:port] allowlist for the generic
 	// http:fetch plugin capability: the fetch boundary for guest outbound

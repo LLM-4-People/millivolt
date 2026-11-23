@@ -239,6 +239,16 @@ func TestReloadForcesEveryBootBoundPluginKey(t *testing.T) {
 			if err := cfg.Apply(map[string]any{key: alternates[key]}); err != nil {
 				t.Fatal(err)
 			}
+			// Cross-field dependencies (L14): supply the keys the dead-pair
+			// rule requires so reload exercises this key's boot-bound forcing,
+			// not the dependency refusal. A new dead-pair rule joins here.
+			switch key {
+			case "plugin_inbox_dir":
+				cfg.PluginDir = t.TempDir()
+				cfg.PluginLockFile = filepath.Join(t.TempDir(), "plugins.lock.json")
+			case "plugin_downloads_enabled":
+				cfg.PluginTrustFile = filepath.Join(t.TempDir(), "trust.json")
+			}
 			var buf bytes.Buffer
 			if err := config.WriteYAML(&buf, cfg); err != nil {
 				t.Fatal(err)

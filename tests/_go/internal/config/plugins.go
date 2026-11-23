@@ -34,15 +34,66 @@ var pluginPathFields = []struct {
 // cleanly and failed later at boot, misattributed. Every path field must be
 // rejected on its own, at the one RulePackMaxPathLen cap, naming its own key.
 func TestPluginPathLengthChecksAreIndependent(t *testing.T) {
+	// longPath builds a path of exactly n bytes from short components (each at
+	// most 8 bytes), so resolution never hits ENAMETOOLONG on a single huge
+	// component; absent components are appended literally.
+	longPath := func(n int) string {
+		var parts []string
+		remaining := n
+		for remaining > 0 {
+			sep := 0
+			if len(parts) > 0 {
+				sep = 1
+			}
+			avail := remaining - sep
+			if avail <= 0 {
+				break
+			}
+			l := avail
+			if l > 8 {
+				l = 8
+			}
+			parts = append(parts, strings.Repeat("a", l))
+			remaining -= sep + l
+		}
+		return strings.Join(parts, "/")
+	}
+	// value picks the fixture spelling per field. plugin_inbox_dir coexists
+	// with plugin_lock_file (L14), so the placement gate resolves it through
+	// physpath, which absolutizes against cwd and lstats each prefix. The
+	// kernel resolves at most PATH_MAX-1 (4095) absolute bytes, one less than
+	// the 4096 config cap, so an at-cap inbox cannot survive resolution from
+	// any cwd: acceptance is proven at the resolvable ceiling with an absolute
+	// short-component path, while the over-cap arm (n > cap) fires the length
+	// check first and proves the config cap itself. Other fields are not
+	// resolved here (no coexisting security file), so a single n-byte component
+	// isolates their length check.
+	value := func(key string, n int) string {
+		if key == "plugin_inbox_dir" {
+			if n > RulePackMaxPathLen {
+				return "/" + longPath(n-1)
+			}
+			return "/" + longPath(4094)
+		}
+		return strings.Repeat("a", n)
+	}
+	satisfyDeps := func(c *Config, key string) {
+		if key == "plugin_inbox_dir" {
+			c.PluginDir = "pdir"
+			c.PluginLockFile = "plock.json"
+		}
+	}
 	for _, f := range pluginPathFields {
 		t.Run(f.key, func(t *testing.T) {
 			c := Default()
-			f.set(c, strings.Repeat("a", RulePackMaxPathLen))
+			f.set(c, value(f.key, RulePackMaxPathLen))
+			satisfyDeps(c, f.key)
 			if err := c.Validate(); err != nil {
 				t.Fatalf("%s at the cap was rejected: %v", f.key, err)
 			}
 			c = Default()
-			f.set(c, strings.Repeat("a", RulePackMaxPathLen+1))
+			f.set(c, value(f.key, RulePackMaxPathLen+1))
+			satisfyDeps(c, f.key)
 			err := c.Validate()
 			if err == nil {
 				t.Fatalf("%s over the cap was accepted on its own", f.key)
@@ -169,6 +220,56 @@ func TestPluginHTTPAllowHostsValidation(t *testing.T) {
 	// into absent.
 	if emptyClone := Default().Clone(); emptyClone.PluginHTTPAllowHosts == nil {
 		t.Fatal("Clone turned the empty default allowlist into nil")
+	}
+}
+
+// TestPluginCrossFieldDependencies is the L14 regression: a setting that can
+// never take effect must be refused at load, naming both keys, like the MCP
+// byte-budget band. plugin_downloads_enabled without plugin_trust_file leaves
+// every remote install/update refusing (InstallSource requires a configured
+// trust); plugin_inbox_dir without plugin_dir and plugin_lock_file leaves the
+// inbox install route always 400 (requirePluginStorage). The valid pairs load.
+func TestPluginCrossFieldDependencies(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		set      func(*Config)
+		wantKeys []string
+	}{
+		{"downloads without trust", func(c *Config) { c.PluginDownloadsEnabled = true },
+			[]string{"plugin_downloads_enabled", "plugin_trust_file"}},
+		{"downloads with trust", func(c *Config) { c.PluginDownloadsEnabled = true; c.PluginTrustFile = "ptrust.json" }, nil},
+		{"inbox without dir or lock", func(c *Config) { c.PluginInboxDir = "pinbox" },
+			[]string{"plugin_inbox_dir", "plugin_dir", "plugin_lock_file"}},
+		{"inbox without lock", func(c *Config) { c.PluginInboxDir = "pinbox"; c.PluginDir = "pdir" },
+			[]string{"plugin_inbox_dir", "plugin_lock_file"}},
+		{"inbox without dir", func(c *Config) { c.PluginInboxDir = "pinbox"; c.PluginLockFile = "plock.json" },
+			[]string{"plugin_inbox_dir", "plugin_dir"}},
+		{"inbox with dir and lock", func(c *Config) {
+			c.PluginInboxDir = "pinbox"
+			c.PluginDir = "pdir"
+			c.PluginLockFile = "plock.json"
+		}, nil},
+		{"all off", func(c *Config) {}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Default()
+			tc.set(c)
+			err := c.Validate()
+			if len(tc.wantKeys) == 0 {
+				if err != nil {
+					t.Fatalf("valid plugin pair rejected: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("dead plugin cross-field pair accepted")
+			}
+			for _, key := range tc.wantKeys {
+				if !strings.Contains(err.Error(), key) {
+					t.Fatalf("error must name %s: %v", key, err)
+				}
+			}
+		})
 	}
 }
 

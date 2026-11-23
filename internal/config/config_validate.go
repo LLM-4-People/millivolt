@@ -844,6 +844,19 @@ func validatePlugins(c *Config) error {
 	if err := validatePluginFilePlacement(c); err != nil {
 		return err
 	}
+	// Dead cross-field pairs are refused at load, naming both keys, like the
+	// MCP byte-budget band: accepting a setting that can never take effect
+	// would leave a dead configuration and confusing help. Downloads fetch
+	// signed plugins, so without a trust file every remote install/update
+	// refuses (InstallSource requires a configured trust); the inbox install
+	// route stores verified modules in plugin_dir under the lock's digest
+	// pins, so without both it always 400s (requirePluginStorage).
+	if c.PluginDownloadsEnabled && c.PluginTrustFile == "" {
+		return fmt.Errorf("plugin_downloads_enabled: requires plugin_trust_file: remote installs fetch signed plugins, so without a trust file every download route refuses; configure plugin_trust_file or disable plugin_downloads_enabled")
+	}
+	if c.PluginInboxDir != "" && (c.PluginDir == "" || c.PluginLockFile == "") {
+		return fmt.Errorf("plugin_inbox_dir: requires plugin_dir and plugin_lock_file: the inbox install route stores verified modules in plugin_dir under the lock's digest pins, so without both every inbox install refuses; configure them or clear plugin_inbox_dir")
+	}
 	if len(c.PluginHTTPAllowHosts) > PluginHTTPAllowHostsMax {
 		return fmt.Errorf("plugin_http_allow_hosts: at most %d entries are allowed", PluginHTTPAllowHostsMax)
 	}
