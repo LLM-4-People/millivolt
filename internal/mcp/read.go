@@ -210,7 +210,7 @@ func validateSelect(statement string) error {
 	case trimmed == "":
 		return fmt.Errorf("query is required")
 	case !strings.HasPrefix(up, "SELECT") && !strings.HasPrefix(up, "PRAGMA"):
-		return fmt.Errorf("only a single SELECT or allowlisted read-only PRAGMA statement is allowed; the proxy rejects anything else")
+		return fmt.Errorf("only a single SELECT or read-only PRAGMA statement is allowed; the proxy rejects anything else")
 	case strings.Contains(trimmed, ";"):
 		return fmt.Errorf("only a single SELECT or PRAGMA statement is allowed; remove the ';'")
 	}

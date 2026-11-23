@@ -15,9 +15,12 @@ import (
 	"modernc.org/sqlite/lib"
 )
 
-// errNotSelect rejects any dashboard query that is not a single SELECT. The
-// PRAGMA arm refuses with errNotReadOnlyPragma (query_pragma.go) instead.
-var errNotSelect = errors.New("only a single SELECT statement is allowed")
+// errNotSelect rejects any dashboard query that is not a single SELECT or
+// read-only PRAGMA statement; its text names the whole accepted surface so the
+// refusal matches the widened gate and the MCP mirror. A PRAGMA-leading query
+// that is not an allowlisted read-only form refuses with errNotReadOnlyPragma
+// (query_pragma.go) instead - a distinct refusal class.
+var errNotSelect = errors.New("only a single SELECT or read-only PRAGMA statement is allowed")
 
 // ErrQueryLimit rejects the entire result; callers must never serve a prefix.
 var ErrQueryLimit = errors.New("query result exceeds its byte, row, or column limit")

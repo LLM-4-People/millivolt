@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -287,6 +288,41 @@ func TestHandleQueryExecutesExactlyTheValidatedStatement(t *testing.T) {
 	}
 	if refusal.Error != errNotReadOnlyPragma.Error() {
 		t.Errorf("interior NBSP pragma: error = %q, want %q", refusal.Error, errNotReadOnlyPragma.Error())
+	}
+}
+
+// TestQueryGateRefusalNamesTheFullSurface is the SQ1-R1 regression: the
+// SELECT-arm refusal names the whole accepted surface (a single SELECT or
+// read-only PRAGMA), matching the widened gate and the MCP mirror, instead of
+// SELECT alone. The two sentinels remain distinct refusal classes, so the
+// errors.Is identity tests are unaffected.
+func TestQueryGateRefusalNamesTheFullSurface(t *testing.T) {
+	if !strings.Contains(errNotSelect.Error(), "SELECT") || !strings.Contains(errNotSelect.Error(), "read-only PRAGMA") {
+		t.Fatalf("errNotSelect must name the full surface: %q", errNotSelect.Error())
+	}
+	if !strings.Contains(errNotReadOnlyPragma.Error(), "allowlisted read-only PRAGMA") {
+		t.Fatalf("errNotReadOnlyPragma class text drifted: %q", errNotReadOnlyPragma.Error())
+	}
+	path := testDatabase(t)
+	s, err := Open(path, testOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	req := httptest.NewRequest("GET", "/metrics/query?q="+url.QueryEscape("DROP TABLE requests"), nil)
+	w := httptest.NewRecorder()
+	s.HandleQuery(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("DROP statement status = %d, want 400: %s", w.Code, w.Body.String())
+	}
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &refusal); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(refusal.Error, "read-only PRAGMA") {
+		t.Fatalf("wire refusal under-describes the surface: %q", refusal.Error)
 	}
 }
 
