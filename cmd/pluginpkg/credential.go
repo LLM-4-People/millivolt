@@ -29,6 +29,15 @@ type credentialDoc struct {
 	Credentials []credentialEntry `json:"credentials"`
 }
 
+// credentialReadWindow is the stdin read bound, derived from the operator
+// credential band owner. The longest valid input is a band-maximum token plus
+// one trailing CRLF (MaxLen+2); one extra byte lets the reader detect content
+// beyond that window and refuse it explicitly. A MaxLen+2 window silently
+// truncated at the CRLF edge: a 512-byte token + CRLF + extra filled the window
+// exactly, the strip normalized it into the band, and the extra bytes were
+// never read (V-P8-1).
+const credentialReadWindow = mcp.OperatorTokenMaxLen + 3
+
 // runCredential provisions one scoped MCP credential entry. The raw token is
 // read from stdin, never from a flag or an argument, so it stays out of the
 // process list and shell history; one trailing newline is stripped so echo
@@ -44,9 +53,15 @@ func runCredential(id, scopes string, stdin io.Reader, stdout io.Writer) error {
 	if strings.TrimSpace(scopes) == "" {
 		return fmt.Errorf("-scopes is required with -credential")
 	}
-	raw, err := io.ReadAll(io.LimitReader(stdin, mcp.OperatorTokenMaxLen+2))
+	raw, err := io.ReadAll(io.LimitReader(stdin, credentialReadWindow))
 	if err != nil {
 		return err
+	}
+	// Input past a band-maximum token plus one trailing CRLF is over-band or
+	// carries extra content: refuse it explicitly rather than silently
+	// truncating at the read window (V-P8-1).
+	if len(raw) > mcp.OperatorTokenMaxLen+2 {
+		return fmt.Errorf("credential token: input exceeds the %d-byte band", mcp.OperatorTokenMaxLen)
 	}
 	token := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
 	if err := mcp.ValidateOperatorToken(token); err != nil {

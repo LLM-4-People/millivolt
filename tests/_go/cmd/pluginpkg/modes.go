@@ -32,6 +32,7 @@ func TestProducerModeExclusivity(t *testing.T) {
 		{"out with credential", producerOptions{credential: "analyzer", scopes: "read:metrics", out: "out"}},
 		{"key with credential", producerOptions{credential: "analyzer", scopes: "read:metrics", keyPath: "key"}},
 		{"save-key with credential", producerOptions{credential: "analyzer", scopes: "read:metrics", saveKey: "key"}},
+		{"signer with credential", producerOptions{credential: "analyzer", scopes: "read:metrics", signer: "release", signerSet: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,6 +227,38 @@ func TestCredentialModeNormalizesInput(t *testing.T) {
 		}
 		if _, ok := store.Lookup(token); !ok {
 			t.Fatalf("suffix %q changed the hashed token", suffix)
+		}
+	}
+}
+
+// TestCredentialRefusesOverBandInput is the V-P8-1 regression: the stdin read
+// window must not silently truncate input past a band-maximum token plus one
+// trailing CRLF. The CRLF edge (512-byte token + CRLF + extra) once filled the
+// old 514-byte window exactly, normalized into the band, and provisioned the
+// prefix while the extra bytes were never read; the LF asymmetry already
+// refused. Both edges and the over/under-band inputs are refused now, and the
+// band-edge inputs still load.
+func TestCredentialRefusesOverBandInput(t *testing.T) {
+	max := strings.Repeat("a", mcp.OperatorTokenMaxLen)
+	for _, stdin := range []string{max, max + "\n", max + "\r\n"} {
+		var out bytes.Buffer
+		if err := runCredential("analyzer", "read:metrics", strings.NewReader(stdin), &out); err != nil {
+			t.Fatalf("band-edge stdin len %d refused: %v", len(stdin), err)
+		}
+	}
+	for _, stdin := range []string{
+		strings.Repeat("a", mcp.OperatorTokenMaxLen+1),
+		max + "\n" + "x",
+		max + "\r\n" + "x",
+		max + "\r\nSECOND-LINE-SECRET",
+		strings.Repeat("a", mcp.OperatorTokenMinLen-1),
+	} {
+		var out bytes.Buffer
+		if err := runCredential("analyzer", "read:metrics", strings.NewReader(stdin), &out); err == nil {
+			t.Fatalf("over-band/extra stdin len %d accepted", len(stdin))
+		}
+		if out.Len() != 0 {
+			t.Fatalf("refused stdin len %d emitted %q", len(stdin), out.String())
 		}
 	}
 }

@@ -57,6 +57,14 @@ func main() {
 		dir: *dir, out: *out, keyPath: *keyPath, saveKey: *saveKey, signer: *signer,
 		rulepack: *rulepack, credential: *credential, scopes: *scopes,
 	}
+	// -signer defaults to a non-empty "dev", so only flag.Visit distinguishes an
+	// explicit -signer from the default; -credential refuses the foreign flag
+	// instead of silently ignoring it (V-P8-2).
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "signer" {
+			opts.signerSet = true
+		}
+	})
 	if err := dispatch(opts, os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "pluginpkg:", err)
 		os.Exit(1)
@@ -69,6 +77,9 @@ func main() {
 type producerOptions struct {
 	dir, out, keyPath, saveKey, signer string
 	rulepack, credential, scopes       string
+	// signerSet records an explicit -signer (flag.Visit): the default "dev" is
+	// non-empty, so the value alone cannot distinguish it from a foreign flag.
+	signerSet bool
 }
 
 func dispatch(opts producerOptions, stdin io.Reader, stdout io.Writer) error {
@@ -98,6 +109,9 @@ func dispatch(opts producerOptions, stdin io.Reader, stdout io.Writer) error {
 	default:
 		if opts.out != "" || opts.keyPath != "" || opts.saveKey != "" {
 			return fmt.Errorf("-out, -key and -save-key belong to the signing modes")
+		}
+		if opts.signerSet {
+			return fmt.Errorf("-signer belongs to the signing modes")
 		}
 		return runCredential(opts.credential, opts.scopes, stdin, stdout)
 	}
