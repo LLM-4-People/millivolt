@@ -706,6 +706,23 @@ func TestRuntimeDuplicateIDRejected(t *testing.T) {
 	}
 }
 
+// TestPinRefusesDuplicateID is the L3 regression: Pin consumes the shared scan
+// owner's duplicate-id fact exactly as boot and Verify do. A .wasm pair and a
+// .mvplugin archive naming one id is a set boot refuses, so an explicit pin
+// must refuse it too instead of silently pinning both entries.
+func TestPinRefusesDuplicateID(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
+	code := fixtureModule()
+	writePlugin(t, dir, "dup", code, []string{"log"})
+	writeRuntimeArchive(t, dir, "dup", "0.1.0", code, []string{"log"}, "", nil)
+	r := newTestRuntime(t)
+	_, err := r.Pin(dir, lockPath)
+	if err == nil || !strings.Contains(err.Error(), "duplicate plugin id") {
+		t.Fatalf("Pin error = %v, want an explicit duplicate-id refusal", err)
+	}
+}
+
 func TestRuntimeMinMillivoltEnforcedAtBoot(t *testing.T) {
 	dir := t.TempDir()
 	code := fixtureModule()

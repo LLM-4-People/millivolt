@@ -441,6 +441,11 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 		if entry.err != nil {
 			return nil, fmt.Errorf("plugin module %q: %w", entry.name, entry.err)
 		}
+		// The shared scan owner's duplicate-id fact boot and Verify consume:
+		// a set boot refuses must not be pinned either (L3).
+		if entry.duplicate != nil {
+			return nil, fmt.Errorf("plugin module %q: %w", entry.name, entry.duplicate)
+		}
 		if err := r.trust.Verify(entry.manifest); err != nil {
 			return nil, fmt.Errorf("plugin module %q: %w", entry.name, err)
 		}
