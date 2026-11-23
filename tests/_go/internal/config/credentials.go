@@ -80,3 +80,47 @@ func TestRedactProviderHeadersNativeMap(t *testing.T) {
 		t.Fatal("RedactProviderHeaders mutated the native Config.Map value")
 	}
 }
+
+// TestRedactStatusError pins the shared status-error redaction owner behind both
+// RedactLastReload (last_reload.error) and RedactBackupStatus
+// (backup.db_path_error, V-N2): the error text becomes the marker, the other
+// members survive so the outcome stays visible, the input is never mutated, and
+// non-object shapes pass through unchanged.
+func TestRedactStatusError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		redact func(any, string) any
+		field  string
+	}{
+		{"last_reload", RedactLastReload, "error"},
+		{"backup", RedactBackupStatus, "db_path_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := map[string]any{
+				tc.field:  "config key \"db_path\": rejected secret-value",
+				"outcome": "error",
+			}
+			out := tc.redact(doc, "[removed]").(map[string]any)
+			if out[tc.field] != "[removed]" {
+				t.Fatalf("%s = %v, want the marker", tc.field, out[tc.field])
+			}
+			if out["outcome"] != "error" {
+				t.Fatalf("outcome = %v, want the metadata preserved", out["outcome"])
+			}
+			if doc[tc.field] == "[removed]" {
+				t.Fatal("redaction mutated the input document")
+			}
+			// An absent or blank error field is left alone (no marker injected).
+			blank := map[string]any{"outcome": "ok"}
+			blankOut := tc.redact(blank, "[removed]").(map[string]any)
+			if blankOut[tc.field] != nil {
+				t.Fatalf("blank document gained %s = %v", tc.field, blankOut[tc.field])
+			}
+			// Non-object shapes pass through unchanged.
+			rawOut := tc.redact("raw", "[removed]")
+			if rawOut != "raw" {
+				t.Fatalf("non-object shape changed: %v", rawOut)
+			}
+		})
+	}
+}

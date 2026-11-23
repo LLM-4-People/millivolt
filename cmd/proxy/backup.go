@@ -1237,6 +1237,7 @@ func backupStatus() map[string]any {
 	haveCfg := liveCfg != nil
 	liveMu.Unlock()
 	dbPath := ""
+	dbPathErr := ""
 	if haveCfg {
 		// This reports the NEXT boot's slot: the persisted document's db_path
 		// under the CLI overrides. The live snapshot carries the RUNNING boot
@@ -1246,6 +1247,7 @@ func backupStatus() map[string]any {
 		next, err := nextBootDBPath()
 		if err != nil {
 			logging.Printf("", "backup status: %v", err)
+			dbPathErr = err.Error()
 		} else {
 			dbPath = next
 		}
@@ -1260,6 +1262,7 @@ func backupStatus() map[string]any {
 		resolved, err := storage.ResolveDatabasePath(dbPath)
 		if err != nil {
 			logging.Printf("", "backup status: %v", err)
+			dbPathErr = err.Error()
 		} else {
 			_, statErr := os.Stat(storage.PendingSnapshotPath(resolved))
 			pending = statErr == nil
@@ -1269,10 +1272,21 @@ func backupStatus() map[string]any {
 	if store != nil {
 		requests = store.Totals().Requests
 	}
-	return map[string]any{
+	out := map[string]any{
 		"config":           path != "",
 		"database":         store != nil,
 		"pending_database": pending,
 		"requests":         requests,
 	}
+	if dbPathErr != "" {
+		// The next-boot slot is unknown (an unreadable/invalid persisted
+		// document or an unresolvable path), so the staged-snapshot check above
+		// could not run and pending_database cannot be trusted. Surface the
+		// cause instead of silently reporting no pending restore (M1
+		// fail-closed, V-N2). The operator wire carries the text; the MCP
+		// surface redacts it for model context (config.RedactBackupStatus),
+		// like last_reload.error.
+		out["db_path_error"] = dbPathErr
+	}
+	return out
 }

@@ -698,6 +698,7 @@ func (s *Service) configGet(ctx context.Context, _ ConfigGetInput) (*ConfigGetOu
 	document.Values = config.RedactProviderHeaders(document.Values, RedactionMarker)
 	document.Effective = config.RedactProviderHeaders(document.Effective, RedactionMarker)
 	document.LastReload = config.RedactLastReload(document.LastReload, RedactionMarker)
+	document.Backup, _ = config.RedactBackupStatus(document.Backup, RedactionMarker).(map[string]any)
 	document.Note = configNote
 	return document, nil
 }

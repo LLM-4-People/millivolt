@@ -117,9 +117,14 @@ function backupDownloadRowHTML(b) {
 
 function backupRestoreRowHTML(b) {
   const restoring = !!(backupInspect && backupInspect.data);
-  const pending = b.pending_database
-    ? '<span class="st-hint">database restore is staged; restart to apply</span>'
-    : '';
+  // When the next-boot slot is unknown (db_path_error), the staged-restore
+  // hint cannot be trusted: surface the cause instead of a pending claim
+  // (V-N2). The raw server text rides the title for the operator.
+  const pending = b.db_path_error
+    ? `<span class="st-error" title="${escapeHtml(String(b.db_path_error))}">next-boot database slot unknown; staged-restore status cannot be trusted</span>`
+    : b.pending_database
+      ? '<span class="st-hint">database restore is staged; restart to apply</span>'
+      : '';
   const file = `<input type="file" id="backup-file" accept=".mvb,application/octet-stream" hidden>`;
   let ctl;
   if (restoring) {
@@ -505,6 +510,11 @@ function fillSettingsLive(doc) {
     `<div class="st-live-row"><span class="k">listen</span><span class="v" title="${escapeHtml(String(listen))}">${escapeHtml(String(listen))}</span></div>` +
     `<div class="st-live-row"><span class="k">store</span><span class="v" title="${escapeHtml(String(db))}">${escapeHtml(String(db || 'ring'))}</span></div>` +
     `<div class="st-live-row"><span class="k">write</span><span class="v">${escapeHtml(persist)}</span></div>` +
+    (doc.backup && doc.backup.db_path_error
+      // The next-boot slot is unknown, so the staged row below cannot be
+      // trusted; surface the cause with the server text in the title (V-N2).
+      ? `<div class="st-live-row"><span class="k">slot</span><span class="v st-error" title="${escapeHtml(String(doc.backup.db_path_error))}">next-boot unknown</span></div>`
+      : '') +
     (doc.backup && doc.backup.pending_database
       // A staged database lands on restart, and nothing else on this sheet
       // carries the fact at the level the operator reads system state from.

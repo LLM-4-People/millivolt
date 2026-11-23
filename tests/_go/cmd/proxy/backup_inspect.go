@@ -335,6 +335,10 @@ type backupStatusWire struct {
 	PendingDatabase bool     `json:"pending_database"`
 	Requests        int64    `json:"requests"`
 	Modified        []string `json:"modified"`
+	// DBPathError is present only when the next-boot slot is unknown (an
+	// unreadable/invalid persisted document or an unresolvable path); the happy
+	// path omits it and the field decodes empty (V-N2).
+	DBPathError string `json:"db_path_error"`
 }
 
 // TestBackupStatusDocWireKeysStrict drives the production wiring
@@ -394,6 +398,53 @@ func TestBackupStatusDocWireKeysStrict(t *testing.T) {
 	}
 	if len(status.Modified) != 1 || status.Modified[0] != "capture_body_preview" {
 		t.Fatalf("modified = %v, want [capture_body_preview]", status.Modified)
+	}
+}
+
+// TestBackupStatusSurfacesUnknownSlot is the V-N2 regression: when the persisted
+// document is unreadable/invalid, nextBootDBPath fails closed and the next-boot
+// slot is unknown, so the staged-snapshot check cannot run. backupStatus must
+// surface db_path_error rather than silently reporting pending_database=false
+// (which hides a staged restore). The HTTP endpoint 500s on a statically invalid
+// document before Backup() runs, so this drives backupStatus directly - the
+// direct/race/override path the fix corrects.
+func TestBackupStatusSurfacesUnknownSlot(t *testing.T) {
+	oldCfg, oldStore, oldPath := liveCfg, liveStore, liveConfigPath
+	t.Cleanup(func() { liveCfg, liveStore, liveConfigPath = oldCfg, oldStore, oldPath })
+	dir := t.TempDir()
+	d := config.Default()
+	live, err := storage.Open(filepath.Join(dir, "live.db"), storage.Options{
+		WriteChanCap:  d.StorageWriteChanCap,
+		BatchCap:      d.StorageBatchCap,
+		FlushInterval: d.StorageFlushInterval,
+		QueryTimeout:  d.StorageQueryTimeout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { live.Close() })
+	liveStore = live
+	liveCfg = config.Default()
+	liveCfg.DBPath = filepath.Join(dir, "live.db")
+	// A present but invalid document: db_path is not a string, so the strict
+	// loader refuses and the next-boot slot cannot be resolved.
+	liveConfigPath = filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(liveConfigPath, []byte("db_path: [1, 2]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A staged restore snapshot at the running slot: with the slot unknown the
+	// pending check is skipped, so it must not be silently reported as absent.
+	if err := os.WriteFile(storage.PendingSnapshotPath(live.DBPath()), []byte("staged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := backupStatus()
+	if st["pending_database"] != false {
+		t.Fatalf("pending_database = %v, want false while the slot is unknown", st["pending_database"])
+	}
+	msg, _ := st["db_path_error"].(string)
+	if msg == "" {
+		t.Fatalf("db_path_error absent; the unknown next-boot slot is silent: %+v", st)
 	}
 }
 

@@ -178,24 +178,42 @@ func RedactProviderHeaders(values map[string]any, marker string) map[string]any 
 	return out
 }
 
+// redactStatusError returns a shallow copy of a status map with one error-text
+// field replaced by marker. The remaining members stay so a caller still learns
+// the outcome; the quoted text is omitted because the loader can echo a rejected
+// value, credentials included. Shapes other than an object pass through
+// unchanged.
+func redactStatusError(doc any, field, marker string) any {
+	fields, ok := doc.(map[string]any)
+	if !ok {
+		return doc
+	}
+	out := make(map[string]any, len(fields))
+	for key, value := range fields {
+		out[key] = value
+	}
+	if message, ok := out[field].(string); ok && strings.TrimSpace(message) != "" {
+		out[field] = marker
+	}
+	return out
+}
+
 // RedactLastReload returns a shallow copy of a config document's last_reload
 // value with its error text replaced by marker. The outcome metadata stays so
 // a caller still learns that a reload failed; the quoted text is omitted
 // because the loader can echo a rejected value, credentials included. Shapes
 // other than an object pass through unchanged.
 func RedactLastReload(reload any, marker string) any {
-	fields, ok := reload.(map[string]any)
-	if !ok {
-		return reload
-	}
-	out := make(map[string]any, len(fields))
-	for key, value := range fields {
-		out[key] = value
-	}
-	if message, ok := out["error"].(string); ok && strings.TrimSpace(message) != "" {
-		out["error"] = marker
-	}
-	return out
+	return redactStatusError(reload, "error", marker)
+}
+
+// RedactBackupStatus returns a shallow copy of a backup status map with its
+// db_path_error text replaced by marker. The availability members stay so a
+// caller still learns the next-boot slot is unknown; the quoted text is omitted
+// because the loader can echo a rejected value, credentials included (V-N2).
+// Shapes other than an object pass through unchanged.
+func RedactBackupStatus(backup any, marker string) any {
+	return redactStatusError(backup, "db_path_error", marker)
 }
 
 func redactProviderFields(fields map[string]any, marker string) map[string]any {
