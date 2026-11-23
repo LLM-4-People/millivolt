@@ -1036,7 +1036,7 @@ plugins_enabled: false
 # packs inside it are re-read on reload, while module changes need a restart. Restart
 # required.
 # Hot-reload: NO (restart required).
-#   type: string · range <= 4096 · default 
+#   type: string · range <= 4096
 plugin_dir: ""
 
 # Optional JSON file of SHA-256 token digests and capability scopes for plugin clients.
@@ -1052,7 +1052,7 @@ plugin_dir: ""
 # token via stdin) instead of hashing by hand; rotate by replacing an entry's hash and
 # revoke by removing it, then restart. Restart required.
 # Hot-reload: NO (restart required).
-#   type: string · range <= 4096 · default 
+#   type: string · range <= 4096
 plugin_credentials_file: ""
 
 # Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned
@@ -1064,7 +1064,7 @@ plugin_credentials_file: ""
 # attacker-signed plugins, and is refused at load, naming both keys. Place it beside the
 # operator config (for example /config/trust.json). Restart required.
 # Hot-reload: NO (restart required).
-#   type: string · range <= 4096 · default 
+#   type: string · range <= 4096
 plugin_trust_file: ""
 
 # Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A
@@ -1077,7 +1077,7 @@ plugin_trust_file: ""
 # product knowledge stays operator responsibility. Restart required for pin changes to
 # load.
 # Hot-reload: NO (restart required).
-#   type: string · range <= 4096 · default 
+#   type: string · range <= 4096
 plugin_lock_file: ""
 
 # Optional directory of .mvplugin files scanned on demand by the operator install route.
@@ -1086,7 +1086,7 @@ plugin_lock_file: ""
 # verified modules in plugin_dir under the lock's digest pins, so an inbox without both is
 # refused at load, naming the keys. Restart required.
 # Hot-reload: NO (restart required).
-#   type: string · range <= 4096 · default 
+#   type: string · range <= 4096
 plugin_inbox_dir: ""
 
 # Permit the operator install and update routes to fetch signed plugins from allowlisted

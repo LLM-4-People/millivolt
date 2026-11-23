@@ -610,8 +610,13 @@ func (f Field) TypeLine(def any) string {
 			b.WriteString(" \u00b7 default: the shipped pipeline (lower \u00b7 strip vendor/ namespaces \u00b7 strip :tag \u00b7 strip serving decorations \u00b7 unify . and - between digits); restorable in Settings with \u21ba default pipeline")
 		}
 	case def != nil && f.Kind != KindProviders && f.Kind != KindAliases && f.Kind != KindStrings:
-		b.WriteString(" · default ")
-		b.WriteString(typeLineDefault(f, def))
+		// An empty default (an empty string) renders nothing, so omit the whole
+		// suffix rather than leave " · default " dangling with trailing
+		// whitespace at the end of the annotation (L12).
+		if d := typeLineDefault(f, def); d != "" {
+			b.WriteString(" · default ")
+			b.WriteString(d)
+		}
 	}
 	return b.String()
 }

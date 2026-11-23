@@ -88,6 +88,13 @@ func TestProxyExampleMatchesExample(t *testing.T) {
 	if !bytes.Equal(got, want.Bytes()) {
 		t.Fatal("proxy.example.yaml differs from generated example; regenerate with go run ./cmd/proxy -print-example-config")
 	}
+	// No generated line may carry trailing whitespace: an empty default suffix
+	// once left " · default " dangling at the end of a type annotation (L12).
+	for i, line := range strings.Split(want.String(), "\n") {
+		if strings.TrimRight(line, " \t") != line {
+			t.Fatalf("generated example line %d has trailing whitespace: %q", i+1, line)
+		}
+	}
 }
 
 // TestBackupHelpDescribesStreamingStaging pins the backup_max_bytes wording to
