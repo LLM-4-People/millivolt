@@ -519,9 +519,23 @@ func restoreArchive(path string, raw []byte, had bool) error {
 	return atomicfile.WriteFileNoFollow(path, raw, 0o600)
 }
 
+// CommitError marks a commit-stage or storage failure: a mutation could not
+// durably write its archives or lock document, or restore them after a failed
+// commit. It is a server-side fault (the operator's storage, not the client's
+// request), so the admin status owner maps it to 500 while a domain refusal
+// stays 400. commitFailure is the one constructor; Unwrap preserves the primary
+// cause for errors.Is.
+type CommitError struct {
+	Err error
+}
+
+func (e *CommitError) Error() string { return e.Err.Error() }
+func (e *CommitError) Unwrap() error { return e.Err }
+
 // commitFailure combines the primary commit error with any restore failures.
 // Every restore failure is logged and named in the returned error, so a
-// half-restored directory is never reported as a clean refusal.
+// half-restored directory is never reported as a clean refusal. The result is
+// always a CommitError so the admin boundary classifies it as a server fault.
 func commitFailure(err error, restores ...error) error {
 	var failures []string
 	for _, restoreErr := range restores {
@@ -531,7 +545,7 @@ func commitFailure(err error, restores ...error) error {
 		}
 	}
 	if len(failures) > 0 {
-		return fmt.Errorf("%w; restore failed: %s", err, strings.Join(failures, "; "))
+		return &CommitError{Err: fmt.Errorf("%w; restore failed: %s", err, strings.Join(failures, "; "))}
 	}
-	return err
+	return &CommitError{Err: err}
 }

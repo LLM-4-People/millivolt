@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -435,9 +436,81 @@ func TestAdminPluginsPinNilRuntimeRefuses(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	rec := httptest.NewRecorder()
 	handlePlugins(nil, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "plugin dir is required") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "plugin dir is required") {
 		t.Fatalf("nil-runtime pin with configured storage: %d %s", rec.Code, rec.Body.String())
 	}
+}
+
+// TestPluginMutationStatus is the L11 classification pin: the one status owner
+// every plugin admin arm shares maps a domain refusal to 400 and a
+// commit/storage fault (typed commitFailure or a raw filesystem/syscall cause)
+// to 500, including wrapped causes.
+func TestPluginMutationStatus(t *testing.T) {
+	commit := &plugins.CommitError{Err: fmt.Errorf("lock write failed")}
+	pathErr := &fs.PathError{Op: "write", Path: "fixture", Err: os.ErrPermission}
+	linkErr := &os.LinkError{Op: "rename", Old: "a", New: "b", Err: os.ErrPermission}
+	sysErr := &os.SyscallError{Syscall: "write", Err: os.ErrPermission}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"domain refusal", fmt.Errorf("plugin %q is not installed", "fixture"), http.StatusBadRequest},
+		{"plain update refusal", fmt.Errorf("update version 0.1.0 is not newer than 0.2.0"), http.StatusBadRequest},
+		{"commit failure", commit, http.StatusInternalServerError},
+		{"wrapped commit failure", fmt.Errorf("update: %w", commit), http.StatusInternalServerError},
+		{"raw path error", pathErr, http.StatusInternalServerError},
+		{"wrapped path error", fmt.Errorf("plugin locks %q: %w", "x", pathErr), http.StatusInternalServerError},
+		{"link error", linkErr, http.StatusInternalServerError},
+		{"syscall error", sysErr, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pluginMutationStatus(tc.err); got != tc.want {
+				t.Fatalf("pluginMutationStatus(%v) = %d, want %d", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAdminPluginStorageCommitIs500 is the L11 wire proof: a lock-document
+// commit failure is a server fault (500), not a client refusal (400). The lock
+// path is a deployment symlink whose target parent does not exist, so the
+// follow-contract write fails with a filesystem cause after the reads succeed;
+// install and pin both commit through commitFailure and the one status owner.
+func TestAdminPluginStorageCommitIs500(t *testing.T) {
+	brokenLock := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		link := filepath.Join(dir, "plugins.lock.json")
+		if err := os.Symlink(filepath.Join(dir, "absent", "lock.json"), link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		return link
+	}
+	t.Run("install", func(t *testing.T) {
+		cfg := pluginDirConfig(t)
+		cfg.PluginLockFile = brokenLock(t)
+		rec := httptest.NewRecorder()
+		handlePluginInstall(cfg, nil, nil).ServeHTTP(rec, multipartPluginRequest(t, pluginArchiveBytes(t, "fixture", "0.1.0", "", nil)))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("install commit failure status = %d, want 500: %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("pin", func(t *testing.T) {
+		cfg := pluginDirConfig(t)
+		cfg.PluginLockFile = brokenLock(t)
+		writePluginArchive(t, cfg.PluginDir, "fixture", pluginArchiveBytes(t, "fixture", "0.1.0", "", nil))
+		runtime, err := plugins.NewRuntime(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+		rec := httptest.NewRecorder()
+		handlePlugins(runtime, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("pin commit failure status = %d, want 500: %s", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 func TestAdminPluginInstallUploadAndUninstall(t *testing.T) {

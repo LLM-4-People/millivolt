@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,6 +32,28 @@ const (
 )
 
 var errInvalidUpload = errors.New("invalid plugin upload")
+
+// pluginMutationStatus maps a plugin mutator error to its HTTP status, the one
+// classification every plugin admin arm shares: a domain refusal is the
+// client's to fix (400); a commit/storage fault or an unrecognized operational
+// cause is the server's (500). commitFailure marks commit-stage faults with
+// plugins.CommitError; raw storage errors (a lock read, a bounded archive read,
+// an atomic write) carry a filesystem or syscall cause. A plain refusal carries
+// neither and stays a domain 400. Post-commit cleanup warnings ride the success
+// report, never this error path, so they cannot become 500s.
+func pluginMutationStatus(err error) int {
+	var commitErr *plugins.CommitError
+	if errors.As(err, &commitErr) {
+		return http.StatusInternalServerError
+	}
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	var sysErr *os.SyscallError
+	if errors.As(err, &pathErr) || errors.As(err, &linkErr) || errors.As(err, &sysErr) {
+		return http.StatusInternalServerError
+	}
+	return http.StatusBadRequest
+}
 
 // Plugin transport guards: one named refusal per gate fact, shared by every
 // route that enforces it, so the condition, status and message cannot drift
@@ -296,7 +319,7 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 				report, err := runtime.Verify(r.Context(), cfg.PluginDir)
 				if err != nil {
 					auditLog("plugin_verify", "outcome", "error", "reason", err.Error())
-					adminjson.WriteErrorJSON(w, http.StatusInternalServerError, err.Error())
+					adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 					return
 				}
 				auditLog("plugin_verify", "outcome", "ok", "modules", len(report.Modules), "all_ok", report.OK)
@@ -309,7 +332,7 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 				pinned, err := runtime.Pin(cfg.PluginDir, cfg.PluginLockFile)
 				if err != nil {
 					auditLog("plugin_pin", "outcome", "error", "reason", err.Error())
-					adminjson.WriteErrorJSON(w, http.StatusInternalServerError, err.Error())
+					adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 					return
 				}
 				auditLog("plugin_pin", "outcome", "ok", "pinned", len(pinned))
@@ -350,7 +373,7 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 			report, err := installUploadedPlugin(r, cfg, trust)
 			if err != nil {
 				auditLog("plugin_install", "source", "upload", "outcome", "refused", "reason", err.Error())
-				adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+				adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 				return
 			}
 			auditLog("plugin_install", "id", report.ID, "version", report.Version, "source", "upload", "outcome", "ok")
@@ -375,7 +398,7 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 			report, err := scanPluginInbox(cfg, trust)
 			if err != nil {
 				auditLog("plugin_install_inbox", "outcome", "error", "reason", err.Error())
-				adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+				adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 				return
 			}
 			auditLog("plugin_install_inbox", "outcome", "ok", "scanned", report.Scanned,
@@ -399,7 +422,7 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 			// The raw source is never logged: a refused reference can carry
 			// userinfo, and the refusal reason is a static class.
 			auditLog("plugin_install", "source", "remote", "outcome", "refused", "reason", err.Error())
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+			adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 			return
 		}
 		auditLog("plugin_install", "id", report.ID, "version", report.Version, "source", "remote", "outcome", "ok")
@@ -498,7 +521,7 @@ func handlePluginUninstall(cfg *config.Config) http.Handler {
 		}
 		if err := plugins.Uninstall(cfg.PluginDir, cfg.PluginLockFile, request.ID); err != nil {
 			auditLog("plugin_uninstall", "id", request.ID, "outcome", "refused", "reason", err.Error())
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+			adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 			return
 		}
 		auditLog("plugin_uninstall", "id", request.ID, "outcome", "ok")
@@ -533,7 +556,7 @@ func handlePluginUpdatesCheck(cfg *config.Config, trust *plugins.Trust, source p
 		}
 		candidates, err := plugins.CheckUpdates(r.Context(), id, cfg.PluginLockFile, trust, source)
 		if err != nil {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+			adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 			return
 		}
 		writePluginsJSON(w, struct {
@@ -563,7 +586,7 @@ func handlePluginUpdate(cfg *config.Config, trust *plugins.Trust, source plugins
 		report, err := plugins.Update(r.Context(), request, cfg.PluginDir, cfg.PluginLockFile, trust, source)
 		if err != nil {
 			auditLog("plugin_update", "id", request.ID, "outcome", "refused", "reason", err.Error())
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+			adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 			return
 		}
 		auditLog("plugin_update", "id", report.ID, "from", report.FromVersion, "to", report.ToVersion, "outcome", "ok")
@@ -593,7 +616,7 @@ func handlePluginRollback(cfg *config.Config, trust *plugins.Trust) http.Handler
 		report, err := plugins.Rollback(cfg.PluginDir, cfg.PluginLockFile, request.ID, trust)
 		if err != nil {
 			auditLog("plugin_rollback", "id", request.ID, "outcome", "refused", "reason", err.Error())
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+			adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 			return
 		}
 		auditLog("plugin_rollback", "id", report.ID, "version", report.Version, "outcome", "ok")

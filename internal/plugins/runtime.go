@@ -458,7 +458,7 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 		pinned = append(pinned, entry.name)
 	}
 	if err := pins.Save(lockPath); err != nil {
-		return nil, err
+		return nil, commitFailure(err)
 	}
 	return pinned, nil
 }
