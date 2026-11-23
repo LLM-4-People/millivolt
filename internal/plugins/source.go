@@ -38,16 +38,17 @@ var (
 	pluginAssetPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}` + regexp.QuoteMeta(PackageArchiveSuffix) + `$`)
 )
 
-// FetchedPlugin is one validated plugin archive from a remote source.
-// ResolvedVersion is the canonical release version (a GitHub tag's optional
-// leading v is normalized away); Source keeps the original tag spelling so a
-// later update check resolves the same release line.
+// FetchedPlugin is one downloaded plugin archive from a remote source. Raw is
+// the single source of truth for the archive's content: the consumers parse it
+// through ReadPackage where they need the manifest or digest (inside the
+// mutation fence for Update), so the bytes a decision describes are always the
+// bytes committed. ResolvedVersion is the canonical release version (a GitHub
+// tag's optional leading v is normalized away); Source keeps the original tag
+// spelling so a later update check resolves the same release line.
 type FetchedPlugin struct {
 	Raw             []byte
-	Package         *Package
 	Source          string
 	ResolvedVersion string
-	AssetURL        string
 }
 
 // SourceFetcher resolves a source reference into one bounded plugin archive.
@@ -79,8 +80,10 @@ func NewGitHubSourceWithTransport(transport http.RoundTripper) *GitHubSource {
 	return &GitHubSource{client: client}
 }
 
-// Fetch resolves ref, downloads the selected .mvplugin asset and validates its
-// archive shape. Signature and digest-pin policy remain with the installer.
+// Fetch resolves ref and downloads the selected .mvplugin asset. The archive
+// shape, signature and digest-pin policy are verified by the consumer that
+// parses Raw (ReadPackage), inside the mutation fence for a commit, so the
+// bytes a decision describes are the bytes committed.
 func (s *GitHubSource) Fetch(ctx context.Context, ref string) (FetchedPlugin, error) {
 	if s == nil || s.client == nil {
 		return FetchedPlugin{}, fmt.Errorf("plugin source client is not configured")
@@ -103,10 +106,6 @@ func (s *GitHubSource) Fetch(ctx context.Context, ref string) (FetchedPlugin, er
 	if err != nil {
 		return FetchedPlugin{}, err
 	}
-	pkg, err := ReadPackage(raw)
-	if err != nil {
-		return FetchedPlugin{}, err
-	}
 	resolved, err := releaseTagVersion(tag)
 	if err != nil {
 		return FetchedPlugin{}, err
@@ -114,10 +113,8 @@ func (s *GitHubSource) Fetch(ctx context.Context, ref string) (FetchedPlugin, er
 	source := "github:" + parsed.owner + "/" + parsed.repo + "@" + tag
 	return FetchedPlugin{
 		Raw:             raw,
-		Package:         pkg,
 		Source:          source,
 		ResolvedVersion: resolved,
-		AssetURL:        assetURL,
 	}, nil
 }
 

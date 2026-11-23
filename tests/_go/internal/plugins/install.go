@@ -571,11 +571,7 @@ func TestInstallSourceInstallsVerifiedArchive(t *testing.T) {
 	dir := t.TempDir()
 	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	raw := signedArchiveBytes(t, "fixture", "0.1.0", key, "release")
-	pkg, err := ReadPackage(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fetched := FetchedPlugin{Raw: raw, Package: pkg, Source: "github:owner/repo@v0.1.0", ResolvedVersion: "0.1.0"}
+	fetched := FetchedPlugin{Raw: raw, Source: "github:owner/repo@v0.1.0", ResolvedVersion: "0.1.0"}
 	report, err := InstallSource(context.Background(), "github:owner/repo@latest", dir, lockPath, trustedTestTrust(t, key), fakeSource{fetched: fetched})
 	if err != nil {
 		t.Fatal(err)
@@ -593,12 +589,8 @@ func TestInstallSourceInstallsVerifiedArchive(t *testing.T) {
 	}
 	// An unsigned candidate under configured trust never installs.
 	unsigned := signedArchiveBytes(t, "other", "0.1.0", nil, "")
-	otherPkg, err := ReadPackage(unsigned)
-	if err != nil {
-		t.Fatal(err)
-	}
 	_, err = InstallSource(context.Background(), "github:owner/repo@latest", dir, lockPath, trustedTestTrust(t, key),
-		fakeSource{fetched: FetchedPlugin{Raw: unsigned, Package: otherPkg, Source: "github:owner/repo@v0.1.0", ResolvedVersion: "0.1.0"}})
+		fakeSource{fetched: FetchedPlugin{Raw: unsigned, Source: "github:owner/repo@v0.1.0", ResolvedVersion: "0.1.0"}})
 	if err == nil || !strings.Contains(err.Error(), "unsigned") {
 		t.Fatalf("unsigned source install accepted: %v", err)
 	}

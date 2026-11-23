@@ -127,12 +127,8 @@ func (f pluginFakeSource) Fetch(context.Context, string) (plugins.FetchedPlugin,
 func pluginFetchedFixture(t *testing.T, id, version string, key ed25519.PrivateKey) plugins.FetchedPlugin {
 	t.Helper()
 	raw := pluginArchiveBytes(t, id, version, "release", key)
-	pkg, err := plugins.ReadPackage(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
 	return plugins.FetchedPlugin{
-		Raw: raw, Package: pkg,
+		Raw:             raw,
 		Source:          "github:owner/repo@" + version,
 		ResolvedVersion: version,
 	}
@@ -1006,12 +1002,8 @@ func TestAdminPluginUpdateRefusals(t *testing.T) {
 func pluginFetchedWithCapabilities(t *testing.T, id, version string, key ed25519.PrivateKey, capabilities ...string) plugins.FetchedPlugin {
 	t.Helper()
 	raw := pluginArchiveWithCapabilities(t, id, version, "release", key, capabilities...)
-	pkg, err := plugins.ReadPackage(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
 	return plugins.FetchedPlugin{
-		Raw: raw, Package: pkg,
+		Raw:             raw,
 		Source:          "github:owner/repo@" + version,
 		ResolvedVersion: version,
 	}

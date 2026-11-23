@@ -32,16 +32,12 @@ func trustedTestTrust(t *testing.T, key ed25519.PrivateKey) *Trust {
 }
 
 // fetchedArchive builds one signed in-memory release the fake source serves.
+// Raw is the single source of truth; the update flow parses it inside the fence.
 func fetchedArchive(t *testing.T, id, version string, key ed25519.PrivateKey, capabilities ...string) FetchedPlugin {
 	t.Helper()
 	raw := signedArchiveBytes(t, id, version, key, "release", capabilities...)
-	pkg, err := ReadPackage(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
 	return FetchedPlugin{
 		Raw:             raw,
-		Package:         pkg,
 		Source:          "github:owner/repo@" + version,
 		ResolvedVersion: version,
 	}
@@ -368,14 +364,51 @@ func TestUpdateDowngradeGuardAndFloor(t *testing.T) {
 		packageZipEntry{name: PackageManifestName, data: []byte(mustManifestJSON(t, manifest))},
 		packageZipEntry{name: PackageModuleName, data: module},
 	)
+	future := FetchedPlugin{Raw: raw, Source: "github:owner/repo@0.3.0", ResolvedVersion: "0.3.0"}
+	if _, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: future}); err == nil ||
+		!strings.Contains(err.Error(), "requires millivolt") {
+		t.Fatalf("version floor not enforced at update: %v", err)
+	}
+}
+
+// TestUpdateDerivesStateFromFetchedBytes is the L2 regression: the update flow
+// derives the manifest and digest from the fetched Raw bytes inside the fence,
+// so the committed pin always describes the committed archive. A FetchedPlugin
+// carries only Raw - there is no separately parsed Package that could diverge
+// from the bytes written.
+func TestUpdateDerivesStateFromFetchedBytes(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	raw := signedArchiveBytes(t, "fixture", "0.2.0", key, "release")
 	pkg, err := ReadPackage(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	future := FetchedPlugin{Raw: raw, Package: pkg, Source: "github:owner/repo@0.3.0", ResolvedVersion: "0.3.0"}
-	if _, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: future}); err == nil ||
-		!strings.Contains(err.Error(), "requires millivolt") {
-		t.Fatalf("version floor not enforced at update: %v", err)
+	report, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust,
+		fakeSource{fetched: FetchedPlugin{Raw: raw, Source: "github:owner/repo@0.2.0", ResolvedVersion: "0.2.0"}})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if report.ArchiveSHA256 != pkg.ArchiveSHA256 || report.ToVersion != pkg.Manifest.Version {
+		t.Fatalf("report = digest %s version %s, want the fetched bytes' digest %s version %s",
+			report.ArchiveSHA256, report.ToVersion, pkg.ArchiveSHA256, pkg.Manifest.Version)
+	}
+	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))
+	if err != nil || string(active) != string(raw) {
+		t.Fatalf("active archive is not the fetched raw bytes: %v", err)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Check("fixture.mvplugin", pkg.ArchiveSHA256); err != nil {
+		t.Fatalf("committed pin does not describe the fetched bytes: %v", err)
 	}
 }
 
@@ -629,12 +662,8 @@ func TestCheckUpdatesRefusesUnverifiedCandidate(t *testing.T) {
 
 	// Unsigned candidate under configured trust: never surfaced (R1-36).
 	unsigned := signedArchiveBytes(t, "fixture", "0.2.0", nil, "")
-	pkg, err := ReadPackage(unsigned)
-	if err != nil {
-		t.Fatal(err)
-	}
 	_, err = CheckUpdates(context.Background(), "fixture", lockPath, trust,
-		fakeSource{fetched: FetchedPlugin{Raw: unsigned, Package: pkg, Source: "github:owner/repo@0.2.0", ResolvedVersion: "0.2.0"}})
+		fakeSource{fetched: FetchedPlugin{Raw: unsigned, Source: "github:owner/repo@0.2.0", ResolvedVersion: "0.2.0"}})
 	if err == nil || !strings.Contains(err.Error(), "unsigned") {
 		t.Fatalf("unverified candidate surfaced: %v", err)
 	}
@@ -681,11 +710,7 @@ func TestCheckUpdatesRefusesFutureFloorCandidate(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
 	raw := signedArchiveBytesWithFloor(t, "fixture", "0.2.0", fixtureFutureFloor, key, "release")
-	pkg, err := ReadPackage(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	future := FetchedPlugin{Raw: raw, Package: pkg, Source: "github:owner/repo@0.2.0", ResolvedVersion: "0.2.0"}
+	future := FetchedPlugin{Raw: raw, Source: "github:owner/repo@0.2.0", ResolvedVersion: "0.2.0"}
 	_, err = CheckUpdates(context.Background(), "fixture", lockPath, trustedTestTrust(t, key), fakeSource{fetched: future})
 	if err == nil || !strings.Contains(err.Error(), "requires millivolt") {
 		t.Fatalf("future-floor candidate surfaced: %v", err)
@@ -872,7 +897,11 @@ func TestConcurrentUpdateAndPinSerialize(t *testing.T) {
 	if !ok || state.Version != "0.2.0" || state.Previous == nil {
 		t.Fatalf("update state lost by the concurrent pin: %+v", state)
 	}
-	if err := locks.Check("fixture.mvplugin", next.Package.ArchiveSHA256); err != nil {
+	nextPkg, err := ReadPackage(next.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Check("fixture.mvplugin", nextPkg.ArchiveSHA256); err != nil {
 		t.Fatalf("pin lost by the concurrent update: %v", err)
 	}
 	active, err := os.ReadFile(filepath.Join(dir, "fixture.mvplugin"))

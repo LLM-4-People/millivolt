@@ -89,16 +89,20 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 	if err != nil {
 		return nil, err
 	}
-	if fetched.Package.Manifest.ID != id {
-		return nil, fmt.Errorf("update id %q does not match installed plugin %q", fetched.Package.Manifest.ID, id)
-	}
-	if err := trust.Verify(fetched.Package.Manifest); err != nil {
+	pkg, err := ReadPackage(fetched.Raw)
+	if err != nil {
 		return nil, err
 	}
-	if err := CheckMinMillivolt(fetched.Package.Manifest.MinMillivolt); err != nil {
+	if pkg.Manifest.ID != id {
+		return nil, fmt.Errorf("update id %q does not match installed plugin %q", pkg.Manifest.ID, id)
+	}
+	if err := trust.Verify(pkg.Manifest); err != nil {
 		return nil, err
 	}
-	comparison, err := millivolt.CompareVersions(fetched.Package.Manifest.Version, state.Version)
+	if err := CheckMinMillivolt(pkg.Manifest.MinMillivolt); err != nil {
+		return nil, err
+	}
+	comparison, err := millivolt.CompareVersions(pkg.Manifest.Version, state.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +112,7 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 	return []UpdateCandidate{{
 		ID:              id,
 		CurrentVersion:  state.Version,
-		Version:         fetched.Package.Manifest.Version,
+		Version:         pkg.Manifest.Version,
 		Source:          fetched.Source,
 		ResolvedVersion: fetched.ResolvedVersion,
 	}}, nil
@@ -168,7 +172,13 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	if !ok {
 		return report, errPluginNotInstalled(req.ID)
 	}
-	manifest := fetched.Package.Manifest
+	// Parse the fetched bytes inside the fence so the manifest and digest the
+	// commit describes are exactly the bytes written below (L2).
+	pkg, err := ReadPackage(fetched.Raw)
+	if err != nil {
+		return report, err
+	}
+	manifest := pkg.Manifest
 	if manifest.ID != req.ID {
 		return report, fmt.Errorf("update id %q does not match installed plugin %q", manifest.ID, req.ID)
 	}
@@ -216,7 +226,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	}
 
 	next := locks.Clone()
-	if err := next.SetPin(state.Archive, fetched.Package.ArchiveSHA256); err != nil {
+	if err := next.SetPin(state.Archive, pkg.ArchiveSHA256); err != nil {
 		return report, err
 	}
 	if err := next.SetInstall(req.ID, stampInstallState(InstallState{
@@ -224,7 +234,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 		Archive:         state.Archive,
 		Source:          fetched.Source,
 		ResolvedVersion: fetched.ResolvedVersion,
-		ArchiveSHA256:   fetched.Package.ArchiveSHA256,
+		ArchiveSHA256:   pkg.ArchiveSHA256,
 		Previous: &PreviousInstallState{
 			Version:       state.Version,
 			Archive:       previousName,
@@ -257,7 +267,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 		FromVersion:       state.Version,
 		ToVersion:         manifest.Version,
 		Archive:           state.Archive,
-		ArchiveSHA256:     fetched.Package.ArchiveSHA256,
+		ArchiveSHA256:     pkg.ArchiveSHA256,
 		Signature:         signature,
 		Pin:               pinUpdated,
 		CapabilityChanges: changes,
