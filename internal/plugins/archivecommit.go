@@ -1,6 +1,8 @@
 package plugins
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +58,11 @@ type archiveCommitRoles struct {
 	hadOldPrevious bool
 	newActive      []byte
 	newPrevious    []byte
+}
+
+func archiveCommitDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func archiveCommitPendingName(id string) string {
@@ -218,7 +225,7 @@ func validateArchiveCommitRoles(old, next InstallState, roles archiveCommitRoles
 		return fmt.Errorf("archive commit carries an unrecorded old previous archive")
 	}
 	for _, check := range checks {
-		if pluginHash(check.raw) != check.digest {
+		if archiveCommitDigest(check.raw) != check.digest {
 			return fmt.Errorf("archive commit %s does not match install state", check.label)
 		}
 	}
@@ -432,7 +439,7 @@ func readArchiveCommitRoles(pluginDir, id string, old, next InstallState) (archi
 		if err != nil {
 			return archiveCommitRoles{}, fmt.Errorf("archive commit stage %s: %w", check.role, err)
 		}
-		if pluginHash(raw) != check.digest {
+		if archiveCommitDigest(raw) != check.digest {
 			return archiveCommitRoles{}, fmt.Errorf("archive commit stage %s does not match install state", check.role)
 		}
 		*check.target = raw
