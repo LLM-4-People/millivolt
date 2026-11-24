@@ -642,6 +642,23 @@ func pluginUploadBodyError(err error) error {
 	return err
 }
 
+// pluginUploadReadTracker records non-EOF errors from the body while the
+// multipart parser consumes it. NextPart wraps those causes like its own parse
+// errors, so the upload owner resets the tracker before each call and returns a
+// recorded body error as operational instead of mislabeling it as a refusal.
+type pluginUploadReadTracker struct {
+	io.ReadCloser
+	err error
+}
+
+func (r *pluginUploadReadTracker) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.err = err
+	}
+	return n, err
+}
+
 // installUploadedPlugin streams one multipart file part into a private temp
 // file staged beside plugin_dir and installs it. Staging follows the
 // destination volume (the backup owner's pattern): a hardened deployment's
@@ -657,6 +674,8 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 	if err := plugins.RequirePlainDir(cfg.PluginDir); err != nil {
 		return report, err
 	}
+	body := &pluginUploadReadTracker{ReadCloser: r.Body}
+	r.Body = body
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return report, plugins.NewRefusal(err)
@@ -669,11 +688,15 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 	}()
 	fileCount := 0
 	for {
+		body.err = nil
 		part, err := reader.NextPart()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
+			if body.err != nil {
+				return report, body.err
+			}
 			return report, plugins.NewRefusal(err)
 		}
 		if part.FormName() != "file" || part.FileName() == "" {
