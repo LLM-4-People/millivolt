@@ -39,7 +39,7 @@ type scannedPlugin struct {
 // caps MATCHING entries (not total directory entries) and stops at the first
 // match beyond the cap (M17).
 func scanPluginDir(dir string) ([]scannedPlugin, error) {
-	tooMany := fmt.Errorf("plugin dir: more than %d modules", MaxPluginFiles)
+	tooMany := NewRefusal(fmt.Errorf("plugin dir: more than %d modules", MaxPluginFiles))
 	entries, err := boundedread.ListDir(dir, MaxPluginFiles,
 		func(entry os.DirEntry) bool {
 			name := entry.Name()
@@ -81,7 +81,7 @@ func markDuplicateIDs(scanned []scannedPlugin) {
 			continue
 		}
 		if other, exists := seen[id]; exists {
-			entry.duplicate = fmt.Errorf("duplicate plugin id %q already loaded from %q", id, other)
+			entry.duplicate = NewRefusal(fmt.Errorf("duplicate plugin id %q already loaded from %q", id, other))
 		} else {
 			seen[id] = entry.name
 		}
@@ -94,12 +94,17 @@ func markDuplicateIDs(scanned []scannedPlugin) {
 // package/manifest decode errors carrying guest text) and Runtime.Close's
 // aggregate shutdown error (a wazero trap embedding the guest's name-section
 // function names verbatim). Flattening to escaped text is the same contract
-// the guest call sites use; these consumers only format the text, never match
-// sentinels, so the flatten keeps the diagnostic while no raw C0/DEL reaches a
-// host log, stderr or audit sink (R2-C1, the F2 invariant on the load and
-// Close channels).
+// the trust and guest call sites use. A domain refusal keeps its classification
+// around the neutralized text so Pin can still answer 400; filesystem and
+// unknown causes stay operational. The original chain is intentionally not
+// retained because these consumers format text rather than match sentinels.
 func guestEntryError(err error) error {
-	return errors.New(guestErrorText(err))
+	neutral := errors.New(guestErrorText(err))
+	var refusal *RefusalError
+	if errors.As(err, &refusal) {
+		return NewRefusal(neutral)
+	}
+	return neutral
 }
 
 // scanPluginEntry validates one entry through the shared chain. The digest is
@@ -118,10 +123,10 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 		scanned.err = guestEntryError(err)
 		return scanned
 	case !IsRegularFileInfo(info) || info.Size() > int64(limit):
-		scanned.err = fmt.Errorf("not a regular file under the %d byte cap", limit)
+		scanned.err = NewRefusal(fmt.Errorf("not a regular file under the %d byte cap", limit))
 		return scanned
 	}
-	raw, err := ReadBoundedFile(filepath.Join(dir, name), limit)
+	raw, err := readBoundedInput(filepath.Join(dir, name), limit)
 	if err != nil {
 		scanned.err = guestEntryError(err)
 		return scanned
@@ -148,9 +153,9 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 	digest := hex.EncodeToString(sum[:])
 	switch {
 	case manifest.Module != name:
-		scanned.err = fmt.Errorf("manifest names %q", manifest.Module)
+		scanned.err = NewRefusal(fmt.Errorf("manifest names %q", manifest.Module))
 	case digest != manifest.ModuleSHA256:
-		scanned.err = fmt.Errorf("digest mismatch")
+		scanned.err = NewRefusal(fmt.Errorf("digest mismatch"))
 	default:
 		scanned.manifest, scanned.module, scanned.digest = manifest, raw, digest
 	}

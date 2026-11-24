@@ -421,7 +421,7 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
 	if r == nil || dir == "" {
-		return nil, fmt.Errorf("plugin dir is required")
+		return nil, NewRefusal(fmt.Errorf("plugin dir is required"))
 	}
 	if err := requirePluginStorageDirs(dir, lockPath); err != nil {
 		return nil, err

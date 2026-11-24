@@ -316,7 +316,7 @@ type VerifyEntry struct {
 // committed pins, and must not report a policy it cannot apply.
 func (r *Runtime) Verify(ctx context.Context, dir string) (VerifyReport, error) {
 	if r == nil {
-		return VerifyReport{OK: false, Modules: []VerifyEntry{}}, fmt.Errorf("plugin runtime is not loaded")
+		return VerifyReport{OK: false, Modules: []VerifyEntry{}}, NewRefusal(fmt.Errorf("plugin runtime is not loaded"))
 	}
 	report := VerifyReport{OK: true, Modules: []VerifyEntry{}}
 	if dir == "" {

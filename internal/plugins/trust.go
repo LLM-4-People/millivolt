@@ -152,7 +152,7 @@ func (t *Trust) Verify(m *PluginManifest) error {
 func trustRefusal(subject, id string, err error) error {
 	reason := errtext.Escape(err)
 	logging.Printf("", "plugin trust: %s %q: %s", subject, id, reason)
-	return errors.New(reason)
+	return NewRefusal(errors.New(reason))
 }
 
 type lockFile struct {
@@ -219,7 +219,7 @@ func verifyStoredPackage(raw []byte, id string, rec storedArchive, trust *Trust,
 		return nil, err
 	}
 	if pkg.Manifest.ID != id || pkg.Manifest.Version != rec.version || pkg.ArchiveSHA256 != rec.digest {
-		return nil, fmt.Errorf("archive does not match install state")
+		return nil, NewRefusal(fmt.Errorf("archive does not match install state"))
 	}
 	if err := locks.Check(rec.archive, pkg.ArchiveSHA256); err != nil {
 		return nil, err
@@ -384,7 +384,7 @@ func (l *Locks) Check(name, digest string) error {
 	if want != digest {
 		err := fmt.Errorf("plugin %q is pinned to %s, found %s", name, want, digest)
 		logging.Printf("", "plugin locks: %v", err)
-		return err
+		return NewRefusal(err)
 	}
 	return nil
 }

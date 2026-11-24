@@ -30,13 +30,17 @@ var mutationMu sync.Mutex
 // guards in cmd/proxy/plugins.go). The package suite's drift detector pins
 // each literal to its single owner.
 var (
-	errPluginStorageUnconfigured = errors.New("plugin dir and lock file are required")
-	errPluginSourceUnconfigured  = errors.New("plugin source fetcher is not configured")
+	errPluginStorageUnconfigured = NewRefusal(errors.New("plugin dir and lock file are required"))
+	errPluginSourceUnconfigured  = NewRefusal(errors.New("plugin source fetcher is not configured"))
 )
 
-func errInvalidPluginID(id string) error { return fmt.Errorf("invalid plugin id %q", id) }
+func errInvalidPluginID(id string) error { return NewRefusal(fmt.Errorf("invalid plugin id %q", id)) }
 
-func errPluginNotInstalled(id string) error { return fmt.Errorf("plugin %q is not installed", id) }
+const errPluginNotInstalledFormat = "plugin %q is not installed"
+
+func errPluginNotInstalled(id string) error {
+	return NewRefusal(fmt.Errorf(errPluginNotInstalledFormat, id))
+}
 
 // Uninstall staging facts. uninstallStagingInfix is the one staging-name infix
 // fact: Uninstall's CreateTemp pattern and the boot sweep's matcher compose
@@ -73,7 +77,7 @@ func InstallFile(src, pluginDir, lockPath string, trust *Trust, allowUnsigned bo
 	if err := requireRegularFile(src); err != nil {
 		return InstallReport{}, err
 	}
-	raw, err := ReadBoundedFile(src, MaxPackageArchiveBytes)
+	raw, err := readBoundedInput(src, MaxPackageArchiveBytes)
 	if err != nil {
 		return InstallReport{}, fmt.Errorf("plugin source: %w", err)
 	}
@@ -108,17 +112,17 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 	id := pkg.Manifest.ID
 	archiveName := PackageArchiveName(id)
 	if !packagePinPattern.MatchString(archiveName) {
-		return InstallReport{}, fmt.Errorf("plugin id %q is not a valid archive name", id)
+		return InstallReport{}, NewRefusal(fmt.Errorf("plugin id %q is not a valid archive name", id))
 	}
 	active := filepath.Join(pluginDir, archiveName)
 	previous := filepath.Join(pluginDir, previousArchiveName(id))
 	if _, err := os.Lstat(active); err == nil {
-		return InstallReport{}, fmt.Errorf("plugin %q is already installed", id)
+		return InstallReport{}, NewRefusal(fmt.Errorf("plugin %q is already installed", id))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return InstallReport{}, err
 	}
 	if _, err := os.Lstat(previous); err == nil {
-		return InstallReport{}, fmt.Errorf("plugin %q has a stale previous archive", id)
+		return InstallReport{}, NewRefusal(fmt.Errorf("plugin %q has a stale previous archive", id))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return InstallReport{}, err
 	}
@@ -128,7 +132,7 @@ func installRawLocked(raw []byte, pluginDir, lockPath, source string, trust *Tru
 		return InstallReport{}, err
 	}
 	if _, exists := locks.Install(id); exists {
-		return InstallReport{}, fmt.Errorf("plugin %q is already installed", id)
+		return InstallReport{}, NewRefusal(fmt.Errorf("plugin %q is already installed", id))
 	}
 	if err := locks.Check(archiveName, pkg.ArchiveSHA256); err != nil {
 		return InstallReport{}, err
@@ -303,7 +307,7 @@ func sweepUninstallStaging(pluginDir, lockPath string) error {
 	}
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
-	tooMany := fmt.Errorf("plugin dir: more than %d uninstall staging entries", maxUninstallStagingFiles)
+	tooMany := NewRefusal(fmt.Errorf("plugin dir: more than %d uninstall staging entries", maxUninstallStagingFiles))
 	entries, err := boundedread.ListDir(pluginDir, maxUninstallStagingFiles,
 		func(entry os.DirEntry) bool {
 			_, ok := uninstallStagingOriginal(entry.Name())
@@ -428,7 +432,7 @@ func installSignature(manifest *PluginManifest, trust *Trust, allowUnsigned bool
 		return signatureVerified, nil
 	}
 	if !allowUnsigned {
-		return "", fmt.Errorf("unsigned plugin packages are not allowed by this source")
+		return "", NewRefusal(fmt.Errorf("unsigned plugin packages are not allowed by this source"))
 	}
 	if manifest.Signer != "" {
 		return signatureUnverified, nil
@@ -445,7 +449,7 @@ func RequirePlainDir(path string) error {
 		return err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%q is not a plain directory", path)
+		return NewRefusal(fmt.Errorf("%q is not a plain directory", path))
 	}
 	return nil
 }
@@ -470,7 +474,7 @@ func requireRegularFile(path string) error {
 		return err
 	}
 	if !IsRegularFileInfo(info) {
-		return fmt.Errorf("%q is not a regular file", path)
+		return NewRefusal(fmt.Errorf("%q is not a regular file", path))
 	}
 	return nil
 }
@@ -487,7 +491,7 @@ func installFilePresent(path string) (bool, error) {
 		return false, err
 	}
 	if !IsRegularFileInfo(info) {
-		return false, fmt.Errorf("%q is not a regular file", path)
+		return false, NewRefusal(fmt.Errorf("%q is not a regular file", path))
 	}
 	return true, nil
 }

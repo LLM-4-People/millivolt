@@ -94,13 +94,13 @@ type PluginManifest struct {
 // fields, duplicate keys, trailing content and invalid field values. A
 // malformed manifest fails boot before any code is instantiated.
 func LoadPluginManifest(path string) (*PluginManifest, error) {
-	raw, err := ReadBoundedFile(path, MaxManifestBytes)
+	raw, err := readBoundedInput(path, MaxManifestBytes)
 	if err != nil {
 		return nil, fmt.Errorf("plugin manifest %q: %w", path, err)
 	}
 	manifest, err := decodePluginManifest(raw)
 	if err != nil {
-		return nil, fmt.Errorf("plugin manifest %q: %w", path, err)
+		return nil, NewRefusal(fmt.Errorf("plugin manifest %q: %w", path, err))
 	}
 	return manifest, nil
 }
@@ -122,7 +122,12 @@ func decodePluginManifest(raw []byte) (*PluginManifest, error) {
 }
 
 // Validate checks every manifest field at the boot boundary.
-func (m *PluginManifest) Validate() error {
+func (m *PluginManifest) Validate() (err error) {
+	defer func() {
+		if err != nil {
+			err = NewRefusal(err)
+		}
+	}()
 	if m == nil {
 		return fmt.Errorf("nil plugin manifest")
 	}
@@ -182,7 +187,12 @@ func CheckMinMillivolt(minMillivolt string) error {
 	return checkMinMillivolt(minMillivolt, millivolt.Version())
 }
 
-func checkMinMillivolt(minMillivolt, running string) error {
+func checkMinMillivolt(minMillivolt, running string) (err error) {
+	defer func() {
+		if err != nil {
+			err = NewRefusal(err)
+		}
+	}()
 	comparison, err := millivolt.CompareVersions(minMillivolt, running)
 	if err != nil {
 		return fmt.Errorf("min_millivolt: %w", err)
@@ -251,7 +261,19 @@ func IsRegularFileInfo(info os.FileInfo) bool {
 // entries are validated with Lstat through IsRegularFileInfo instead, so a
 // planted symlink is refused before anything reads it (B4).
 func ReadBoundedFile(path string, limit int) ([]byte, error) {
+	return readBoundedFile(path, limit, func(err error) error { return err })
+}
+
+// readBoundedInput is the untrusted package/manifest variant of the shared
+// bounded reader. Shape and byte-cap refusals belong to the submitted plugin
+// input, while stat, open and read failures remain operational. Both variants
+// share the same wording and boundedread owner so their bounds cannot drift.
+func readBoundedInput(path string, limit int) ([]byte, error) {
+	return readBoundedFile(path, limit, NewRefusal)
+}
+
+func readBoundedFile(path string, limit int, classify func(error) error) ([]byte, error) {
 	return boundedread.Read(path, limit,
-		func() error { return fmt.Errorf("%s: not a regular file", path) },
-		func(int64) error { return fmt.Errorf("file exceeds the %d byte cap", limit) })
+		func() error { return classify(fmt.Errorf("%s: not a regular file", path)) },
+		func(int64) error { return classify(fmt.Errorf("file exceeds the %d byte cap", limit)) })
 }

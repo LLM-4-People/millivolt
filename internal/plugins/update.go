@@ -94,7 +94,7 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 		return nil, err
 	}
 	if pkg.Manifest.ID != id {
-		return nil, fmt.Errorf("update id %q does not match installed plugin %q", pkg.Manifest.ID, id)
+		return nil, NewRefusal(fmt.Errorf("update id %q does not match installed plugin %q", pkg.Manifest.ID, id))
 	}
 	if err := trust.Verify(pkg.Manifest); err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 	}
 	comparison, err := millivolt.CompareVersions(pkg.Manifest.Version, state.Version)
 	if err != nil {
-		return nil, err
+		return nil, NewRefusal(err)
 	}
 	if comparison <= 0 {
 		return []UpdateCandidate{}, nil
@@ -134,7 +134,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 		return report, errPluginSourceUnconfigured
 	}
 	if trust == nil || !trust.Configured() {
-		return report, fmt.Errorf("remote plugin updates require plugin_trust_file")
+		return report, NewRefusal(fmt.Errorf("remote plugin updates require plugin_trust_file"))
 	}
 	if !pluginIDPattern.MatchString(req.ID) {
 		return report, errInvalidPluginID(req.ID)
@@ -183,14 +183,14 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	}
 	manifest := pkg.Manifest
 	if manifest.ID != req.ID {
-		return report, fmt.Errorf("update id %q does not match installed plugin %q", manifest.ID, req.ID)
+		return report, NewRefusal(fmt.Errorf("update id %q does not match installed plugin %q", manifest.ID, req.ID))
 	}
 	comparison, err := millivolt.CompareVersions(manifest.Version, state.Version)
 	if err != nil {
-		return report, err
+		return report, NewRefusal(err)
 	}
 	if comparison == 0 || (comparison < 0 && !req.AllowDowngrade) {
-		return report, fmt.Errorf("update version %s is not newer than %s", manifest.Version, state.Version)
+		return report, NewRefusal(fmt.Errorf("update version %s is not newer than %s", manifest.Version, state.Version))
 	}
 	if err := CheckMinMillivolt(manifest.MinMillivolt); err != nil {
 		return report, err
@@ -218,7 +218,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 	}
 	changes := diffCapabilities(current.Manifest.Capabilities, manifest.Capabilities)
 	if len(changes.Added) > 0 && !req.ConfirmCapabilityChange {
-		return report, fmt.Errorf("update adds capabilities: %s", strings.Join(changes.Added, ", "))
+		return report, NewRefusal(fmt.Errorf("update adds capabilities: %s", strings.Join(changes.Added, ", ")))
 	}
 
 	previousName := previousArchiveName(req.ID)
@@ -305,7 +305,7 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 		return report, errPluginNotInstalled(id)
 	}
 	if state.Previous == nil {
-		return report, fmt.Errorf("plugin %q has no previous version", id)
+		return report, NewRefusal(fmt.Errorf("plugin %q has no previous version", id))
 	}
 	prevPath := filepath.Join(pluginDir, state.Previous.Archive)
 	prevRaw, err := ReadBoundedFile(prevPath, MaxPackageArchiveBytes)

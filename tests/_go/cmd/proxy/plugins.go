@@ -8,12 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -442,21 +444,24 @@ func TestAdminPluginsPinNilRuntimeRefuses(t *testing.T) {
 }
 
 // TestPluginMutationStatus is the L11 classification pin: the one status owner
-// every plugin admin arm shares maps a domain refusal to 400 and a
-// commit/storage fault (typed commitFailure or a raw filesystem/syscall cause)
-// to 500, including wrapped causes.
+// every plugin admin arm shares maps the core's typed domain refusal to 400 and
+// a commit/storage/unknown operational fault to 500, including wrapped causes.
 func TestPluginMutationStatus(t *testing.T) {
 	commit := &plugins.CommitError{Err: fmt.Errorf("lock write failed")}
 	pathErr := &fs.PathError{Op: "write", Path: "fixture", Err: os.ErrPermission}
 	linkErr := &os.LinkError{Op: "rename", Old: "a", New: "b", Err: os.ErrPermission}
 	sysErr := &os.SyscallError{Syscall: "write", Err: os.ErrPermission}
+	domain := plugins.NewRefusal(errors.New("plugin is not installed"))
 	for _, tc := range []struct {
 		name string
 		err  error
 		want int
 	}{
-		{"domain refusal", fmt.Errorf("plugin %q is not installed", "fixture"), http.StatusBadRequest},
-		{"plain update refusal", fmt.Errorf("update version 0.1.0 is not newer than 0.2.0"), http.StatusBadRequest},
+		{"typed domain refusal", domain, http.StatusBadRequest},
+		{"wrapped domain refusal", fmt.Errorf("update: %w", domain), http.StatusBadRequest},
+		{"unknown operational failure", errors.New("unexpected operational failure"), http.StatusInternalServerError},
+		{"wrapped unknown failure", fmt.Errorf("fetch: %w", errors.New("upstream unavailable")), http.StatusInternalServerError},
+		{"URL transport timeout", &url.Error{Op: "Get", URL: "https://fixture.invalid", Err: context.DeadlineExceeded}, http.StatusInternalServerError},
 		{"commit failure", commit, http.StatusInternalServerError},
 		{"wrapped commit failure", fmt.Errorf("update: %w", commit), http.StatusInternalServerError},
 		{"raw path error", pathErr, http.StatusInternalServerError},
@@ -473,44 +478,67 @@ func TestPluginMutationStatus(t *testing.T) {
 }
 
 // TestAdminPluginStorageCommitIs500 is the L11 wire proof: a lock-document
-// commit failure is a server fault (500), not a client refusal (400). The lock
-// path is a deployment symlink whose target parent does not exist, so the
-// follow-contract write fails with a filesystem cause after the reads succeed;
-// install and pin both commit through commitFailure and the one status owner.
+// commit failure is a server fault (500), not a client refusal (400). Every
+// mutator that commits the lock runs through commitFailure and the one status
+// owner. The lock parent is read-only after fixture setup, so reads and policy
+// checks succeed while the atomic replacement fails with a filesystem cause.
 func TestAdminPluginStorageCommitIs500(t *testing.T) {
-	brokenLock := func(t *testing.T) string {
+	installFixture := func(t *testing.T, cfg *config.Config) {
 		t.Helper()
-		dir := t.TempDir()
-		link := filepath.Join(dir, "plugins.lock.json")
-		if err := os.Symlink(filepath.Join(dir, "absent", "lock.json"), link); err != nil {
-			t.Skipf("symlinks unavailable: %v", err)
-		}
-		return link
-	}
-	t.Run("install", func(t *testing.T) {
-		cfg := pluginDirConfig(t)
-		cfg.PluginLockFile = brokenLock(t)
 		rec := httptest.NewRecorder()
 		handlePluginInstall(cfg, nil, nil).ServeHTTP(rec, multipartPluginRequest(t, pluginArchiveBytes(t, "fixture", "0.1.0", "", nil)))
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("install commit failure status = %d, want 500: %s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("fixture install: %d %s", rec.Code, rec.Body.String())
 		}
-	})
-	t.Run("pin", func(t *testing.T) {
-		cfg := pluginDirConfig(t)
-		cfg.PluginLockFile = brokenLock(t)
-		writePluginArchive(t, cfg.PluginDir, "fixture", pluginArchiveBytes(t, "fixture", "0.1.0", "", nil))
-		runtime, err := plugins.NewRuntime(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = runtime.Close(context.Background()) })
-		rec := httptest.NewRecorder()
-		handlePlugins(runtime, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("pin commit failure status = %d, want 500: %s", rec.Code, rec.Body.String())
-		}
-	})
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T) (*config.Config, http.Handler, *http.Request)
+	}{
+		{"install", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
+			cfg := pluginDirConfig(t)
+			return cfg, handlePluginInstall(cfg, nil, nil), multipartPluginRequest(t, pluginArchiveBytes(t, "fixture", "0.1.0", "", nil))
+		}},
+		{"uninstall", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
+			cfg := pluginDirConfig(t)
+			installFixture(t, cfg)
+			return cfg, handlePluginUninstall(cfg), pluginJSONRequest(http.MethodPost, "/admin/plugins/uninstall", `{"id":"fixture"}`)
+		}},
+		{"update", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
+			cfg, trust, key := trustedPluginUpdateFixture(t)
+			source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
+			return cfg, handlePluginUpdate(cfg, trust, source), pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@0.2.0"}`)
+		}},
+		{"rollback", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
+			cfg, trust, key := trustedPluginUpdateFixture(t)
+			source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
+			rec := httptest.NewRecorder()
+			handlePluginUpdate(cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@0.2.0"}`))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("fixture update: %d %s", rec.Code, rec.Body.String())
+			}
+			return cfg, handlePluginRollback(cfg, trust), pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`)
+		}},
+		{"pin", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
+			cfg := pluginDirConfig(t)
+			writePluginArchive(t, cfg.PluginDir, "fixture", pluginArchiveBytes(t, "fixture", "0.1.0", "", nil))
+			return cfg, handlePlugins(newPluginMutationRuntime(t), cfg, nil, nil, nil), pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, handler, req := tc.setup(t)
+			lockDir := filepath.Dir(cfg.PluginLockFile)
+			if err := os.Chmod(lockDir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(lockDir, 0o700) })
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("%s commit failure status = %d, want 500: %s", tc.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
 }
 
 func TestAdminPluginInstallUploadAndUninstall(t *testing.T) {

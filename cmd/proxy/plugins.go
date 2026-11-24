@@ -31,16 +31,17 @@ const (
 	maxInboxEntries         = 16
 )
 
-var errInvalidUpload = errors.New("invalid plugin upload")
+var errInvalidUpload = plugins.NewRefusal(errors.New("invalid plugin upload"))
 
 // pluginMutationStatus maps a plugin mutator error to its HTTP status, the one
-// classification every plugin admin arm shares: a domain refusal is the
+// classification every plugin admin arm shares: a typed domain refusal is the
 // client's to fix (400); a commit/storage fault or an unrecognized operational
 // cause is the server's (500). commitFailure marks commit-stage faults with
 // plugins.CommitError; raw storage errors (a lock read, a bounded archive read,
-// an atomic write) carry a filesystem or syscall cause. A plain refusal carries
-// neither and stays a domain 400. Post-commit cleanup warnings ride the success
-// report, never this error path, so they cannot become 500s.
+// an atomic write) carry a filesystem or syscall cause. Domain owners mark
+// request/policy refusals with plugins.RefusalError, so an unknown error can
+// never inherit 400. Post-commit cleanup warnings ride the success report,
+// never this error path, so they cannot become 500s.
 func pluginMutationStatus(err error) int {
 	var commitErr *plugins.CommitError
 	if errors.As(err, &commitErr) {
@@ -52,7 +53,11 @@ func pluginMutationStatus(err error) int {
 	if errors.As(err, &pathErr) || errors.As(err, &linkErr) || errors.As(err, &sysErr) {
 		return http.StatusInternalServerError
 	}
-	return http.StatusBadRequest
+	var refusalErr *plugins.RefusalError
+	if errors.As(err, &refusalErr) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
 }
 
 // Plugin transport guards: one named refusal per gate fact, shared by every
@@ -440,7 +445,7 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 func scanPluginInbox(cfg *config.Config, trust *plugins.Trust) (inboxInstallReport, error) {
 	report := inboxInstallReport{Installed: []plugins.InstallReport{}}
 	if cfg.PluginInboxDir == "" {
-		return report, fmt.Errorf("plugin_inbox_dir is not configured")
+		return report, plugins.NewRefusal(fmt.Errorf("plugin_inbox_dir is not configured"))
 	}
 	if err := plugins.RequirePlainDir(cfg.PluginInboxDir); err != nil {
 		return report, err
@@ -455,7 +460,7 @@ func scanPluginInbox(cfg *config.Config, trust *plugins.Trust) (inboxInstallRepo
 		return report, err
 	}
 	if len(names) > maxInboxEntries {
-		return report, fmt.Errorf("plugin inbox has more than %d entries", maxInboxEntries)
+		return report, plugins.NewRefusal(fmt.Errorf("plugin inbox has more than %d entries", maxInboxEntries))
 	}
 	for _, name := range names {
 		if !strings.HasSuffix(name, plugins.PackageArchiveSuffix) {
@@ -624,6 +629,19 @@ func handlePluginRollback(cfg *config.Config, trust *plugins.Trust) http.Handler
 	})
 }
 
+// pluginUploadBodyError distinguishes malformed or over-cap request bodies from
+// operational read/write failures without inspecting error text. The bounded
+// upload reader reports its own cap as *http.MaxBytesError; a truncated MIME
+// body reports io.ErrUnexpectedEOF. Other causes stay operational and therefore
+// answer 500 through pluginMutationStatus.
+func pluginUploadBodyError(err error) error {
+	var capErr *http.MaxBytesError
+	if errors.As(err, &capErr) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return plugins.NewRefusal(err)
+	}
+	return err
+}
+
 // installUploadedPlugin streams one multipart file part into a private temp
 // file staged beside plugin_dir and installs it. Staging follows the
 // destination volume (the backup owner's pattern): a hardened deployment's
@@ -641,7 +659,7 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 	}
 	reader, err := r.MultipartReader()
 	if err != nil {
-		return report, err
+		return report, plugins.NewRefusal(err)
 	}
 	var tempPath string
 	defer func() {
@@ -656,7 +674,7 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 			break
 		}
 		if err != nil {
-			return report, err
+			return report, plugins.NewRefusal(err)
 		}
 		if part.FormName() != "file" || part.FileName() == "" {
 			part.Close()
@@ -682,7 +700,7 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 		closeErr := tmp.Close()
 		part.Close()
 		if err != nil {
-			return report, err
+			return report, pluginUploadBodyError(err)
 		}
 		if closeErr != nil {
 			return report, closeErr

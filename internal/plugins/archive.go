@@ -59,7 +59,12 @@ func archiveID(name string) string { return strings.TrimSuffix(name, PackageArch
 // CheckArchiveName enforces the archive-name-matches-id rule beside the
 // package reader, so every boundary that accepts a named archive shares one
 // refusal (A1).
-func CheckArchiveName(name string, manifest *PluginManifest) error {
+func CheckArchiveName(name string, manifest *PluginManifest) (err error) {
+	defer func() {
+		if err != nil {
+			err = NewRefusal(err)
+		}
+	}()
 	if name != PackageArchiveName(manifest.ID) {
 		return fmt.Errorf("archive name %q does not match manifest id %q", name, manifest.ID)
 	}
@@ -82,7 +87,12 @@ type Package struct {
 // closed, traversal/symlink/duplicate entries are refused, every entry is
 // size-capped before and during the read, and the module digest is verified
 // against the manifest before the package is returned.
-func ReadPackage(raw []byte) (*Package, error) {
+func ReadPackage(raw []byte) (pkg *Package, err error) {
+	defer func() {
+		if err != nil {
+			err = NewRefusal(err)
+		}
+	}()
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("plugin package: empty archive")
 	}

@@ -86,7 +86,7 @@ func NewGitHubSourceWithTransport(transport http.RoundTripper) *GitHubSource {
 // bytes a decision describes are the bytes committed.
 func (s *GitHubSource) Fetch(ctx context.Context, ref string) (FetchedPlugin, error) {
 	if s == nil || s.client == nil {
-		return FetchedPlugin{}, fmt.Errorf("plugin source client is not configured")
+		return FetchedPlugin{}, NewRefusal(fmt.Errorf("plugin source client is not configured"))
 	}
 	parsed, err := parseGitHubRef(ref)
 	if err != nil {
@@ -139,7 +139,12 @@ type releaseDocument struct {
 	} `json:"assets"`
 }
 
-func parseGitHubRef(raw string) (githubRef, error) {
+func parseGitHubRef(raw string) (ref githubRef, err error) {
+	defer func() {
+		if err != nil {
+			err = NewRefusal(err)
+		}
+	}()
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return githubRef{}, fmt.Errorf("invalid plugin source")
 	}
@@ -173,7 +178,12 @@ func parseGitHubRef(raw string) (githubRef, error) {
 	return githubRef{owner: owner, repo: repo, tag: tag, assetURL: raw}, nil
 }
 
-func parseGitHubShort(raw string) (githubRef, error) {
+func parseGitHubShort(raw string) (ref githubRef, err error) {
+	defer func() {
+		if err != nil {
+			err = NewRefusal(err)
+		}
+	}()
 	rest := strings.TrimPrefix(raw, "github:")
 	at := strings.LastIndexByte(rest, '@')
 	if at <= 0 || at == len(rest)-1 {
@@ -197,7 +207,12 @@ func parseGitHubShort(raw string) (githubRef, error) {
 	return githubRef{owner: owner, repo: repo, tag: target}, nil
 }
 
-func validateGitHubIdentity(owner, repo string) error {
+func validateGitHubIdentity(owner, repo string) (err error) {
+	defer func() {
+		if err != nil {
+			err = NewRefusal(err)
+		}
+	}()
 	if !githubNamePattern.MatchString(owner) || !githubNamePattern.MatchString(repo) {
 		return fmt.Errorf("invalid GitHub owner or repository")
 	}
@@ -208,8 +223,13 @@ func validateGitHubIdentity(owner, repo string) error {
 // grammar owned by version.go: one optional leading v is stripped and the
 // remainder must validate. A non-version tag (a branch name, a date, a second
 // v) is refused, never ordered lexically.
-func releaseTagVersion(tag string) (string, error) {
-	version := strings.TrimPrefix(tag, "v")
+func releaseTagVersion(tag string) (version string, err error) {
+	defer func() {
+		if err != nil {
+			err = NewRefusal(err)
+		}
+	}()
+	version = strings.TrimPrefix(tag, "v")
 	if err := millivolt.ValidateVersion(version); err != nil {
 		return "", fmt.Errorf("plugin release tag is not a semantic version: %w", err)
 	}
@@ -232,7 +252,7 @@ func (s *GitHubSource) fetchRelease(ctx context.Context, owner, repo, tag string
 	// must pass ReadPackage plus the trust signature before installation.
 	var doc releaseDocument
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return githubRelease{}, fmt.Errorf("invalid GitHub release document")
+		return githubRelease{}, NewRefusal(fmt.Errorf("invalid GitHub release document"))
 	}
 	if _, err := releaseTagVersion(doc.TagName); err != nil {
 		return githubRelease{}, err
@@ -250,7 +270,7 @@ func (s *GitHubSource) fetchRelease(ctx context.Context, owner, repo, tag string
 		}
 		return githubRelease{Tag: doc.TagName, AssetURL: ref.assetURL}, nil
 	}
-	return githubRelease{}, fmt.Errorf("GitHub release has no %s asset", PackageArchiveSuffix)
+	return githubRelease{}, NewRefusal(fmt.Errorf("GitHub release has no %s asset", PackageArchiveSuffix))
 }
 
 // fetchBytes reads one initial source URL under an explicit byte cap. The
@@ -260,7 +280,7 @@ func (s *GitHubSource) fetchBytes(ctx context.Context, rawURL string, limit int)
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Scheme != "https" || parsed.User != nil ||
 		parsed.RawQuery != "" || parsed.Fragment != "" || !allowedSourceHosts[parsed.Host] {
-		return nil, fmt.Errorf("plugin source URL is not allowed")
+		return nil, NewRefusal(fmt.Errorf("plugin source URL is not allowed"))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -274,14 +294,22 @@ func (s *GitHubSource) fetchBytes(ctx context.Context, rawURL string, limit int)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("plugin source returned HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("plugin source returned HTTP %d", resp.StatusCode)
+		// A source the operator named can be absent or forbidden, which is a
+		// request refusal. Timeout, rate-limit and upstream fault responses
+		// remain operational errors so the admin boundary answers 500.
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 &&
+			resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+			return nil, NewRefusal(err)
+		}
+		return nil, err
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(raw) > limit {
-		return nil, fmt.Errorf("plugin source exceeds the %d byte cap", limit)
+		return nil, NewRefusal(fmt.Errorf("plugin source exceeds the %d byte cap", limit))
 	}
 	return raw, nil
 }
@@ -292,16 +320,16 @@ func (s *GitHubSource) fetchBytes(ctx context.Context, rawURL string, limit int)
 // confined to the asset CDNs; API and github.com redirects stay query-free.
 func checkSourceRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= sourceMaxRedirects {
-		return fmt.Errorf("too many plugin source redirects")
+		return NewRefusal(fmt.Errorf("too many plugin source redirects"))
 	}
 	if req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Fragment != "" {
-		return fmt.Errorf("plugin source redirect is not allowed")
+		return NewRefusal(fmt.Errorf("plugin source redirect is not allowed"))
 	}
 	if req.URL.RawQuery != "" && !sourceAssetCDNHosts[req.URL.Host] {
-		return fmt.Errorf("plugin source redirect query is not allowed")
+		return NewRefusal(fmt.Errorf("plugin source redirect query is not allowed"))
 	}
 	if !allowedSourceHosts[req.URL.Host] {
-		return fmt.Errorf("plugin source redirect host is not allowed")
+		return NewRefusal(fmt.Errorf("plugin source redirect host is not allowed"))
 	}
 	return nil
 }
@@ -321,7 +349,7 @@ func latestSource(source string) (string, error) {
 // run inside it.
 func InstallSource(ctx context.Context, source, pluginDir, lockPath string, trust *Trust, fetcher SourceFetcher) (InstallReport, error) {
 	if trust == nil || !trust.Configured() {
-		return InstallReport{}, fmt.Errorf("remote plugin installs require plugin_trust_file")
+		return InstallReport{}, NewRefusal(fmt.Errorf("remote plugin installs require plugin_trust_file"))
 	}
 	if fetcher == nil {
 		return InstallReport{}, errPluginSourceUnconfigured
