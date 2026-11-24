@@ -623,12 +623,16 @@ The view has these surfaces:
   loaded), the platform switch from `config.enabled` - never module presence,
   so an enabled platform with zero loaded modules or a pack-only deployment
   reads `enabled`, not `disabled` - the merged rule-pack count, and
-  `restart pending` when the server document's `restart_pending` is set.
+  `restart pending` when the server document's `restart_pending` is set. A
+  non-empty `installs_error` replaces that pending claim with `install state
+  unknown` until a valid document clears it.
 - **Module list.** Each loaded module shows its id, version, module file and
   license, capability chips, failure and denial counts with distinct tones, and
   its latest numeric observations. Every card is a labelled group (`Module <id>`)
   with an h3 heading; staged rows carry the same group and heading treatment.
-  Empty state: "No plugin modules are loaded."
+  A committed-state read failure renders its escaped diagnostic as a persistent
+  alert without hiding loaded modules or counters. Empty state: "No plugin
+  modules are loaded."
 - **Staged installs.** Committed-not-settled installs render as their own rows
   from the document's `installs` entries: a staged load shows the committed
   version with "restart to load", a staged unload shows the running version
@@ -640,7 +644,10 @@ The view has these surfaces:
 - **Boot recoveries.** Any archive healed at boot from its verified previous
   archive, with the recovered version.
 - **Global actions.** "Verify all modules" and "Pin all modules" act on the whole
-  directory and report every module; pin confirms first.
+  directory and report every module; pin confirms first. When committed install
+  state is unknown, every lock-dependent management action, including these
+  global actions and any rendered Update candidate, is disabled with the same
+  accessible reason until a valid document clears the error.
 - **Install and update card.** A multipart `.mvplugin` upload ("Upload a
   .mvplugin package"), a GitHub release source ("Install from a GitHub release
   source", placeholder `github:owner/repo@v1.0.0`), an inbox install ("Install

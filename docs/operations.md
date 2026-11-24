@@ -377,7 +377,10 @@ carry the boot-captured `archive_sha256`. The projection compares that digest
 with the committed install digest as well as the version, because capabilities
 are inside the hashed archive: a same-version reinstall with different bytes
 stays staged until restart. A missing lock document is empty committed state;
-only a real read or parse failure answers `installs_error`.
+only a real read or parse failure answers `installs_error`. The dashboard renders
+that failure as persistent unknown committed state, preserves loaded-module
+truth, and disables every lock-dependent management action with one accessible
+reason until a later valid document clears it.
 
 The bootstrap carries the same document, so the Plugins view shows queue-full
 loss instead of hiding it. A drop is a best-effort observability loss, never

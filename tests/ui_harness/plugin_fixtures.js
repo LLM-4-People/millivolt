@@ -40,6 +40,7 @@ const pluginDocFixture = (over = {}) => ({
     ...(over.config || {}),
   },
   installs: over.installs || [],
+  installs_error: over.installs_error || '',
   restart_pending: over.restart_pending === true,
   delivery: { queue_capacity: 256, dropped: 0, ...(over.delivery || {}) },
 });

@@ -218,6 +218,11 @@ function plugRollbackCopy(install) {
   return PLUG_ROLLBACK_COPY[install && install.rollback_direction] || PLUG_ROLLBACK_COPY.rollback;
 }
 
+function plugInstallError() {
+  const value = pluginDoc && pluginDoc.installs_error;
+  return typeof value === 'string' && value.trim() ? value : '';
+}
+
 function renderPluginSummary() {
   const st = pluginDoc.status || {};
   const cfg = pluginDoc.config || {};
@@ -233,7 +238,10 @@ function renderPluginSummary() {
   if (packs.length) parts.push(countPhrase(packs.length, 'rule pack'));
   // The pending marker is the server's restart_pending fact, never the
   // session notice: it survives a reload and clears when the restart lands.
-  if (pluginDoc.restart_pending === true) parts.push('restart pending');
+  // An unreadable lock makes pending state unknown, so neither a settled
+  // summary nor a confident no-pending summary is rendered.
+  if (plugInstallError()) parts.push('install state unknown');
+  else if (pluginDoc.restart_pending === true) parts.push('restart pending');
   const sum = $('plugin-summary');
   if (sum) setText(sum, parts.join(' · '));
   const note = $('plugin-note');
@@ -334,12 +342,16 @@ function renderPluginModules() {
   _pluginModulesDirty = false;
   const st = pluginDoc.status || {};
   const modules = Array.isArray(st.modules) ? st.modules : [];
-  const installs = Array.isArray(pluginDoc.installs) ? pluginDoc.installs : [];
+  const installError = plugInstallError();
+  const installs = !installError && Array.isArray(pluginDoc.installs) ? pluginDoc.installs : [];
   const staged = installs.filter(i => i && (i.staged === 'load' || i.staged === 'unload'));
+  const errorHTML = installError
+    ? `<p class="plug-empty plug-bad" role="alert">Committed install state is unknown: ${escapeHtml(installError)}</p>`
+    : '';
   const list = (modules.length ? modules.map(plugModuleHTML).join('')
     : '<p class="plug-empty">No plugin modules are loaded.</p>') +
     staged.map(plugStagedInstallHTML).join('');
-  box.innerHTML = list + plugDeliveryHTML(pluginDoc.delivery) + plugRecoveriesHTML(st.recoveries);
+  box.innerHTML = errorHTML + list + plugDeliveryHTML(pluginDoc.delivery) + plugRecoveriesHTML(st.recoveries);
 }
 
 // plugToolHTML renders one declared tool: name, capability and description.
@@ -568,6 +580,9 @@ function pluginRestoreFocus(token) {
 // content state (inbox contents, installed ids, signatures, network) remain
 // honest server refusals the document cannot carry.
 function plugControlGate(action, cfg, module, install) {
+  if (plugInstallError()) {
+    return { unavailable: true, reason: 'unavailable: committed install state is unknown' };
+  }
   const missing = [];
   let stateReason = '';
   const storage = () => {
