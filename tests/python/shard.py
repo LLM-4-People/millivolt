@@ -10,6 +10,7 @@ from tests import go, race_scope, shard
 
 MODULE = "github.com/LLM-4-People/millivolt"
 PROXY = MODULE + "/internal/proxy"
+PLUGINS = MODULE + "/internal/plugins"
 STORAGE = MODULE + "/internal/storage"
 ROOT_PACKAGE = MODULE
 GO_TESTS = Path("tests/_go")
@@ -143,6 +144,23 @@ class RaceScopeTests(unittest.TestCase):
         tasks = shard.tasks_for_package(ROOT_PACKAGE, names)
         self.assertEqual(len(tasks), 1)
         self.assertFalse(tasks[0].race)
+
+    def test_plugin_dir_cross_process_claim_runs_in_race_shard(self):
+        source = (shard.ROOT / "tests/_go/internal/plugins/claim.go").read_text(
+            encoding="utf-8")
+        names = re.findall(r"^func (Test[A-Za-z0-9_]+)\(", source, re.MULTILINE)
+        claim = "TestPluginDirSingleWriterAcrossProcesses"
+        self.assertIn(claim, names)
+        race, plain = race_scope.select(PLUGINS, names)
+        self.assertIn(claim, race)
+        self.assertNotIn(claim, plain)
+        tasks = shard.tasks_for_package(PLUGINS, names)
+        assigned = [name for task in tasks for name in task.names]
+        self.assertEqual(sorted(assigned), sorted(names))
+        self.assertEqual(len(assigned), len(set(assigned)))
+        claim_tasks = [task for task in tasks if claim in task.names]
+        self.assertEqual(len(claim_tasks), 1)
+        self.assertTrue(claim_tasks[0].race)
 
     def test_cmd_proxy_transport_and_watcher_tests_are_race_selected(self):
         names = [

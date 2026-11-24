@@ -211,12 +211,16 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # Close-versus-publish choreography exercise those primitives; manifest,
     # trust and status tables are single-goroutine and run plain, as do the
     # fetch-boundary tables except the log-capture regression named below.
-    # The plugin_dir claim registry shares mutationMu and the cross-process
-    # contention/idempotency/crash-release proofs run in this pass.
+    # The plugin_dir claim registry shares mutationMu; the cross-process
+    # single-writer, in-process idempotency and kernel-release proofs all run
+    # in this pass.
     f"{MODULE}/internal/plugins": (
         "*Concurrent*",
         "*Serializ*",
         "*Claim*",
+        # The cross-process proof has its own name instead of ClaimDir, but
+        # exercises the same claim registry from independent test binaries.
+        "TestPluginDirSingleWriterAcrossProcesses",
         # The transport-error regression captures the global logger while a
         # TLS fixture server's connection goroutine logs the handshake
         # refusal through it; the capture sink must stay synchronized, and
