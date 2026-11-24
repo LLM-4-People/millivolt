@@ -208,21 +208,39 @@ func TestRuntimeConcurrentPublishRecord(t *testing.T) {
 // against in-flight guest calls through the same per-instance lock: a
 // publisher running beside Close neither races nor panics.
 func TestRuntimeCloseSerializesWithPublish(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	server, _, client := fetchTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		enteredOnce.Do(func() { close(entered) })
+		<-release
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	t.Cleanup(releaseFn)
+	oldTransport := pluginHTTPClient.Transport
+	pluginHTTPClient.Transport = client.Transport
+	t.Cleanup(func() { pluginHTTPClient.Transport = oldTransport })
+
+	doc := []byte(fmt.Sprintf(`{"url":%q}`, server.URL+"/handle"))
+	guest := fixtureModuleWith([]string{"mv_http_fetch_request"},
+		handleBody(callImport(0, 256, len(doc))),
+		[]dataChunk{{Offset: 256, Bytes: doc}})
 	dir := t.TempDir()
-	writePlugin(t, dir, "fixture", fixtureModule(), []string{"declare_ui_panel"})
+	writePlugin(t, dir, "fixture", guest, []string{"http:fetch"})
 	r, err := NewRuntime(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.SetHTTPAllowHosts([]string{strings.TrimPrefix(server.URL, "https://")})
 	if err := r.LoadDir(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
 
 	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
+	publishDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer close(publishDone)
 		for {
 			select {
 			case <-stop:
@@ -232,13 +250,31 @@ func TestRuntimeCloseSerializesWithPublish(t *testing.T) {
 			}
 		}
 	}()
-	// Let the publisher enter guest calls, then shut down beside it.
-	time.Sleep(5 * time.Millisecond)
-	if err := r.Close(context.Background()); err != nil {
-		t.Fatalf("Close beside in-flight publishes: %v", err)
+	// The guest's handle blocks in a real host fetch. Entry at that barrier
+	// proves Close is racing an in-flight call instead of relying on a sleep.
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("publisher never entered the guest handle barrier")
+	}
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- r.Close(context.Background()) }()
+	select {
+	case err := <-closeDone:
+		t.Fatalf("Close returned before the in-flight guest call was released: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	releaseFn()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close beside in-flight publishes: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not finish after the guest call was released")
 	}
 	close(stop)
-	wg.Wait()
+	<-publishDone
 }
 
 // TestRuntimeCloseFenceSerializesTwoInstancePublish is the M2 regression: with

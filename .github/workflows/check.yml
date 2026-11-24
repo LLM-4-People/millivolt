@@ -117,9 +117,10 @@ env:
     cmd/proxy/** internal/** scripts/licenses/**
   # The embedded documentation index is generated content, not application
   # code. A docs-only edit must not force a release just because it refreshes
-  # the index; the next application release carries the new text. Every other
-  # internal path remains release-bearing.
-  RELEASE_EXEMPT_PATTERNS: internal/docs/docs.json
+  # the index; the next application release carries the new text. The shared
+  # WASM fixture builder is test-only and may never have a production importer.
+  # Every other internal path remains release-bearing.
+  RELEASE_EXEMPT_PATTERNS: internal/docs/docs.json internal/plugins/wasmfixture/**
 
 concurrency:
   group: checks-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

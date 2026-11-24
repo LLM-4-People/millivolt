@@ -10,11 +10,40 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeSource struct {
 	fetched FetchedPlugin
 	err     error
+}
+
+type barrierSource struct {
+	fetched   FetchedPlugin
+	err       error
+	entered   chan<- struct{}
+	release   <-chan struct{}
+	proceeded chan<- struct{}
+}
+
+func (s barrierSource) Fetch(context.Context, string) (FetchedPlugin, error) {
+	s.entered <- struct{}{}
+	<-s.release
+	if s.proceeded != nil {
+		s.proceeded <- struct{}{}
+	}
+	return s.fetched, s.err
+}
+
+func waitForBarrier(t *testing.T, entered <-chan struct{}, count int, label string) {
+	t.Helper()
+	for i := 0; i < count; i++ {
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s barrier reached only %d/%d contenders", label, i, count)
+		}
+	}
 }
 
 func (f fakeSource) Fetch(context.Context, string) (FetchedPlugin, error) {
@@ -861,14 +890,23 @@ func TestConcurrentSameIDUpdates(t *testing.T) {
 
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	start := make(chan struct{})
+	source := barrierSource{fetched: next, entered: entered, release: release}
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next})
+			<-start
+			_, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, source)
 			results <- err
 		}()
 	}
+	close(start)
+	// Both updates must finish the pre-fence fetch before either can commit.
+	waitForBarrier(t, entered, 2, "same-id update fetch")
+	close(release)
 	wg.Wait()
 	close(results)
 	successes := 0
@@ -912,17 +950,41 @@ func TestConcurrentUpdateAndPinSerialize(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
+	started := make(chan struct{}, 2)
+	entered := make(chan struct{}, 1)
+	proceeded := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce, unlockOnce sync.Once
+	unlockFence := func() { unlockOnce.Do(mutationMu.Unlock) }
+	releaseFetch := func() { releaseOnce.Do(func() { close(release) }) }
+	mutationMu.Lock()
+	t.Cleanup(func() {
+		releaseFetch()
+		unlockFence()
+	})
+	source := barrierSource{fetched: next, entered: entered, release: release, proceeded: proceeded}
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, fakeSource{fetched: next})
+		started <- struct{}{}
+		_, err := Update(context.Background(), UpdateRequest{ID: "fixture"}, dir, lockPath, trust, source)
 		errs <- err
 	}()
 	go func() {
 		defer wg.Done()
+		started <- struct{}{}
 		_, err := r.Pin(dir, lockPath)
 		errs <- err
 	}()
+	waitForBarrier(t, started, 2, "update/pin start")
+	waitForBarrier(t, entered, 1, "update pre-fence fetch")
+	// Keep the fence held while the pin is started and the update is released
+	// from its fetch. Both contenders are arranged before the fence opens; the
+	// assertion is serialization and state coherence, not parallel execution
+	// inside the critical section.
+	releaseFetch()
+	waitForBarrier(t, proceeded, 1, "update fence approach")
+	unlockFence()
 	wg.Wait()
 	close(errs)
 	for err := range errs {
@@ -970,20 +1032,44 @@ func TestConcurrentRollbackAndUpdateSerialize(t *testing.T) {
 	newer := fetchedArchive(t, "fixture", "0.3.0", key)
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
+	started := make(chan struct{}, 2)
+	entered := make(chan struct{}, 1)
+	proceeded := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce, unlockOnce sync.Once
+	unlockFence := func() { unlockOnce.Do(mutationMu.Unlock) }
+	releaseFetch := func() { releaseOnce.Do(func() { close(release) }) }
+	mutationMu.Lock()
+	t.Cleanup(func() {
+		releaseFetch()
+		unlockFence()
+	})
+	source := barrierSource{fetched: newer, entered: entered, release: release, proceeded: proceeded}
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
+		started <- struct{}{}
 		_, err := Rollback(dir, lockPath, "fixture", trust)
 		errs <- err
 	}()
 	go func() {
 		defer wg.Done()
+		started <- struct{}{}
 		// The update may legitimately refuse when rollback committed first
 		// and the fetched version is no longer newer than the rolled-from
 		// state; both outcomes keep the document coherent.
-		_, err := Update(context.Background(), UpdateRequest{ID: "fixture", AllowDowngrade: true}, dir, lockPath, trust, fakeSource{fetched: newer})
+		_, err := Update(context.Background(), UpdateRequest{ID: "fixture", AllowDowngrade: true}, dir, lockPath, trust, source)
 		errs <- err
 	}()
+	waitForBarrier(t, started, 2, "rollback/update start")
+	waitForBarrier(t, entered, 1, "update pre-fence fetch")
+	// Rollback has no pre-fence seam. Hold the mutation fence while starting it
+	// and releasing the update's fetch so both operations are arranged before
+	// contention. This proves the serialized result, not simultaneous execution
+	// inside the critical section.
+	releaseFetch()
+	waitForBarrier(t, proceeded, 1, "update fence approach")
+	unlockFence()
 	wg.Wait()
 	close(errs)
 	for err := range errs {
