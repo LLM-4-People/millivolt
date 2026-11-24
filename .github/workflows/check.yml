@@ -763,6 +763,72 @@ jobs:
             exit 1
           fi
 
+          # One logical validator is shared with the open-promotion proof below.
+          # GitHub steps do not share shell state, so both trusted workflow
+          # copies stay inline and the workflow suite pins them byte-identical.
+          validate_ungated_history() {
+            local cursor="$HEAD_SHA" commit parent tree parent_tree file_count files non_docs path
+            while [ "$cursor" != "$gated" ]; do
+              commit="$(gh api "repos/$REPO/commits/$cursor")"
+              parent="$(printf '%s' "$commit" | jq -r '.parents[0].sha // ""')"
+              tree="$(printf '%s' "$commit" | jq -r '.commit.tree.sha // ""')"
+              if [ -z "$parent" ]; then
+                echo "::error::The reviewed history at $cursor has no first parent before the gated ancestor $gated, so no required check can be trusted."
+                exit 1
+              fi
+              parent_tree="$(gh api "repos/$REPO/commits/$parent" --jq '.commit.tree.sha // ""')"
+              if [ -z "$tree" ] || [ -z "$parent_tree" ]; then
+                echo "::error::The reviewed commit $cursor has no tree identity against $parent, so its delta cannot be classified."
+                exit 1
+              fi
+              if [ "$tree" = "$parent_tree" ]; then
+                echo "The reviewed commit $cursor has the same tree as $parent; inheriting its gate."
+                cursor="$parent"
+                continue
+              fi
+              file_count="$(printf '%s' "$commit" | jq -r '(.files // []) | if type == "array" then length else -1 end')"
+              case "$file_count" in
+                ''|*[!0-9]*)
+                  echo "::error::The reviewed commit $cursor reports an invalid changed-file count, so its delta cannot be classified."
+                  exit 1
+                  ;;
+              esac
+              if [ "$file_count" -ge 300 ]; then
+                echo "::error::The reviewed commit $cursor has no gate and its file list is truncated, so its delta cannot be classified; it needs its own full gate."
+                exit 1
+              fi
+              if ! printf '%s' "$commit" | jq -e '
+                (.files // []) | all(.[];
+                  ((.filename | type) == "string" and .filename != "") and
+                  ((.status | type) == "string" and .status != "") and
+                  (.status != "renamed" or
+                    ((.previous_filename | type) == "string" and .previous_filename != ""))
+                )' >/dev/null; then
+                echo "::error::The reviewed commit $cursor reports an invalid file list or a renamed file without a valid previous path, so its delta cannot be classified."
+                exit 1
+              fi
+              files="$(printf '%s' "$commit" | jq -r '(.files // [])[] | .filename, (.previous_filename // empty)')"
+              if [ -z "$files" ]; then
+                echo "::error::The reviewed commit $cursor has no gate, differs from its first parent, and reports no changed file; its delta cannot be classified."
+                exit 1
+              fi
+              non_docs=""
+              while IFS= read -r path; do
+                [ -n "$path" ] || continue
+                if ! is_docs_path "$path"; then
+                  non_docs="${non_docs}${path}"$'\n'
+                fi
+              done <<< "$files"
+              if [ -n "$non_docs" ]; then
+                echo "::error::The reviewed commit $cursor has no canonical check.yml testing gate run and changes code, so it needs its own full gate:"
+                printf '%s' "$non_docs"
+                exit 1
+              fi
+              echo "The reviewed commit $cursor changes only docs/site paths; inheriting the gate of $parent."
+              cursor="$parent"
+            done
+          }
+
           # Validate every first-parent commit after the selected gate. An
           # endpoint diff is insufficient: transient code that was later
           # reverted would disappear from it. Empty commits inherit by tree
@@ -770,64 +836,7 @@ jobs:
           # sides of any rename and carry a complete file list. A merge that
           # introduces code on its second parent has a different tree and is
           # classified by its commit delta, never mistaken for an empty merge.
-          cursor="$HEAD_SHA"
-          while [ "$cursor" != "$gated" ]; do
-            commit="$(gh api "repos/$REPO/commits/$cursor")"
-            parent="$(printf '%s' "$commit" | jq -r '.parents[0].sha // ""')"
-            tree="$(printf '%s' "$commit" | jq -r '.commit.tree.sha // ""')"
-            if [ -z "$parent" ]; then
-              echo "::error::The reviewed history at $cursor has no first parent before the gated ancestor $gated, so no required check can be trusted."
-              exit 1
-            fi
-            parent_tree="$(gh api "repos/$REPO/commits/$parent" --jq '.commit.tree.sha // ""')"
-            if [ -z "$tree" ] || [ -z "$parent_tree" ]; then
-              echo "::error::The reviewed commit $cursor has no tree identity against $parent, so its delta cannot be classified."
-              exit 1
-            fi
-            if [ "$tree" = "$parent_tree" ]; then
-              echo "The reviewed commit $cursor has the same tree as $parent; inheriting its gate."
-              cursor="$parent"
-              continue
-            fi
-            file_count="$(printf '%s' "$commit" | jq -r '(.files // []) | length')"
-            case "$file_count" in
-              ''|*[!0-9]*)
-                echo "::error::The reviewed commit $cursor reports an invalid changed-file count, so its delta cannot be classified."
-                exit 1
-                ;;
-            esac
-            if [ "$file_count" -ge 300 ]; then
-              echo "::error::The reviewed commit $cursor has no gate and its file list is truncated, so its delta cannot be classified; it needs its own full gate."
-              exit 1
-            fi
-            if ! printf '%s' "$commit" | jq -e '
-              (.files // []) | all(.[];
-                .status != "renamed" or
-                ((.previous_filename | type) == "string" and .previous_filename != "")
-              )' >/dev/null; then
-              echo "::error::The reviewed commit $cursor reports an invalid file list or a renamed file without a valid previous path, so its delta cannot be classified."
-              exit 1
-            fi
-            files="$(printf '%s' "$commit" | jq -r '(.files // [])[] | .filename, (.previous_filename // empty)')"
-            if [ -z "$files" ]; then
-              echo "::error::The reviewed commit $cursor has no gate, differs from its first parent, and reports no changed file; its delta cannot be classified."
-              exit 1
-            fi
-            non_docs=""
-            while IFS= read -r path; do
-              [ -n "$path" ] || continue
-              if ! is_docs_path "$path"; then
-                non_docs="${non_docs}${path}"$'\n'
-              fi
-            done <<< "$files"
-            if [ -n "$non_docs" ]; then
-              echo "::error::The reviewed commit $cursor has no canonical check.yml testing gate run and changes code, so it needs its own full gate:"
-              printf '%s' "$non_docs"
-              exit 1
-            fi
-            echo "The reviewed commit $cursor changes only docs/site paths; inheriting the gate of $parent."
-            cursor="$parent"
-          done
+          validate_ungated_history
           echo "The reviewed head $HEAD_SHA is covered by the canonical testing gate run at $gated."
           latest_required="$(gh api --paginate --slurp \
             "repos/$REPO/commits/$gated/check-runs?filter=all&per_page=100" |
@@ -1007,6 +1016,72 @@ jobs:
             done
             return 1
           }
+          # One logical validator is shared with the merged-promotion proof
+          # above. GitHub steps do not share shell state, so both trusted
+          # workflow copies stay inline and the workflow suite pins them
+          # byte-identical.
+          validate_ungated_history() {
+            local cursor="$HEAD_SHA" commit parent tree parent_tree file_count files non_docs path
+            while [ "$cursor" != "$gated" ]; do
+              commit="$(gh api "repos/$REPO/commits/$cursor")"
+              parent="$(printf '%s' "$commit" | jq -r '.parents[0].sha // ""')"
+              tree="$(printf '%s' "$commit" | jq -r '.commit.tree.sha // ""')"
+              if [ -z "$parent" ]; then
+                echo "::error::The reviewed history at $cursor has no first parent before the gated ancestor $gated, so no required check can be trusted."
+                exit 1
+              fi
+              parent_tree="$(gh api "repos/$REPO/commits/$parent" --jq '.commit.tree.sha // ""')"
+              if [ -z "$tree" ] || [ -z "$parent_tree" ]; then
+                echo "::error::The reviewed commit $cursor has no tree identity against $parent, so its delta cannot be classified."
+                exit 1
+              fi
+              if [ "$tree" = "$parent_tree" ]; then
+                echo "The reviewed commit $cursor has the same tree as $parent; inheriting its gate."
+                cursor="$parent"
+                continue
+              fi
+              file_count="$(printf '%s' "$commit" | jq -r '(.files // []) | if type == "array" then length else -1 end')"
+              case "$file_count" in
+                ''|*[!0-9]*)
+                  echo "::error::The reviewed commit $cursor reports an invalid changed-file count, so its delta cannot be classified."
+                  exit 1
+                  ;;
+              esac
+              if [ "$file_count" -ge 300 ]; then
+                echo "::error::The reviewed commit $cursor has no gate and its file list is truncated, so its delta cannot be classified; it needs its own full gate."
+                exit 1
+              fi
+              if ! printf '%s' "$commit" | jq -e '
+                (.files // []) | all(.[];
+                  ((.filename | type) == "string" and .filename != "") and
+                  ((.status | type) == "string" and .status != "") and
+                  (.status != "renamed" or
+                    ((.previous_filename | type) == "string" and .previous_filename != ""))
+                )' >/dev/null; then
+                echo "::error::The reviewed commit $cursor reports an invalid file list or a renamed file without a valid previous path, so its delta cannot be classified."
+                exit 1
+              fi
+              files="$(printf '%s' "$commit" | jq -r '(.files // [])[] | .filename, (.previous_filename // empty)')"
+              if [ -z "$files" ]; then
+                echo "::error::The reviewed commit $cursor has no gate, differs from its first parent, and reports no changed file; its delta cannot be classified."
+                exit 1
+              fi
+              non_docs=""
+              while IFS= read -r path; do
+                [ -n "$path" ] || continue
+                if ! is_docs_path "$path"; then
+                  non_docs="${non_docs}${path}"$'\n'
+                fi
+              done <<< "$files"
+              if [ -n "$non_docs" ]; then
+                echo "::error::The reviewed commit $cursor has no canonical check.yml testing gate run and changes code, so it needs its own full gate:"
+                printf '%s' "$non_docs"
+                exit 1
+              fi
+              echo "The reviewed commit $cursor changes only docs/site paths; inheriting the gate of $parent."
+              cursor="$parent"
+            done
+          }
           fetch_workflow_runs() {
             gh api --paginate --slurp "repos/$REPO/actions/runs?$1&per_page=100" |
               jq '{workflow_runs: [.[].workflow_runs[]]}'
@@ -1115,18 +1190,20 @@ jobs:
           # docs-only commit pushed to testing does not trigger check.yml, so
           # reuse the closest canonical gated testing ancestor. The run list is
           # paginated, so the proof is not bounded by a commit count. "Closest"
-          # is the ancestor with the smallest `git rev-list --count
-          # "$candidate..$HEAD_SHA"` distance, never the most recently created
-          # run: a re-run of an older commit must not outrank a commit that is
-          # nearer the head. Duplicate runs for one commit keep the newest
-          # created run; an equal distance keeps the first in that order.
-          # After selecting the commit, its own suite must have passed. If it
-          # did not, the proof fails closed rather than reaching further back
-          # past an ungated or failed code commit. Every path between that
-          # gated commit and this head must be docs/site-only. --no-renames
-          # keeps both sides of a rename, matching the promotion
-          # classification.
+          # is the ancestor with the smallest first-parent distance, never the
+          # most recently created run: a re-run of an older commit must not
+          # outrank a commit that is nearer the head. Duplicate runs for one
+          # commit keep the newest created run; an equal distance keeps the
+          # first in that order. Restricting ancestry to the head's first-parent
+          # chain prevents a run reachable only through a merge's second parent
+          # from gating the reviewed delta. After selecting the commit, its own
+          # suite must have passed and every following first-parent commit must
+          # be proven docs/site-only by the shared per-commit validator.
           echo "No canonical testing gate run exists for $HEAD_SHA; checking the closest gated testing ancestor."
+          if ! head_first_parent="$(git rev-parse --verify "${HEAD_SHA}^1" 2>/dev/null)"; then
+            echo "::error::The reviewed commit $HEAD_SHA has no first parent, so no canonical testing gate can be trusted."
+            exit 1
+          fi
           runs="$(fetch_workflow_runs "branch=testing")"
           gated=""
           gated_suite=""
@@ -1136,10 +1213,11 @@ jobs:
           while IFS=$'\t' read -r candidate suite candidate_status candidate_conclusion; do
             [ -n "$candidate" ] || continue
             [ "$candidate" != "$HEAD_SHA" ] || continue
-            if ! git merge-base --is-ancestor "$candidate" "$HEAD_SHA"; then
+            if [ "$candidate" != "$HEAD_SHA" ] &&
+               ! git merge-base --is-ancestor "$candidate" "$head_first_parent"; then
               continue
             fi
-            distance="$(git rev-list --count "$candidate..$HEAD_SHA")"
+            distance="$(git rev-list --count --first-parent "$candidate..$HEAD_SHA")"
             case "$distance" in
               ''|*[!0-9]*)
                 echo "::error::Cannot measure the distance from $candidate to $HEAD_SHA."
@@ -1156,7 +1234,7 @@ jobs:
             gated_distance="$distance"
           done < <(canonical_runs "$runs" | jq -r '[.head_sha, (.check_suite_id // 0), .status, (.conclusion // "")] | @tsv')
           if [ -z "$gated" ]; then
-            echo "::error::No canonical testing gate run on testing is a gated ancestor of $HEAD_SHA."
+            echo "::error::No canonical testing gate run on testing is a gated first-parent ancestor of $HEAD_SHA."
             exit 1
           fi
           if [ "$gated_status" != "completed" ]; then
@@ -1183,19 +1261,7 @@ jobs:
               exit 1
               ;;
           esac
-          changed="$(git -c core.quotePath=false diff --name-only --no-renames "$gated" "$HEAD_SHA")"
-          non_docs=""
-          while IFS= read -r path; do
-            [ -n "$path" ] || continue
-            if ! is_docs_path "$path"; then
-              non_docs="${non_docs}${path}"$'\n'
-            fi
-          done <<< "$changed"
-          if [ -n "$non_docs" ]; then
-            echo "::error::$HEAD_SHA changes non-docs paths after the gated commit $gated, so it needs its own full gate."
-            printf '%s' "$non_docs"
-            exit 1
-          fi
+          validate_ungated_history
           echo "The latest canonical testing gate succeeded for $gated; only docs paths changed through $HEAD_SHA."
           exit 0
       - name: Set up Python for docs-only validation

@@ -65,6 +65,18 @@ def run_record(sha: str, suite: int = 1, status: str = "completed",
     }
 
 
+def commit_document(tree: str, parent: str | None, files: list,
+                    second_parent: str | None = None) -> dict:
+    """Model one GitHub commit response, including both parents and files."""
+    parents = [{"sha": parent}] if parent else []
+    if second_parent:
+        parents.append({"sha": second_parent})
+    entries = [file if isinstance(file, dict) else {"filename": file, "status": "modified"}
+               for file in files]
+    return {"commit": {"tree": {"sha": tree}}, "parents": parents,
+            "files": entries}
+
+
 def suite_outcome_errors(run: str) -> list[str]:
     """Exercise the canonical suite classifier over synthetic check runs.
 
@@ -283,14 +295,7 @@ gh() {
     head = "headsha"
     gate = "gate"
 
-    def commit(tree, parent, files, second_parent=None):
-        parents = [{"sha": parent}] if parent else []
-        if second_parent:
-            parents.append({"sha": second_parent})
-        entries = [file if isinstance(file, dict) else {"filename": file}
-                   for file in files]
-        return {"commit": {"tree": {"sha": tree}}, "parents": parents,
-                "files": entries}
+    commit = commit_document
 
     docs_chain = {head: commit("tree-head", "h24", ["README.md"])}
     for index in range(1, 25):
@@ -551,8 +556,11 @@ def full_gate_behavior_errors(run: str) -> list[str]:
     suite, a forged workflow, a pull-request run, a wrong branch, an exact
     pending or incomplete run, a failed run, a docs-only gated ancestor, a code
     delta, a non-ancestor gated run, an incomplete fallback suite, no run at
-    all, and a run list split past one page. The harness never injects `set -e`
-    or the inline classifier: a missing guard must fail the proof.
+    all, and a run list split past one page. First-parent histories additionally
+    cover reverted transient code, second-parent code and gate topology,
+    docs-only chains, empty commits, truncated lists and malformed renames. The
+    harness never injects `set -e` or the inline classifier: a missing guard must
+    fail the proof.
     """
     required = missing_commands(run, ("set -euo pipefail",))
     if required:
@@ -564,19 +572,26 @@ def full_gate_behavior_errors(run: str) -> list[str]:
     fake_commands = r"""git() {
   if [ "$1" = "-c" ]; then shift 2; fi
   case "$1" in
+    rev-parse)
+      if [ "$2" = "--verify" ]; then cat "$FIXTURES/head-parent"; else echo base; fi
+      ;;
     merge-base)
       if [ "$2" = "--is-ancestor" ]; then
-        grep -qxF "$3 $4" "$FIXTURES/ancestors"
+        ancestry="$FIXTURES/ancestors"
+        if [ "$4" = "$(cat "$FIXTURES/head-parent")" ]; then
+          ancestry="$FIXTURES/first-parent-ancestors"
+        fi
+        grep -qxF "$3 $4" "$ancestry"
         return $?
       fi
       echo base
       return 0
       ;;
     rev-list)
-      # The proof asks for `--count <candidate>..<head>` only. A missing
-      # distance fixture defaults to one so a scenario with one ancestor does
-      # not need to restate it.
-      range="${3:-${2:-}}"
+      local range=""
+      for arg in "$@"; do
+        if [[ "$arg" == *..* ]]; then range="$arg"; fi
+      done
       candidate="${range%%..*}"
       if [ -f "$FIXTURES/distance-$candidate" ]; then
         cat "$FIXTURES/distance-$candidate"
@@ -595,8 +610,14 @@ def full_gate_behavior_errors(run: str) -> list[str]:
   esac
 }
 gh() {
-  local url="" countfile count
-  for arg in "$@"; do url="$arg"; done
+  local url="" countfile count jq_expr=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --jq) shift; jq_expr="$1" ;;
+      *) url="$1" ;;
+    esac
+    shift
+  done
   case "$url" in
     */actions/runs\?head_sha=*)
       sha="${url#*head_sha=}"
@@ -627,6 +648,15 @@ gh() {
         cat "$FIXTURES/checks-$sha-$count.json"
       else
         cat "$FIXTURES/checks-$sha.json"
+      fi
+      ;;
+    */commits/*)
+      sha="${url#*/commits/}"
+      sha="${sha%%/*}"
+      if [ "$jq_expr" = '.commit.tree.sha // ""' ]; then
+        jq -r '.commit.tree.sha // ""' "$FIXTURES/commit-$sha.json"
+      else
+        cat "$FIXTURES/commit-$sha.json"
       fi
       ;;
     *) return 1 ;;
@@ -770,6 +800,130 @@ sleep() { :; }
             "needle": "only docs paths changed",
         },
         {
+            "label": "transient code reverted before docs head",
+            "runs": [],
+            "branch_runs": [run_record("oldersha")],
+            "checks": {"oldersha": gate},
+            "ancestors": [("oldersha", "revert"), ("revert", head), ("oldersha", head)],
+            "first_parent_ancestors": [("oldersha", "oldersha"),
+                                       ("oldersha", "revert"), ("revert", "revert")],
+            "head_parent": "revert",
+            "commits": {
+                "code": commit_document("tree-code", "oldersha", ["internal/web/main.go"]),
+                "revert": commit_document("tree-revert", "code", ["internal/web/main.go"]),
+                head: commit_document("tree-head", "revert", ["README.md"]),
+            },
+            "delta": ["README.md"],
+            "code": 1,
+            "needle": "internal/web/main.go",
+        },
+        {
+            "label": "gated candidate reachable only through second parent",
+            "runs": [],
+            "branch_runs": [run_record("side")],
+            "checks": {"side": gate},
+            "ancestors": [("side", head)],
+            "first_parent_ancestors": [("oldersha", "oldersha")],
+            "head_parent": "oldersha",
+            "commits": {
+                head: commit_document("tree-head", "oldersha", ["README.md"], "side"),
+            },
+            "delta": ["README.md"],
+            "code": 1,
+            "needle": "first-parent ancestor",
+        },
+        {
+            "label": "docs-only first-parent chain",
+            "runs": [],
+            "branch_runs": [run_record("oldersha")],
+            "checks": {"oldersha": gate},
+            "ancestors": [("oldersha", "docs2"), ("docs2", head), ("oldersha", head)],
+            "first_parent_ancestors": [("oldersha", "oldersha"),
+                                       ("oldersha", "docs1"), ("docs1", "docs1"),
+                                       ("oldersha", "docs2"), ("docs1", "docs2"), ("docs2", "docs2")],
+            "head_parent": "docs2",
+            "commits": {
+                "docs1": commit_document("tree-docs1", "oldersha", ["README.md"]),
+                "docs2": commit_document("tree-docs2", "docs1", ["docs/operations.md"]),
+                head: commit_document("tree-head", "docs2", ["site-src/assets/site.css"]),
+            },
+            "delta": ["README.md", "docs/operations.md", "site-src/assets/site.css"],
+            "code": 0,
+            "needle": "only docs paths changed",
+        },
+        {
+            "label": "code introduced on a merge second parent",
+            "runs": [],
+            "branch_runs": [run_record("oldersha")],
+            "checks": {"oldersha": gate},
+            "ancestors": [("oldersha", head)],
+            "first_parent_ancestors": [("oldersha", "oldersha")],
+            "head_parent": "oldersha",
+            "commits": {
+                head: commit_document("tree-head", "oldersha", ["internal/web/main.go"], "side"),
+            },
+            "delta": ["README.md"],
+            "code": 1,
+            "needle": "internal/web/main.go",
+        },
+        {
+            "label": "empty first-parent commit inherits by tree identity",
+            "runs": [],
+            "branch_runs": [run_record("oldersha")],
+            "checks": {"oldersha": gate},
+            "ancestors": [("oldersha", head)],
+            "first_parent_ancestors": [("oldersha", "oldersha")],
+            "head_parent": "oldersha",
+            "commits": {
+                head: commit_document("tree-oldersha", "oldersha", []),
+            },
+            "delta": [],
+            "code": 0,
+            "needle": "same tree",
+        },
+        {
+            "label": "truncated first-parent commit file list",
+            "runs": [],
+            "branch_runs": [run_record("oldersha")],
+            "checks": {"oldersha": gate},
+            "ancestors": [("oldersha", head)],
+            "first_parent_ancestors": [("oldersha", "oldersha")],
+            "head_parent": "oldersha",
+            "commits": {
+                head: commit_document("tree-head", "oldersha", [f"docs/{i}.md" for i in range(300)]),
+            },
+            "delta": ["README.md"],
+            "code": 1,
+            "needle": "truncated",
+        },
+        {
+            "label": "malformed first-parent rename list",
+            "runs": [],
+            "branch_runs": [run_record("oldersha")],
+            "checks": {"oldersha": gate},
+            "ancestors": [("oldersha", head)],
+            "first_parent_ancestors": [("oldersha", "oldersha")],
+            "head_parent": "oldersha",
+            "commits": {
+                head: commit_document("tree-head", "oldersha", [
+                    {"filename": "docs/renamed.md", "status": "renamed"},
+                ]),
+            },
+            "delta": ["docs/renamed.md"],
+            "code": 1,
+            "needle": "valid previous path",
+        },
+        {
+            "label": "genuinely gated exact head",
+            "runs": [run_record(head)],
+            "branch_runs": [run_record(head)],
+            "checks": {head: gate},
+            "ancestors": [],
+            "delta": [],
+            "code": 0,
+            "needle": "canonical testing gate run",
+        },
+        {
             # The older commit's run was created later (a re-run). Selection
             # must follow commit distance, not run creation time, so the
             # nearer failed commit still gates and the proof fails closed.
@@ -782,6 +936,8 @@ sleep() { :; }
             ],
             "checks": {"oldersha": gate, "newersha": gate},
             "ancestors": [("oldersha", head), ("newersha", head)],
+            "first_parent_ancestors": [("oldersha", "newersha"), ("newersha", "newersha")],
+            "head_parent": "newersha",
             "distances": {"oldersha": 4, "newersha": 1},
             "delta": ["README.md"],
             "code": 1,
@@ -795,7 +951,7 @@ sleep() { :; }
             "ancestors": [("oldersha", head)],
             "delta": ["internal/web/main.go"],
             "code": 1,
-            "needle": "changes non-docs paths",
+            "needle": "internal/web/main.go",
         },
         {
             "label": "fallback run failed",
@@ -815,7 +971,7 @@ sleep() { :; }
             "ancestors": [],
             "delta": [],
             "code": 1,
-            "needle": "No canonical testing gate run on testing is a gated ancestor",
+            "needle": "No canonical testing gate run on testing is a gated first-parent ancestor",
         },
         {
             "label": "fallback default branch",
@@ -838,7 +994,7 @@ sleep() { :; }
             "ancestors": [],
             "delta": [],
             "code": 1,
-            "needle": "No canonical testing gate run on testing is a gated ancestor",
+            "needle": "No canonical testing gate run on testing is a gated first-parent ancestor",
         },
         {
             "label": "paginated fallback",
@@ -852,15 +1008,19 @@ sleep() { :; }
             ],
             "checks": {"oldersha": gate, "newersha": gate},
             "ancestors": [("oldersha", head), ("newersha", head)],
+            "first_parent_ancestors": [("oldersha", "newersha"), ("newersha", "newersha")],
+            "head_parent": "newersha",
             "distances": {"oldersha": 4, "newersha": 1},
             "delta": ["internal/web/main.go"],
             "delta_by_gated": {"newersha": ["README.md"]},
+            "commits": {head: commit_document("tree-head", "newersha", ["README.md"])},
             "code": 0,
             "needle": "newersha",
         },
     )
     with tempfile.TemporaryDirectory(prefix="millivolt-full-gate-") as temp:
         root = Path(temp)
+        errors = []
         for index, scenario in enumerate(scenarios):
             case = root / str(index)
             fixtures = case / "fixtures"
@@ -900,24 +1060,49 @@ sleep() { :; }
                 "".join(f"{candidate} {descendant}\n"
                         for candidate, descendant in scenario["ancestors"]),
                 encoding="utf-8")
+            first_parent_ancestors = scenario.get("first_parent_ancestors")
+            if first_parent_ancestors is None:
+                parent = scenario.get("head_parent") or "oldersha"
+                first_parent_ancestors = [(candidate, parent)
+                                          for candidate, _ in scenario["ancestors"]]
+                first_parent_ancestors.append((parent, parent))
+            (fixtures / "first-parent-ancestors").write_text(
+                "".join(f"{candidate} {descendant}\n"
+                        for candidate, descendant in first_parent_ancestors),
+                encoding="utf-8")
+            (fixtures / "head-parent").write_text(
+                scenario.get("head_parent") or "oldersha", encoding="utf-8")
+            commits = scenario.get("commits") or {
+                head: commit_document("tree-head", scenario.get("head_parent") or "oldersha",
+                                      scenario["delta"]),
+            }
+            commit_shas = {head}
+            for document in commits.values():
+                commit_shas.update(parent["sha"] for parent in document["parents"] if parent["sha"])
+            for sha in commit_shas:
+                document = commits.get(sha) or commit_document("tree-" + sha, None, [])
+                (fixtures / f"commit-{sha}.json").write_text(
+                    json.dumps(document, separators=(",", ":")), encoding="utf-8")
             (fixtures / "delta").write_text(
                 "".join(f"{path}\n" for path in scenario["delta"]), encoding="utf-8")
             for gated, paths in (scenario.get("delta_by_gated") or {}).items():
                 (fixtures / f"delta-{gated}").write_text(
                     "".join(f"{path}\n" for path in paths), encoding="utf-8")
             env = {**os.environ, "FIXTURES": str(fixtures), "REPO": "owner/repo",
-                   "HEAD_SHA": head, "DOCS_PATH_PATTERNS": "docs/** *.md"}
+                   "HEAD_SHA": head, "DOCS_PATH_PATTERNS": "docs/** site-src/** *.md"}
             try:
                 result = subprocess.run(["bash", "-c", script], env=env, cwd=case,
                                         capture_output=True, text=True, timeout=20,
                                         check=False)
             except (OSError, subprocess.TimeoutExpired) as error:
-                return [f"workflows self-check: full-gate {scenario['label']} proof: {error}"]
+                errors.append(f"workflows self-check: full-gate {scenario['label']} proof: {error}")
+                continue
             if result.returncode != scenario["code"]:
-                return [f"workflows self-check: full-gate {scenario['label']} must exit "
-                        f"{scenario['code']}, got {result.returncode}: "
-                        f"{(result.stderr or result.stdout).strip()}"]
+                errors.append(f"workflows self-check: full-gate {scenario['label']} must exit "
+                              f"{scenario['code']}, got {result.returncode}: "
+                              f"{(result.stderr or result.stdout).strip()}")
+                continue
             if scenario["needle"].lower() not in (result.stdout + result.stderr).lower():
-                return [f"workflows self-check: full-gate {scenario['label']} must report "
-                        f"{scenario['needle']!r}"]
-    return []
+                errors.append(f"workflows self-check: full-gate {scenario['label']} must report "
+                              f"{scenario['needle']!r}")
+    return errors
