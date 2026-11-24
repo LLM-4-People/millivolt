@@ -290,7 +290,9 @@ digest shape, trust signatures, the committed digest pins, the version floor,
 duplicate ids and a compile/export pre-flight. An all-ok report means the set
 passes every static boot check and compiles with the full lifecycle export
 surface; boot additionally instantiates each module and runs its start function
-and `mv_init`, so a guest whose initialization fails still refuses at boot.
+and `mv_init`, so a guest whose initialization fails still refuses at boot. The
+dashboard receipt keeps each failed file's server detail as escaped text, bounds
+it with a named UI safety limit, and marks any truncation explicitly.
 
 While `plugins_enabled` is false, every plugin mutation (verify and pin
 included) answers one 403 disabled refusal before any storage or body check,

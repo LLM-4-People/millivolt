@@ -426,6 +426,41 @@ module.exports = async function pluginsMutations(H) {
     sw.close();
   }
 
+  // ---- failed Verify rows keep distinct server details as bounded escaped
+  // text. An overlong reason is explicitly marked instead of disappearing. ----
+  {
+    let verifyReport = { ok: false, modules: [
+      { file: 'one.mvplugin', ok: false, detail: 'signature refused: <signer release & policy>' },
+      { file: 'two.mvplugin', ok: false, detail: 'pin mismatch: expected <abc> but found <def>' },
+    ] };
+    const state = { reports: { '/admin/plugins': () => verifyReport } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const status = () => sd.getElementById('plugin-status');
+    const limit = sw.eval('typeof PLUG_VERIFY_DETAIL_MAX === "undefined" ? 0 : PLUG_VERIFY_DETAIL_MAX');
+    check('the Verify detail safety limit is named and bounded',
+      Number.isInteger(limit) && limit > 0 && limit < 1024);
+    sd.querySelector('[data-operator="plugin-verify"]').click();
+    await settleUntil(() => status().textContent.includes('Verified 2'));
+    check('failed Verify receipts retain each distinct server detail',
+      status().textContent.includes('one.mvplugin: signature refused: <signer release & policy>') &&
+      status().textContent.includes('two.mvplugin: pin mismatch: expected <abc> but found <def>'));
+    check('Verify details stay escaped text and the receipt keeps its error tone',
+      !status().querySelector('script') && !status().querySelector('signer') &&
+      status().dataset.tone === 'err');
+
+    const longDetail = 'begin-' + 'x'.repeat(2000) + '-end';
+    verifyReport = { ok: false, modules: [{ file: 'long.mvplugin', ok: false, detail: longDetail }] };
+    sd.querySelector('[data-operator="plugin-verify"]').click();
+    await settleUntil(() => status().textContent.includes('Verified 1'));
+    check('an overlong Verify detail is explicitly truncated and remains error toned',
+      status().textContent.includes('long.mvplugin: begin-') &&
+      status().textContent.includes('[truncated]') &&
+      !status().textContent.includes('-end') &&
+      status().textContent.length < 1024 &&
+      status().dataset.tone === 'err');
+    sw.close();
+  }
+
   // ---- revision gating: a stale document is rejected, a current one applies ----
   {
     const { sw, sd, state } = await pluginControlsReady(H, {});

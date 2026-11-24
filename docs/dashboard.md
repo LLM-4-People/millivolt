@@ -693,6 +693,11 @@ and a rollback that changes the running bytes, " · restart required to unload
 the running module" for uninstall, and " · restart required to apply the pins"
 for pin. A rollback to the already-running archive reports no restart suffix.
 
+A failed Verify receipt names every failed file with its server `detail` in the
+same error-toned text region. Each detail is escaped and bounded by a named UI
+safety limit; an overlong reason carries an explicit truncation marker rather
+than disappearing.
+
 Every refusal - server answer, cancelled sign-in prompt, transport failure,
 busy gate or missing input - replaces the previous receipt on the same live
 region with the server's own text (or the action context plus the transport

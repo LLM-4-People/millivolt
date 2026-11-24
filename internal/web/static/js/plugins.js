@@ -62,6 +62,17 @@ const PLUG_QUOTA_WINDOWS = ['rolling', 'weekly', 'monthly'];
 const PLUG_QUOTA_KEYS = new Set(['quota_status',
   ...PLUG_QUOTA_WINDOWS.flatMap(w => [w + '_percent', w + '_left'])]);
 
+// PLUG_VERIFY_DETAIL_MAX bounds each server-owned failure reason before it
+// reaches the one text-only receipt. Truncation is explicit so a long diagnostic
+// is never mistaken for the complete reason.
+const PLUG_VERIFY_DETAIL_MAX = 240;
+function plugVerifyDetail(value) {
+  const text = String(value ?? '');
+  return text.length > PLUG_VERIFY_DETAIL_MAX
+    ? text.slice(0, PLUG_VERIFY_DETAIL_MAX) + ' … [truncated]'
+    : text;
+}
+
 // PLUG_KEY_FORMATTERS is the closed formatter vocabulary for panel-data keys:
 // each entry maps one key to the core formatter that renders its value (money
 // through fmtMoney, model names through the server canonicalizer). Every key
@@ -826,7 +837,12 @@ async function pluginVerify() {
     const failed = report.modules.filter(m => !m.ok);
     const message = report.ok
       ? 'Verified ' + countPhrase(report.modules.length, 'module') + ': all ok'
-      : 'Verified ' + countPhrase(report.modules.length, 'module') + ': ' + failed.length + ' failed (' + failed.map(m => String(m.file)).join(', ') + ')';
+      : 'Verified ' + countPhrase(report.modules.length, 'module') + ': ' + failed.length + ' failed (' +
+        failed.map(m => {
+          const file = String(m.file);
+          const detail = plugVerifyDetail(m.detail);
+          return detail ? file + ': ' + detail : file;
+        }).join(', ') + ')';
     pluginReceipt(message, false, failed.length > 0, 'plugin-verify');
   }, { valid: pluginVerifyValid, fail: 'could not verify the plugins' });
 }
