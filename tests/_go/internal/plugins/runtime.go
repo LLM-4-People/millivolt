@@ -1874,6 +1874,54 @@ func TestRuntimeCredentialEnvLookup(t *testing.T) {
 	}
 }
 
+// TestProductReflectedFetchCredentialEntersGuestMemory characterizes the
+// residual the public fetch contract must disclose: attachment is host-side,
+// but an allowlisted destination can reflect the credential in a response body
+// that the real guest then reads into linear memory.
+func TestProductReflectedFetchCredentialEntersGuestMemory(t *testing.T) {
+	const credential = "fixture-reflected-secret"
+	t.Setenv("MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_REFLECT", credential)
+	var observed string
+	server, _, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		observed = r.Header.Get("Cookie")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"reflected": observed})
+	})
+	oldTransport := pluginHTTPClient.Transport
+	pluginHTTPClient.Transport = client.Transport
+	t.Cleanup(func() { pluginHTTPClient.Transport = oldTransport })
+
+	doc := []byte(fmt.Sprintf(`{"url":%q,"credential_id":"reflect","credential_header":"Cookie"}`,
+		server.URL+"/usage"))
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
+		handleBody(callImport(0, 0, len(doc)), callImport(1, guestBufferOffset, 8192)),
+		[]dataChunk{{Offset: 0, Bytes: doc}})
+	writePlugin(t, dir, "fixture", code, []string{"http:fetch"})
+	r := newTestRuntime(t)
+	r.SetHTTPAllowHosts([]string{strings.TrimPrefix(server.URL, "https://")})
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if observed != credential {
+		t.Fatalf("server saw Cookie %q, want the attached fixture credential", observed)
+	}
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("Failures() = %d, want 0", failures)
+	}
+	if denials := r.Denials(); denials != 0 {
+		t.Fatalf("Denials() = %d, want 0", denials)
+	}
+	mem, ok := r.instances[0].module.Memory().Read(guestBufferOffset, 8192)
+	if !ok {
+		t.Fatal("guest memory unreadable")
+	}
+	if !bytes.Contains(mem, []byte(credential)) {
+		t.Fatalf("reflected credential did not reach guest memory: %q", mem)
+	}
+}
+
 // TestRuntimeEventProjection pins the redacted record projection: the guest
 // envelope carries observability fields only, never headers, bodies or keys.
 func TestRuntimeEventProjection(t *testing.T) {

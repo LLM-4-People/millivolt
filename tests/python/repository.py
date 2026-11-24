@@ -1513,12 +1513,16 @@ class PublishedContracts(unittest.TestCase):
         security = re.sub(r"\s+", " ", self.read("SECURITY.md"))
         self.assertIn("no per-user authorization roles or tenant isolation", security)
         self.assertIn("eight scoped plugin capabilities", security)
-        for path in ("SECURITY.md", "docs/plugin-ecosystem.md", "docs/plugin-authoring.md"):
+        for path in ("SECURITY.md", "docs/plugin-ecosystem.md", "docs/plugin-authoring.md",
+                     "docs/plugin-system.md", "sdk/abi/v1/contract.md"):
             text = re.sub(r"\s+", " ", self.read(path))
             self.assertIn("host-side attachment", text, path)
             self.assertIn("reflect", text, path)
-            self.assertNotIn("Credential values never enter guest memory", text, path)
-            self.assertNotIn("The secret value never enters guest memory", text, path)
+            self.assertNotRegex(
+                text,
+                r"(?i)\b(?:credential values?|the (?:secret )?value)\s+never\s+enter(?:s)?\s+guest memory\b",
+                path,
+            )
         for phrase in (
             "does not decoder-cap Max",
             "Min in `(1<<20,1<<27]`",

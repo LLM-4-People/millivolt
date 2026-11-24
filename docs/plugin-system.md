@@ -111,8 +111,12 @@ neutral, and accepted only on `/mcp` and the transport's marked internal calls.
 A guest never receives the operator token or raw request and response bodies.
 The one credential a fetch may carry is the tracked request's own provider
 credential, attached only to that request's own provider host, or an
-operator-declared environment credential from the closed family. The value never
-enters guest memory. See [security](../SECURITY.md) for the full trust, fetch and
+operator-declared environment credential from the closed family. The host does
+not copy the value into guest memory when it attaches the header. That
+host-side attachment guarantee is not end-to-end secrecy: an allowlisted
+destination can reflect the forwarded header in its response body, which the
+guest can read. Values still do not enter logs or descriptors through the
+attachment path. See [security](../SECURITY.md) for the full trust, fetch and
 sandbox model and its honest residuals.
 
 ## Host surface

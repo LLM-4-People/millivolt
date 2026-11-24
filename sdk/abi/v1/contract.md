@@ -188,8 +188,12 @@ the expanded URL once and never follows redirects. A fetch URL may contain
 `MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>`; every other name is refused before
 any lookup. The reserved credential id `request` attaches the tracked
 request's own provider credential, and only to that provider's exact
-host[:port]. Credential values never enter guest memory, logs or descriptors;
-fetch errors are static class strings, never the expanded URL.
+host[:port]. The host does not copy credential values into guest memory at
+attachment time. This host-side attachment guarantee is not end-to-end
+secrecy: an allowlisted destination can reflect the forwarded header in its
+response body, which the guest can read. Values still do not enter logs or
+descriptors through the attachment path. Fetch errors are static class
+strings, never the expanded URL.
 
 ## Non-goals for v1
 
