@@ -124,6 +124,11 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         # shutdown choreography, and the end-to-end case races the request
         # finalize against the in-flight slot release.
         "*PluginDelivery*",
+        # The plugin_dir kernel claim is released after drain and flush,
+        # acquired by the handoff child before readiness, and re-acquired on
+        # a failed spawn. These self-exiting child proofs exercise the same
+        # listener and restart fences under the race detector.
+        "*PluginDirClaim*",
         # The oversized-upload refusal streams the multipart body from a
         # pipe-writer goroutine while the handler reads, refuses and cleans
         # up the staged temp file, so that concurrent staging path runs
@@ -206,9 +211,12 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # Close-versus-publish choreography exercise those primitives; manifest,
     # trust and status tables are single-goroutine and run plain, as do the
     # fetch-boundary tables except the log-capture regression named below.
+    # The plugin_dir claim registry shares mutationMu and the cross-process
+    # contention/idempotency/crash-release proofs run in this pass.
     f"{MODULE}/internal/plugins": (
         "*Concurrent*",
         "*Serializ*",
+        "*Claim*",
         # The transport-error regression captures the global logger while a
         # TLS fixture server's connection goroutine logs the handshake
         # refusal through it; the capture sink must stay synchronized, and

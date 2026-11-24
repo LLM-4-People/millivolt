@@ -390,6 +390,20 @@ func TestPluginSchemaMetadata(t *testing.T) {
 	if dir.Label != "Plugin directory" {
 		t.Errorf("plugin_dir label = %q, want %q", dir.Label, "Plugin directory")
 	}
+	for _, want := range []string{"exclusive single-writer claim", "local filesystem", "operator convention"} {
+		if !strings.Contains(dir.Help, want) {
+			t.Errorf("plugin_dir help omits %q: %s", want, dir.Help)
+		}
+	}
+	lock := FieldByKey("plugin_lock_file")
+	if lock == nil {
+		t.Fatal("plugin_lock_file missing from Schema()")
+	}
+	for _, want := range []string{"Different plugin_dir values must not share this lock file", "not a shared lock document"} {
+		if !strings.Contains(lock.Help, want) {
+			t.Errorf("plugin_lock_file help omits %q: %s", want, lock.Help)
+		}
+	}
 	const moduleSurface = ".wasm manifest pairs and .mvplugin archives"
 	for _, f := range []struct {
 		name string

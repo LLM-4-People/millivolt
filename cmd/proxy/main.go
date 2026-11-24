@@ -728,6 +728,12 @@ func main() {
 		},
 		args:    os.Args[1:],
 		pidFile: *pidFile,
+		claimPluginDir: func() error {
+			return plugins.ClaimDir(cfg.PluginDir)
+		},
+		releasePluginDir: func() error {
+			return plugins.ReleaseDir(cfg.PluginDir)
+		},
 	})
 	// Self-restart eligibility rides the boot payload, so a binary that can
 	// never restart (a -trimpath build, no source tree, no go toolchain) does

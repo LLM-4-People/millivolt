@@ -315,8 +315,37 @@ original that is absent is restored by rename, other staging entries are
 removed, symlinks are never followed, and the sweep never writes the lock.
 
 Adoption and the sweep are lock read-modify-write steps under the same
-process-wide mutation fence as every operator mutation. Run one plugin-writing
-process per plugin directory: the lock document has no cross-process fence.
+process-wide mutation fence as every operator mutation. Before either can
+write, an enabled boot takes an exclusive, nonblocking kernel claim on
+`plugin_dir` and holds it for the process lifetime. Linux, Darwin, DragonFly,
+FreeBSD, NetBSD, OpenBSD and illumos use `flock` on a close-on-exec directory
+file descriptor. A second enabled process claiming the same directory fails
+boot before sweep, adoption or module load. The descriptor is not inherited by
+the handoff child. During a dashboard restart, the parent releases the claim
+after request drain and store flush, before creating the readiness pipe or
+spawning the child; the child claims the directory during boot before it
+signals readiness. A failed handoff re-claims before the parent resumes.
+
+The claim requires a local filesystem. NFS directory locking cannot provide
+the required exclusive lock through the read-only directory descriptor, so an
+NFS `plugin_dir` fails closed at boot and is not a supported topology. On
+platforms without the tagged `flock` implementation, the claim is a no-op and
+the single-writer requirement remains an operator convention. When
+`plugins_enabled` is false, boot opens no plugin document, takes no claim and
+refuses every mutation.
+
+The claim is keyed by the absolute `plugin_dir` path, not by the lock document.
+Different plugin directories must therefore use different
+`plugin_lock_file` paths: two enabled processes with different directories but
+one shared lock document can still race its read-modify-write. No second lock
+is taken. Absolute-path identity does not resolve symlinked parent aliases, so
+two aliases of one directory can self-conflict in a process.
+
+Release waits for the in-process mutation fence. A handler that started its
+mutation before release is fenced to completion; a drain-expiry straggler
+that had not started is the same accepted cut class as an in-flight store
+request and can still overlap the child. Do not treat the claim as a promise
+that every expired request has finished.
 
 ### Observe delivery and failures
 

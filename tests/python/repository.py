@@ -1323,6 +1323,26 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("Deleting the lock document drops every committed pin and install record",
                       section)
 
+    def test_plugin_dir_claim_states_the_topology_and_residuals(self):
+        """The lock-document fence is now a kernel claim on plugin_dir. Keep
+        the supported-platform, local-filesystem, shared-lock, alias and
+        drain-straggler limits visible instead of reviving the false claim
+        that the lock document has no cross-process fence (L13)."""
+        operations = re.sub(r"\s+", " ", self.read("docs/operations.md"))
+        section = operations.split("### Boot-bound loading and recovery", 1)[1].split("### ", 1)[0]
+        for phrase in (
+            "exclusive, nonblocking kernel claim on `plugin_dir`",
+            "Linux, Darwin, DragonFly, FreeBSD, NetBSD, OpenBSD and illumos",
+            "requires a local filesystem",
+            "single-writer requirement remains an operator convention",
+            "Different plugin directories must therefore use different `plugin_lock_file` paths",
+            "does not resolve symlinked parent aliases",
+            "drain-expiry straggler",
+            "takes no claim and refuses every mutation",
+        ):
+            self.assertIn(phrase, section)
+        self.assertNotIn("lock document has no cross-process fence", section)
+
     def test_authoring_guide_documents_the_verify_provider_declaration(self):
         """The producer's optional verify_provider declaration field is
         discoverable in the authoring guide's manifest section, with its

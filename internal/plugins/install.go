@@ -13,11 +13,12 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/logging"
 )
 
-// mutationMu serializes every plugin mutation's check-and-commit across the
-// process: InstallFile, InstallSource, Uninstall, Update, Rollback, Pin and
-// boot recovery. The lock document is a read-modify-write of one file; without
-// this fence two concurrent same-id installs both pass the existence check,
-// the second rename silently replaces the first and both report success
+// mutationMu serializes every plugin mutation's check-and-commit and the
+// process-lifetime plugin_dir claim registry across the process: InstallFile,
+// InstallSource, Uninstall, Update, Rollback, Pin, boot recovery and handoff
+// release/re-acquire. The lock document is a read-modify-write of one file;
+// without this fence two concurrent same-id installs both pass the existence
+// check, the second rename silently replaces the first and both report success
 // (R1-13). Every holder re-reads the committed lock document inside the fence
 // and commits through atomicfile/Save rename-over, so a commit can never
 // overwrite a newer mutation's state and no live file is ever removed before

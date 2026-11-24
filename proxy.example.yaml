@@ -1041,8 +1041,11 @@ plugins_enabled: false
 # boot-loaded plugin modules (.wasm manifest pairs and .mvplugin archives). Empty disables
 # both even when plugins_enabled is true. Files are size-capped and must be regular files;
 # symlinks and unknown pack keys are refused. Changing the directory is boot-bound; the
-# packs inside it are re-read on reload, while module changes need a restart. Restart
-# required.
+# packs inside it are re-read on reload, while module changes need a restart. An enabled
+# boot takes a process-lifetime exclusive single-writer claim before sweep or adoption,
+# and a second process claiming the same directory fails boot. The kernel claim requires a
+# local filesystem; on platforms without it, single-writer operation remains an operator
+# convention. Restart required.
 # Hot-reload: NO (restart required).
 #   type: string · range <= 4096
 plugin_dir: ""
@@ -1082,8 +1085,10 @@ plugin_trust_file: ""
 # lock resolving inside either is a plantable symlink-overwrite channel and is refused at
 # load, naming both keys. Place it beside plugin_trust_file (for example
 # /config/plugins.lock.json); a lock in any other attacker-writable directory outside
-# product knowledge stays operator responsibility. Restart required for pin changes to
-# load.
+# product knowledge stays operator responsibility. Different plugin_dir values must not
+# share this lock file: the cross-process single-writer claim fences plugin_dir, not a
+# shared lock document, so one lock file for two directories leaves their
+# read-modify-write commits unfenced. Restart required for pin changes to load.
 # Hot-reload: NO (restart required).
 #   type: string · range <= 4096
 plugin_lock_file: ""

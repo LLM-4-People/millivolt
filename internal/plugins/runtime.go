@@ -269,6 +269,9 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 	if dir == "" {
 		return nil
 	}
+	if err := ClaimDir(dir); err != nil {
+		return err
+	}
 	// Reconcile uninstall staging before the scan so a crash-restored archive
 	// loads on this boot; no configured lock path skips the sweep (H2).
 	if err := sweepUninstallStaging(dir, r.lockPath); err != nil {

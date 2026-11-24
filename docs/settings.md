@@ -1057,7 +1057,9 @@ Plugin directory · `string`
 
 Default `""` · Accepted <= 4096 · Restart required
 
-Shared directory of direct .yaml/.yml rule packs (read in sorted filename order) and boot-loaded plugin modules (.wasm manifest pairs and .mvplugin archives). Empty disables both even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown pack keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload, while module changes need a restart. Restart required.
+Shared directory of direct .yaml/.yml rule packs (read in sorted filename order) and boot-loaded plugin modules (.wasm manifest pairs and .mvplugin archives). Empty disables both even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown pack keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload, while module changes need a restart.
+
+An enabled boot takes a process-lifetime exclusive single-writer claim before sweep or adoption, and a second process claiming the same directory fails boot. The kernel claim requires a local filesystem; on platforms without it, single-writer operation remains an operator convention. Restart required.
 
 #### `plugin_credentials_file`
 
@@ -1087,7 +1089,7 @@ Default `""` · Accepted <= 4096 · Restart required
 
 Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. The lock must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries while the lock commit follows deployment symlinks, so a lock resolving inside either is a plantable symlink-overwrite channel and is refused at load, naming both keys.
 
-Place it beside plugin_trust_file (for example /config/plugins.lock.json); a lock in any other attacker-writable directory outside product knowledge stays operator responsibility. Restart required for pin changes to load.
+Place it beside plugin_trust_file (for example /config/plugins.lock.json); a lock in any other attacker-writable directory outside product knowledge stays operator responsibility. Different plugin_dir values must not share this lock file: the cross-process single-writer claim fences plugin_dir, not a shared lock document, so one lock file for two directories leaves their read-modify-write commits unfenced. Restart required for pin changes to load.
 
 #### `plugin_inbox_dir`
 

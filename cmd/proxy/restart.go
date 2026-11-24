@@ -130,6 +130,14 @@ type restartDeps struct {
 	// context (restartFlushTimeout), not the drain window, so a drain that
 	// spent its whole budget cannot cut the flush short.
 	flushStore func(context.Context) error
+	// claimPluginDir re-acquires the boot-bound single-writer claim before a
+	// failed handoff resumes serving. It is idempotent when the claim was
+	// never released, and a failure is fatal because an unclaimed writer must
+	// not keep accepting plugin mutations.
+	claimPluginDir func() error
+	// releasePluginDir drops the claim after drain and flush, before the child
+	// pipe and spawn. Runtime.Close and mv_shutdown never write plugin_dir.
+	releasePluginDir func() error
 	// drainTimeout reads the live config snapshot (restart_drain_timeout
 	// hot-reloads). 0 = wait indefinitely.
 	drainTimeout func() time.Duration
@@ -505,8 +513,17 @@ func (rs *restarter) run() {
 		logging.Printf("", "restart: drained in %s (drain window expired; in-flight streams were cut after a clean flush; restart_drain_timeout=%s)", time.Since(drainStart).Round(time.Millisecond), drainTo)
 	}
 
-	// prepareHandoff already drained every server and flushed metrics. The
-	// child may now open the database without overlapping predecessor writes.
+	// prepareHandoff already drained every server and flushed metrics. Release
+	// the plugin_dir claim under the mutation fence only after both barriers;
+	// the child takes its own claim at boot before signalling readiness. The
+	// claim fd is close-on-exec and is not inherited through ExtraFiles.
+	if rs.deps.releasePluginDir != nil {
+		if err := rs.deps.releasePluginDir(); err != nil {
+			rs.failAndResume(fmt.Errorf("release plugin_dir claim: %w", err), listenFile, bin)
+			return
+		}
+	}
+	// The child may now open the database without overlapping predecessor writes.
 	rs.setPhase(restartHandingOff, "")
 	readyR, readyW, err := os.Pipe()
 	if err != nil {
@@ -665,6 +682,11 @@ func (rs *restarter) failAndResume(err error, listenFile *os.File, bin string) {
 	// is still serving. This covers a killed child, a garbled readiness, a
 	// failed resume and a pre-commit abort alike.
 	rs.refreshPIDFile()
+	if rs.deps.claimPluginDir != nil {
+		if err := rs.deps.claimPluginDir(); err != nil {
+			fatalDrain("restart: re-claim plugin_dir before resume: %v; resume failed - manual restart required", err)
+		}
+	}
 	if bin != "" {
 		os.Remove(bin)
 	}
