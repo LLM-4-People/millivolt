@@ -1222,6 +1222,7 @@ jobs:
           (cd sdk && go run -mod=readonly ./cmd/gen -skill -check)
           (cd sdk && go test -mod=readonly -count=1 -run 'TestSkillCapabilityListMatchesSchema|TestSkillBuildModeMatchesProducer|TestSkillAbiProseMatchesSchema|TestBuildModeCopyCompleteness' ./abi/v1/)
           python3 -B -O -m tests.python.site
+          python3 -B -O -m tests.python.gallery
           python3 -B -O -m tests.python.repository
           python3 -B -O -m tests.python.workflows
           python3 -B -O -m tests.python.mcp_docs

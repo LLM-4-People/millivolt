@@ -37,6 +37,7 @@ DOCS_VALIDATION_COMMANDS = (
     "python3 -B -m tests.repository_check",
     "python3 -B -O -m tests.python.docs_readability",
     "python3 -B -O -m tests.python.site",
+    "python3 -B -O -m tests.python.gallery",
     "python3 -B -O -m tests.python.repository",
     "python3 -B -O -m tests.python.workflows",
     "python3 -B -O -m tests.python.mcp_docs",
@@ -96,14 +97,11 @@ DOCS_TWIN_CONTRACTS = (
     ("docs/routes.md", "covered", "tests.python.mcp_docs"),
 )
 
-# AUTH-gallery: the gallery evidence gate (tests.python.gallery: render.check,
-# manifest.verify, caption pins) is sequenced with the ONE user-authorized
-# recapture of the final unified UI. Until then the capture manifest and its
-# plates are a named deferred-auth dependency, not a silent skip. At recapture
-# the coordinator adds "python3 -B -O -m tests.python.gallery" to
-# DOCS_VALIDATION_COMMANDS and flips this row to ("covered",
-# "tests.python.gallery"); the census then enforces the gate on both paths.
-GALLERY_SURFACE_CLASSIFICATION = ("deferred-auth", "AUTH-gallery")
+# The gallery evidence gate (tests.python.gallery: render.check,
+# manifest.verify, caption pins and the capture-config byte check) runs on both
+# docs-only paths. The census derives the plate set from capture.json, so every
+# recaptured plate stays classified and a removed owner gate reddens.
+GALLERY_SURFACE_CLASSIFICATION = ("covered", "tests.python.gallery")
 
 
 def docs_census_registry(root: Path) -> tuple[set[str], set[str]]:
@@ -195,15 +193,18 @@ def docs_surface_census_errors(patterns: str, *, root: Path | None = None) -> li
 
 
 def docs_census_behavior_errors() -> list[str]:
-    """Exercise every census refusal and the named gallery deferral."""
+    """Exercise every census refusal and the covered gallery gate."""
     commands = DOCS_VALIDATION_COMMANDS
     required_twins = {"docs/mcp.md", "docs/routes.md"}
     without_mcp = tuple(line for line in commands if "tests.python.mcp_docs" not in line)
     without_readability = tuple(line for line in commands if "tests.python.docs_readability" not in line)
+    without_gallery = tuple(line for line in commands if "tests.python.gallery" not in line)
     cases = (
         ("unclassified surface", ["docs/new.md"], required_twins, set(), commands, "no classification"),
         ("covered surface with gate removed", ["README.md"], required_twins, set(),
          without_readability, "owner gate"),
+        ("gallery surface with gate removed", ["docs/images/capture.json"], required_twins,
+         {"docs/images/capture.json"}, without_gallery, "owner gate"),
         ("required twin with gate removed", ["docs/mcp.md"], required_twins, set(),
          without_mcp, "required twin"),
         ("duplicate twin contract", [], required_twins, set(), commands, "duplicate twin",
@@ -218,11 +219,11 @@ def docs_census_behavior_errors() -> list[str]:
             twin_contracts=rest[0] if rest else DOCS_TWIN_CONTRACTS)
         if not any(needle in error for error in selected):
             errors.append(f"workflows self-check: docs census {label} must fail with {needle!r}")
-    deferred = docs_surface_errors(
+    covered_gallery = docs_surface_errors(
         ["docs/images/capture.json"], {"docs/mcp.md", "docs/routes.md"},
         {"docs/images/capture.json"}, commands)
-    if deferred:
-        errors.append("workflows self-check: the named gallery deferral must stay classified")
+    if covered_gallery:
+        errors.append("workflows self-check: the covered gallery gate must stay classified")
     with tempfile.TemporaryDirectory(prefix="millivolt-docs-census-") as temp:
         root = Path(temp)
         (root / "internal/docs").mkdir(parents=True)
