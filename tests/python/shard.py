@@ -124,6 +124,21 @@ class ShardTests(unittest.TestCase):
 
 
 class RaceScopeTests(unittest.TestCase):
+    def assert_race_placement(self, package, relative, name):
+        source = (shard.ROOT / relative).read_text(encoding="utf-8")
+        names = re.findall(r"^func (Test[A-Za-z0-9_]+)\(", source, re.MULTILINE)
+        self.assertIn(name, names)
+        race, plain = race_scope.select(package, names)
+        self.assertIn(name, race)
+        self.assertNotIn(name, plain)
+        tasks = shard.tasks_for_package(package, names)
+        assigned = [assigned_name for task in tasks for assigned_name in task.names]
+        self.assertEqual(sorted(assigned), sorted(names))
+        self.assertEqual(len(assigned), len(set(assigned)))
+        named_tasks = [task for task in tasks if name in task.names]
+        self.assertEqual(len(named_tasks), 1)
+        self.assertTrue(named_tasks[0].race)
+
     def test_passes_partition_the_listing_exactly_once(self):
         names = ["TestStreamPump", "TestRequestMetadata", "TestRetryPacing"]
         race, plain = race_scope.select(PROXY, names)
@@ -146,21 +161,9 @@ class RaceScopeTests(unittest.TestCase):
         self.assertFalse(tasks[0].race)
 
     def test_plugin_dir_cross_process_claim_runs_in_race_shard(self):
-        source = (shard.ROOT / "tests/_go/internal/plugins/claim.go").read_text(
-            encoding="utf-8")
-        names = re.findall(r"^func (Test[A-Za-z0-9_]+)\(", source, re.MULTILINE)
-        claim = "TestPluginDirSingleWriterAcrossProcesses"
-        self.assertIn(claim, names)
-        race, plain = race_scope.select(PLUGINS, names)
-        self.assertIn(claim, race)
-        self.assertNotIn(claim, plain)
-        tasks = shard.tasks_for_package(PLUGINS, names)
-        assigned = [name for task in tasks for name in task.names]
-        self.assertEqual(sorted(assigned), sorted(names))
-        self.assertEqual(len(assigned), len(set(assigned)))
-        claim_tasks = [task for task in tasks if claim in task.names]
-        self.assertEqual(len(claim_tasks), 1)
-        self.assertTrue(claim_tasks[0].race)
+        self.assert_race_placement(
+            PLUGINS, "tests/_go/internal/plugins/claim.go",
+            "TestPluginDirSingleWriterAcrossProcesses")
 
     def test_cmd_proxy_transport_and_watcher_tests_are_race_selected(self):
         names = [
@@ -200,6 +203,10 @@ class RaceScopeTests(unittest.TestCase):
                     failures.append(
                         f"{package}: {name} starts a goroutine but no selector matches")
         self.assertEqual(failures, [])
+        self.assert_race_placement(
+            MODULE + "/internal/boundedread",
+            "tests/_go/internal/boundedread/listdir_fifo_linux.go",
+            "TestListDirRefusesFIFO")
 
     def test_proxy_byte_ceiling_is_not_race_selected(self):
         # The 37,000 B allocation ceiling is meaningful only without race

@@ -138,6 +138,9 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # The stress client owns worker goroutines and atomics; the whole package
     # is small and is serialized by the fixed-port lock.
     f"{MODULE}/cmd/stress": ("*",),
+    # The bounded-read FIFO refusal runs ListDir in a goroutine because a
+    # missing pre-open stat would block that goroutine forever in open(2).
+    f"{MODULE}/internal/boundedread": ("*RefusesFIFO",),
     # One mutex guards settings revision publication. The listed tests start
     # goroutines that write and read it concurrently, and the payload memo
     # coalesces concurrent polls behind one payload; YAML parsing is plain.
