@@ -629,14 +629,24 @@ func handlePluginRollback(cfg *config.Config, trust *plugins.Trust) http.Handler
 	})
 }
 
+// pluginUploadCapError keeps the bounded request-body cap a client refusal
+// wherever it surfaces, including multipart Part.Close's silent discard.
+func pluginUploadCapError(err error) error {
+	var capErr *http.MaxBytesError
+	if errors.As(err, &capErr) {
+		return plugins.NewRefusal(err)
+	}
+	return err
+}
+
 // pluginUploadBodyError distinguishes malformed or over-cap request bodies from
 // operational read/write failures without inspecting error text. The bounded
 // upload reader reports its own cap as *http.MaxBytesError; a truncated MIME
 // body reports io.ErrUnexpectedEOF. Other causes stay operational and therefore
 // answer 500 through pluginMutationStatus.
 func pluginUploadBodyError(err error) error {
-	var capErr *http.MaxBytesError
-	if errors.As(err, &capErr) || errors.Is(err, io.ErrUnexpectedEOF) {
+	err = pluginUploadCapError(err)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
 		return plugins.NewRefusal(err)
 	}
 	return err
@@ -644,8 +654,8 @@ func pluginUploadBodyError(err error) error {
 
 // pluginUploadReadTracker records non-EOF errors from the body while the
 // multipart parser consumes it. NextPart wraps those causes like its own parse
-// errors, so the upload owner resets the tracker before each call and returns a
-// recorded body error as operational instead of mislabeling it as a refusal.
+// errors, so the upload owner resets the tracker before each call and preserves
+// operational causes while keeping the bounded body cap a typed refusal.
 type pluginUploadReadTracker struct {
 	io.ReadCloser
 	err error
@@ -657,6 +667,14 @@ func (r *pluginUploadReadTracker) Read(p []byte) (int, error) {
 		r.err = err
 	}
 	return n, err
+}
+
+// closePart discards a multipart part and classifies any tracked read cause.
+// Part.Close returns nil even when its discard fails, so the tracker is the only
+// witness. Every explicit close checks it before the next NextPart resets it.
+func (r *pluginUploadReadTracker) closePart(part io.Closer) error {
+	part.Close()
+	return pluginUploadCapError(r.err)
 }
 
 // installUploadedPlugin streams one multipart file part into a private temp
@@ -695,38 +713,49 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 		}
 		if err != nil {
 			if body.err != nil {
-				return report, body.err
+				return report, pluginUploadCapError(body.err)
 			}
 			return report, plugins.NewRefusal(err)
 		}
 		if part.FormName() != "file" || part.FileName() == "" {
-			part.Close()
+			if err := body.closePart(part); err != nil {
+				return report, err
+			}
 			continue
 		}
 		fileCount++
 		if fileCount > 1 || !strings.HasSuffix(part.FileName(), plugins.PackageArchiveSuffix) {
-			part.Close()
+			if err := body.closePart(part); err != nil {
+				return report, err
+			}
 			return report, errInvalidUpload
 		}
 		tmp, err := os.CreateTemp(cfg.PluginDir, "millivolt-plugin-upload-*")
 		if err != nil {
-			part.Close()
+			if closeErr := body.closePart(part); closeErr != nil {
+				return report, closeErr
+			}
 			return report, err
 		}
 		tempPath = tmp.Name()
 		if err := tmp.Chmod(0o600); err != nil {
 			tmp.Close()
-			part.Close()
+			if closeErr := body.closePart(part); closeErr != nil {
+				return report, closeErr
+			}
 			return report, err
 		}
 		written, err := io.Copy(tmp, io.LimitReader(part, pluginFormFileCap+1))
 		closeErr := tmp.Close()
-		part.Close()
+		partErr := body.closePart(part)
 		if err != nil {
 			return report, pluginUploadBodyError(err)
 		}
 		if closeErr != nil {
 			return report, closeErr
+		}
+		if partErr != nil {
+			return report, partErr
 		}
 		if written > pluginFormFileCap {
 			return report, errInvalidUpload
