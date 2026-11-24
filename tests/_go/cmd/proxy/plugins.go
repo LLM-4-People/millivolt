@@ -1193,8 +1193,9 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 type pluginInstallDoc struct {
 	Status struct {
 		Modules []struct {
-			ID      string `json:"id"`
-			Managed bool   `json:"managed"`
+			ID            string `json:"id"`
+			Managed       bool   `json:"managed"`
+			ArchiveSHA256 string `json:"archive_sha256"`
 		} `json:"modules"`
 	} `json:"status"`
 	Config struct {
@@ -1268,8 +1269,31 @@ func TestAdminPluginsDocumentCommittedInstalls(t *testing.T) {
 	if a.ID != "alpha" || !a.Loaded || a.LoadedVersion != "0.1.0" || a.Version != "0.1.0" || a.Staged != "" {
 		t.Fatalf("settled install = %+v", a)
 	}
-	if len(doc.Status.Modules) != 1 || !doc.Status.Modules[0].Managed {
-		t.Fatalf("boot-loaded module must be managed: %+v", doc.Status.Modules)
+	if len(doc.Status.Modules) != 1 || !doc.Status.Modules[0].Managed || doc.Status.Modules[0].ArchiveSHA256 == "" {
+		t.Fatalf("boot-loaded module must be managed with its archive digest: %+v", doc.Status.Modules)
+	}
+
+	// A same-version replacement with different bytes remains staged after a
+	// fresh status read; version equality alone cannot prove capability equality.
+	state, _ := locks.Install("alpha")
+	loadedDigest := doc.Status.Modules[0].ArchiveSHA256
+	if state.ArchiveSHA256 != loadedDigest {
+		t.Fatalf("boot install digest = %q, loaded digest = %q", state.ArchiveSHA256, loadedDigest)
+	}
+	state.ArchiveSHA256 = strings.Repeat("c", 64)
+	if err := locks.SetPin(state.Archive, state.ArchiveSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.SetInstall("alpha", state); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.Save(cfg.PluginLockFile); err != nil {
+		t.Fatal(err)
+	}
+	doc = getDoc()
+	a = doc.Installs[0]
+	if a.Staged != "load" || a.Version != "0.1.0" || a.LoadedVersion != "0.1.0" || !doc.RestartPending {
+		t.Fatalf("same-version byte replacement install = %+v (pending %v)", a, doc.RestartPending)
 	}
 
 	// A committed-but-not-loaded install stages a load; the document follows
@@ -1290,7 +1314,7 @@ func TestAdminPluginsDocumentCommittedInstalls(t *testing.T) {
 	}
 
 	// An update stages the committed version over the loaded one.
-	state, _ := locks.Install("alpha")
+	state, _ = locks.Install("alpha")
 	state.Version = "0.3.0"
 	if err := locks.SetInstall("alpha", state); err != nil {
 		t.Fatal(err)

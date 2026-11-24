@@ -626,6 +626,29 @@ func TestInstallStatusesProjection(t *testing.T) {
 	module := func(id, version string, managed bool) ModuleStatus {
 		return ModuleStatus{ID: id, Version: version, Managed: managed}
 	}
+	// Inject the digest through the wire shape so this regression compiles
+	// against the parent that does not yet project the field. The old mapper
+	// silently drops it and exposes the same-version byte-change defect.
+	withDigest := func(module ModuleStatus, digest string) ModuleStatus {
+		raw, err := json.Marshal(module)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		fields["archive_sha256"] = digest
+		raw, err = json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out ModuleStatus
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
 	record := func(version string) InstallState {
 		return InstallState{Version: version, Source: "github:owner/repo@v" + version}
 	}
@@ -648,6 +671,31 @@ func TestInstallStatusesProjection(t *testing.T) {
 			want: []InstallStatus{
 				{ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0", Loaded: true, LoadedVersion: "0.1.0"},
 			},
+		},
+		{
+			name:   "same version and same archive digest stays settled",
+			status: Status{Modules: []ModuleStatus{withDigest(module("alpha", "0.1.0", true), strings.Repeat("a", 64))}},
+			installs: map[string]InstallState{"alpha": func() InstallState {
+				state := record("0.1.0")
+				state.ArchiveSHA256 = strings.Repeat("a", 64)
+				return state
+			}()},
+			want: []InstallStatus{
+				{ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0", Loaded: true, LoadedVersion: "0.1.0"},
+			},
+		},
+		{
+			name:   "same version with different archive digest stages a load",
+			status: Status{Modules: []ModuleStatus{withDigest(module("alpha", "0.1.0", true), strings.Repeat("a", 64))}},
+			installs: map[string]InstallState{"alpha": func() InstallState {
+				state := record("0.1.0")
+				state.ArchiveSHA256 = strings.Repeat("b", 64)
+				return state
+			}()},
+			want: []InstallStatus{
+				{ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0", Loaded: true, LoadedVersion: "0.1.0", Staged: "load"},
+			},
+			pending: true,
 		},
 		{
 			name:     "committed not loaded stages a load",
@@ -708,5 +756,83 @@ func TestInstallStatusesProjection(t *testing.T) {
 	got, pending := InstallStatuses(Status{Modules: []ModuleStatus{}}, nil)
 	if got == nil || len(got) != 0 || pending {
 		t.Fatalf("nil locks projection = %+v (pending %v), want an empty non-nil slice", got, pending)
+	}
+}
+
+// TestSameVersionReinstallProjectsLoadedArchiveDigest reproduces PROD-1:
+// uninstall keeps the boot-loaded guest running, so a same-version reinstall
+// with different capabilities must remain staged after a fresh lock read.
+func TestSameVersionReinstallProjectsLoadedArchiveDigest(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
+	trust := devTrust(t)
+	firstRaw := signedArchiveBytes(t, "alpha", "0.1.0", nil, "", "log")
+	firstSource := writeSourceArchive(t, "alpha", firstRaw)
+	if _, err := InstallFile(firstSource, dir, lockPath, trust, true); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
+		t.Fatal(err)
+	}
+	loadedState, ok := locks.Install("alpha")
+	if !ok {
+		t.Fatal("boot adoption did not retain the alpha install record")
+	}
+	statusDigest := func() string {
+		t.Helper()
+		raw, err := json.Marshal(r.Status())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Modules []struct {
+				ID            string   `json:"id"`
+				ArchiveSHA256 string   `json:"archive_sha256"`
+				Capabilities  []string `json:"capabilities"`
+			} `json:"modules"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Modules) != 1 || doc.Modules[0].ID != "alpha" {
+			t.Fatalf("loaded modules = %+v", doc.Modules)
+		}
+		if !reflect.DeepEqual(doc.Modules[0].Capabilities, []string{"log"}) {
+			t.Fatalf("loaded capabilities = %v, want [log]", doc.Modules[0].Capabilities)
+		}
+		return doc.Modules[0].ArchiveSHA256
+	}
+	if digest := statusDigest(); digest == "" || digest != loadedState.ArchiveSHA256 {
+		t.Fatalf("loaded archive digest = %q, committed boot digest = %q", digest, loadedState.ArchiveSHA256)
+	}
+	if err := Uninstall(dir, lockPath, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	secondRaw := signedArchiveBytes(t, "alpha", "0.1.0", nil, "", "log", "emit_metric")
+	secondSource := writeSourceArchive(t, "alpha", secondRaw)
+	if _, err := InstallFile(secondSource, dir, lockPath, trust, true); err != nil {
+		t.Fatal(err)
+	}
+	freshLocks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, ok := freshLocks.Install("alpha")
+	if !ok || committed.ArchiveSHA256 == loadedState.ArchiveSHA256 {
+		t.Fatalf("replacement install = %+v, present %v; want a different digest", committed, ok)
+	}
+	installs, pending := InstallStatuses(r.Status(), freshLocks)
+	if !pending || len(installs) != 1 || installs[0].Staged != stagedLoad ||
+		installs[0].Version != "0.1.0" || installs[0].LoadedVersion != "0.1.0" {
+		t.Fatalf("same-version replacement projection = %+v (pending %v), want a staged load", installs, pending)
+	}
+	if digest := statusDigest(); digest != loadedState.ArchiveSHA256 {
+		t.Fatalf("running digest changed after install: got %q, want boot digest %q", digest, loadedState.ArchiveSHA256)
 	}
 }

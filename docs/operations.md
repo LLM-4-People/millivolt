@@ -368,9 +368,12 @@ sweep is neither delivered nor counted).
 It also reports the committed install set (`installs`) projected against the
 loaded modules, with the server-authoritative `restart_pending` fact, so a
 staged install, update, rollback or uninstall stays visible after a page
-reload instead of living only in a session receipt. A missing lock document is
-empty committed state; only a real read or parse failure answers
-`installs_error`.
+reload instead of living only in a session receipt. Loaded `.mvplugin` modules
+carry the boot-captured `archive_sha256`. The projection compares that digest
+with the committed install digest as well as the version, because capabilities
+are inside the hashed archive: a same-version reinstall with different bytes
+stays staged until restart. A missing lock document is empty committed state;
+only a real read or parse failure answers `installs_error`.
 
 The bootstrap carries the same document, so the Plugins view shows queue-full
 loss instead of hiding it. A drop is a best-effort observability loss, never

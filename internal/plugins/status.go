@@ -18,15 +18,18 @@ type Status struct {
 }
 
 type ModuleStatus struct {
-	ID           string              `json:"id"`
-	Version      string              `json:"version"`
-	ABI          string              `json:"abi"`
-	Module       string              `json:"module"`
-	License      string              `json:"license"`
-	Capabilities []string            `json:"capabilities"`
-	Failures     uint64              `json:"failures"`
-	Denials      uint64              `json:"denials"`
-	Metrics      []MetricObservation `json:"metrics,omitempty"`
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	ABI     string `json:"abi"`
+	Module  string `json:"module"`
+	License string `json:"license"`
+	// ArchiveSHA256 is the exact verified archive digest captured at boot. It is
+	// empty for a legacy .wasm pair and never re-derived from current lock state.
+	ArchiveSHA256 string              `json:"archive_sha256,omitempty"`
+	Capabilities  []string            `json:"capabilities"`
+	Failures      uint64              `json:"failures"`
+	Denials       uint64              `json:"denials"`
+	Metrics       []MetricObservation `json:"metrics,omitempty"`
 	// Managed is the boot-captured fact that this instance loaded from a
 	// committed install record (LoadDirWithPolicy marks it once, after boot
 	// adoption). It is never re-derived from the current lock document: a
@@ -170,16 +173,17 @@ func (r *Runtime) Status() Status {
 			moduleName = inst.archive
 		}
 		status.Modules = append(status.Modules, ModuleStatus{
-			ID:           inst.id,
-			Version:      inst.manifest.Version,
-			ABI:          inst.manifest.ABI,
-			Module:       moduleName,
-			License:      inst.manifest.License,
-			Capabilities: append([]string(nil), inst.manifest.Capabilities...),
-			Failures:     inst.failures.Load(),
-			Denials:      inst.denials.Load(),
-			Metrics:      inst.metricSnapshot(),
-			Managed:      inst.managed,
+			ID:            inst.id,
+			Version:       inst.manifest.Version,
+			ABI:           inst.manifest.ABI,
+			Module:        moduleName,
+			License:       inst.manifest.License,
+			ArchiveSHA256: inst.archiveSHA256,
+			Capabilities:  append([]string(nil), inst.manifest.Capabilities...),
+			Failures:      inst.failures.Load(),
+			Denials:       inst.denials.Load(),
+			Metrics:       inst.metricSnapshot(),
+			Managed:       inst.managed,
 		})
 		if value := inst.lastOutput.Load(); value != nil {
 			doc := value.(*outputDocument).doc
@@ -224,7 +228,8 @@ const (
 // set, so the operator sees what a restart will change instead of inferring
 // it from a session receipt (H4). Version and Source come from the lock
 // record; LoadedVersion is the running module's version. Staged is "load",
-// "unload" or "" (settled).
+// "unload" or "" (settled). A loaded archive is settled only when both its
+// version and boot-captured archive digest match the committed install.
 type InstallStatus struct {
 	ID            string `json:"id"`
 	Version       string `json:"version"`
@@ -238,10 +243,12 @@ type InstallStatus struct {
 // against the boot-loaded status: one entry per id in the union of recorded
 // installs and managed loaded modules, sorted by id, plus whether any entry
 // is staged. A recorded install whose archive is not loaded - or whose
-// committed version differs from the loaded one - stages a load; a managed
-// loaded module whose record is gone stages an unload. A legacy .wasm pair
-// or a lockless boot load carries Managed=false and never stages an unload:
-// without a boot record there is no committed state to remove. The caller
+// committed version or archive digest differs from the loaded one - stages a
+// load; a managed loaded module whose record is gone stages an unload. Digest
+// equality is authoritative for capability equality because capabilities live
+// inside the hashed archive. A legacy .wasm pair or a lockless boot load carries
+// Managed=false and never stages an unload: without a boot record there is no
+// committed state to remove. The caller
 // reads the lock document once per status request; a missing document is
 // empty committed state (LoadLocks), never an error.
 func InstallStatuses(status Status, locks *Locks) ([]InstallStatus, bool) {
@@ -275,7 +282,7 @@ func InstallStatuses(status Status, locks *Locks) ([]InstallStatus, bool) {
 			entry.LoadedVersion = m.Version
 		}
 		switch {
-		case recorded && (!isLoaded || state.Version != m.Version):
+		case recorded && (!isLoaded || state.Version != m.Version || state.ArchiveSHA256 != m.ArchiveSHA256):
 			entry.Staged = stagedLoad
 		case !recorded && isLoaded && m.Managed:
 			entry.Staged = stagedUnload

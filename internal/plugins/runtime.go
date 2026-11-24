@@ -132,6 +132,11 @@ type instance struct {
 	shutdown api.Function
 	module   api.Module
 	archive  string
+	// archiveSHA256 is the digest of the exact archive bytes loaded at boot.
+	// Like managed, it is immutable boot truth: later installs never change the
+	// running instance, so status can compare committed bytes without re-reading
+	// or re-hashing the live module.
+	archiveSHA256 string
 	// managed is captured once at boot (LoadDirWithPolicy): the instance
 	// loaded from an archive with a committed install record. It never
 	// changes afterwards, so a post-boot uninstall stays distinguishable
@@ -343,7 +348,7 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 			// assumed, and a .wasm pair never reaches this branch (H4).
 			_, managed = locks.Install(archiveID(archive))
 		}
-		if err := r.load(ctx, manifest, code, archive, managed); err != nil {
+		if err := r.load(ctx, manifest, code, archive, digest, managed); err != nil {
 			return fmt.Errorf("plugin module %q: %w", entry.name, err)
 		}
 	}
@@ -706,7 +711,9 @@ func guestStatus(status uint64) error {
 // version floor is enforced here, the one choke point every boot load passes
 // (R1-20). The guest's start function runs exactly once before mv_init.
 // managed is the boot-captured install-fact from LoadDirWithPolicy (H4).
-func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byte, archive string, managed bool) error {
+// archiveSHA256 is the exact verified archive digest captured at boot; legacy
+// .wasm pairs carry an empty digest because they have no install archive.
+func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byte, archive, archiveSHA256 string, managed bool) error {
 	if err := CheckMinMillivolt(manifest.MinMillivolt); err != nil {
 		return err
 	}
@@ -740,15 +747,16 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 		exports[name] = fn
 	}
 	inst := &instance{
-		id:       manifest.ID,
-		manifest: manifest,
-		module:   mod,
-		archive:  archive,
-		managed:  managed,
-		initFn:   exports["mv_init"],
-		handle:   exports["mv_handle"],
-		shutdown: exports["mv_shutdown"],
-		metrics:  map[string]float64{},
+		id:            manifest.ID,
+		manifest:      manifest,
+		module:        mod,
+		archive:       archive,
+		archiveSHA256: archiveSHA256,
+		managed:       managed,
+		initFn:        exports["mv_init"],
+		handle:        exports["mv_handle"],
+		shutdown:      exports["mv_shutdown"],
+		metrics:       map[string]float64{},
 	}
 	state := &hostState{inst: inst, manifest: manifest}
 	callCtx, cancel := context.WithTimeout(ctx, pluginCallLimit)
