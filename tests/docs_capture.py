@@ -349,8 +349,8 @@ async def scene_plugins(page: Page, base: str, plate: Plate, count: int) -> None
         if (currentDashView !== 'plugins' || document.getElementById('view-plugins')?.hidden) return false;
         const loaded = document.querySelectorAll('#plugin-modules .plug-module:not(.plug-staged)').length;
         const rows = document.querySelectorAll('#plugin-modules .plug-module').length;
-        if (loaded !== modules.length || rows !== loaded) return false;
         const pending = installs.filter(entry => entry && (entry.staged === 'load' || entry.staged === 'unload'));
+        if (loaded !== modules.length || rows !== loaded + pending.length) return false;
         if (document.querySelectorAll('#plugin-modules .plug-staged').length !== pending.length) return false;
         if (staged && (pluginDoc.restart_pending !== true || !pending.some(entry => entry.staged === 'load'))) return false;
         return !_renderQueued && !_renderDirty && typeof _pluginModulesDirty === 'boolean' && !_pluginModulesDirty;
