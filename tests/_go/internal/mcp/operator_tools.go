@@ -752,15 +752,16 @@ func TestConfigGetCarriesTheProxyPinnedKeys(t *testing.T) {
 	assertAuth(t, proxy.requestsFor(http.MethodGet, configPath)[0])
 }
 
-// Config_get feeds a model context. Provider credential headers and a reload
-// error that can quote a rejected secret must never reach it; mvctl keeps the
-// explicit --reveal opt-in for an operator who needs the raw bytes.
+// Config_get feeds a model context. Provider credential headers, reload error
+// text, and backup-status error text must never reach it raw; mvctl keeps the
+// explicit --reveal opt-in for an operator who needs the original bytes.
 func TestConfigGetRedactsProviderSecrets(t *testing.T) {
 	proxy := newFakeProxy(t)
 	proxy.json(http.MethodGet, configPath, `{"revision":"abc",`+
 		`"values":{"providers":{"p":{"headers":{"Authorization":"Bearer secret","X-Trace":"visible"}}}},`+
 		`"effective":{"providers":{"p":{"headers":{"X-Api-Key":"sk-live"}}}},`+
-		`"last_reload":{"ok":false,"error":"rejected sk-live"},"writable":true}`)
+		`"last_reload":{"ok":false,"error":"rejected sk-live"},`+
+		`"backup":{"pending_database":false,"db_path_error":"invalid /tmp/secret.db"},"writable":true}`)
 	service := newTestService(t, proxy, Limits{})
 	out, err := service.configGet(context.Background(), ConfigGetInput{})
 	if err != nil {
@@ -777,6 +778,13 @@ func TestConfigGetRedactsProviderSecrets(t *testing.T) {
 	reload := out.LastReload.(map[string]any)
 	if reload["error"] != RedactionMarker || reload["ok"] != false {
 		t.Fatalf("last_reload = %v", reload)
+	}
+	backup := out.Backup
+	if backup["db_path_error"] != RedactionMarker || backup["pending_database"] != false {
+		t.Fatalf("backup = %v", backup)
+	}
+	if !strings.Contains(out.Note, "backup-status error text") {
+		t.Fatalf("the note must name backup-status error redaction: %q", out.Note)
 	}
 }
 

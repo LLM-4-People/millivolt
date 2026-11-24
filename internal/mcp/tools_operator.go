@@ -660,7 +660,7 @@ type ConfigGetOutput struct {
 // configNote is the workflow the set_config description points at.
 const configNote = "patch with set_config by sending only the keys to change, plus this revision; " +
 	"a supplied list or map replaces that whole field, so read it here first. Keys equal to their default are still real settings. " +
-	"provider credential headers and last-reload error text are redacted here; use the operator CLI to reveal them. " +
+	"provider credential headers, last-reload error text, and backup-status error text are redacted here; use the operator CLI to reveal them. " +
 	"overrides names the keys the process pins outside the file: set_config strips them from a patch, so a key listed there will not change. " +
 	"rule_packs names the packs merged into the effective values: set_config skips the keys they own, so pack entries are never written into the file"
 
@@ -692,7 +692,8 @@ func (s *Service) configGet(ctx context.Context, _ ConfigGetInput) (*ConfigGetOu
 		return nil, err
 	}
 	// This surface feeds a model context, so credential-class provider
-	// headers and any reload error text (which can quote a rejected secret)
+	// headers, reload error text (which can quote a rejected secret), and
+	// backup-status error text (which can quote a rejected database path)
 	// are redacted here. The client and CLI stay raw so `mvctl config get
 	// --reveal` remains the explicit operator opt-in.
 	document.Values = config.RedactProviderHeaders(document.Values, RedactionMarker)
