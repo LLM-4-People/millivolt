@@ -22,6 +22,7 @@ from .workflows_escalation import escalation_proof_behavior_errors
 from .workflows_gate_proof import (
     GATE_FUNCTIONS,
     full_gate_behavior_errors,
+    merged_promotion_behavior_errors,
     suite_outcome_errors,
 )
 from .workflows_jobs import GATE_CHECK_NAMES
@@ -622,6 +623,7 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
     errors.extend(docs_classifier_errors(merged_run, docs_patterns))
     errors.extend(release_classifier_errors(promotion_run, release_patterns, release_exemptions))
     errors.extend(release_classifier_errors(merged_run, release_patterns, release_exemptions))
+    errors.extend(merged_promotion_behavior_errors(merged_run))
     reduced = " ".join(pattern for pattern in release_patterns.split() if pattern != "internal/**")
     if not reduced or not release_classifier_errors(promotion_run, reduced, release_exemptions):
         errors.append("workflows self-check: dropping internal/** from the release filter must fail")

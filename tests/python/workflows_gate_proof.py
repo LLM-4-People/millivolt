@@ -196,6 +196,312 @@ def suite_outcome_errors(run: str) -> list[str]:
     return errors
 
 
+def merged_promotion_behavior_errors(run: str) -> list[str]:
+    """Exercise the merged-promotion proof with stubbed Git and GitHub APIs.
+
+    The real step is extracted verbatim. Fixtures cover an exact gate, more
+    than twenty docs-only commits, empty and code-bearing merges, code on the
+    promoted merge's second parent, transient code later reverted, truncated
+    and missing file lists, merge-topology exclusions, paginated run discovery,
+    failed gates and malformed identities. No classifier or failure guard is
+    injected by the harness.
+    """
+    required = missing_commands(run, ("set -euo pipefail",))
+    if required:
+        return ["check.yml: merged promotion proof must keep these command lines: "
+                + ", ".join(required)]
+    if "source scripts/docs-paths.sh" in non_comment_lines(run):
+        return ["check.yml: merged promotion proof must not source the candidate classifier"]
+    if shutil.which("bash") is None or shutil.which("jq") is None:
+        return ["workflows self-check: bash and jq are required to exercise the merged proof"]
+    fake_commands = r"""git() {
+  case "$1" in
+    rev-parse)
+      if [ "$2" = "--verify" ]; then cat "$FIXTURES/head-parent"; else echo base; fi
+      ;;
+    merge-base)
+      if [ "$2" = "--is-ancestor" ]; then
+        grep -qxF "$3 $4" "$FIXTURES/ancestors"
+        return $?
+      fi
+      echo base
+      ;;
+    rev-list)
+      local range="" candidate="" first_parent=0
+      for arg in "$@"; do
+        if [ "$arg" = "--first-parent" ]; then first_parent=1; else range="$arg"; fi
+      done
+      candidate="${range%%..*}"
+      if [ "$first_parent" = 1 ] && [ -f "$FIXTURES/distance-first-parent-$candidate" ]; then
+        cat "$FIXTURES/distance-first-parent-$candidate"
+      elif [ -f "$FIXTURES/distance-$candidate" ]; then
+        cat "$FIXTURES/distance-$candidate"
+      else
+        echo 1
+      fi
+      ;;
+    *) return 0 ;;
+  esac
+}
+gh() {
+  local url="" jq_expr="" sha=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --jq) shift; jq_expr="$1" ;;
+      https://*|repos/*) url="$1" ;;
+    esac
+    shift
+  done
+  case "$url" in
+    */git/commits/merge) cat "$FIXTURES/merge-parents" ;;
+    */commits/main) echo merge ;;
+    */compare/*) echo "${FAKE_COMPARE_STATUS:-identical}" ;;
+    */actions/runs\?head_sha=*)
+      sha="${url#*head_sha=}"; sha="${sha%%&*}"
+      cat "$FIXTURES/runs-head-$sha.json"
+      ;;
+    */actions/runs\?branch=testing*) cat "$FIXTURES/runs-branch.json" ;;
+    */commits/*/check-runs*)
+      sha="${url#*/commits/}"; sha="${sha%%/*}"
+      cat "$FIXTURES/checks-$sha.json"
+      ;;
+    */commits/*)
+      sha="${url#*/commits/}"
+      if [ "$jq_expr" = ".commit.tree.sha // \"\"" ]; then
+        cat "$FIXTURES/tree-$sha"
+      else
+        cat "$FIXTURES/commit-$sha.json"
+      fi
+      ;;
+    */pulls/7/files*) cat "$FIXTURES/pr-files" ;;
+    */pulls/7) cat "$FIXTURES/pr-count" ;;
+    *) return 1 ;;
+  esac
+}
+"""
+    script = fake_commands + run
+    head = "headsha"
+    gate = "gate"
+
+    def commit(tree, parent, files, second_parent=None):
+        parents = [{"sha": parent}] if parent else []
+        if second_parent:
+            parents.append({"sha": second_parent})
+        return {"commit": {"tree": {"sha": tree}}, "parents": parents,
+                "files": [{"filename": path} for path in files]}
+
+    docs_chain = {head: commit("tree-head", "h24", ["README.md"])}
+    for index in range(1, 25):
+        docs_chain[f"h{index:02d}"] = commit(
+            f"tree-h{index:02d}", gate if index == 1 else f"h{index - 1:02d}",
+            ["README.md"])
+    scenarios = (
+        {
+            "label": "more than twenty docs-only commits",
+            "runs": [run_record(gate)], "gated": gate,
+            "commits": docs_chain, "head_parent": "h24",
+            "ancestors": [(gate, "h24")], "distances": {gate: 25},
+            "code": 0, "needle": "covered by",
+        },
+        {
+            "label": "exact head canonical success",
+            "runs": [run_record(head)], "gated": head,
+            "commits": {head: commit("tree-head", gate, [])},
+            "head_parent": gate, "ancestors": [], "code": 0, "needle": "covered by",
+        },
+        {
+            "label": "empty merge inherits by tree identity",
+            "runs": [run_record(gate)], "gated": gate,
+            "commits": {head: commit("tree-gate", gate, [], "second")},
+            "head_parent": gate, "ancestors": [(gate, gate)],
+            "code": 0, "needle": "same tree",
+        },
+        {
+            "label": "code on the promoted merge second parent",
+            "runs": [run_record(gate)], "gated": gate,
+            "commits": {head: commit("tree-head", gate, ["internal/web/main.go"], "second")},
+            "head_parent": gate, "ancestors": [(gate, gate)],
+            "code": 1, "needle": "changes code",
+        },
+        {
+            "label": "code-bearing merge",
+            "runs": [run_record(gate)], "gated": gate,
+            "commits": {head: commit("tree-head", gate, ["cmd/proxy/main.go"], "second")},
+            "head_parent": gate, "ancestors": [(gate, gate)],
+            "code": 1, "needle": "changes code",
+        },
+        {
+            "label": "transient code later reverted",
+            "runs": [run_record(gate)], "gated": gate,
+            "commits": {
+                head: commit("tree-head", "code", ["README.md"]),
+                "code": commit("tree-code", gate, ["internal/web/main.go"]),
+            },
+            "head_parent": "code", "ancestors": [(gate, "code")],
+            "distances": {gate: 2}, "code": 1, "needle": "changes code",
+        },
+        {
+            "label": "truncated commit file list",
+            "runs": [run_record(gate)], "gated": gate,
+            "commits": {head: commit("tree-head", gate, [f"docs/{i}.md" for i in range(300)])},
+            "head_parent": gate, "ancestors": [(gate, gate)],
+            "code": 1, "needle": "truncated",
+        },
+        {
+            "label": "missing commit file list",
+            "runs": [run_record(gate)], "gated": gate,
+            "commits": {head: commit("tree-head", gate, [])},
+            "head_parent": gate, "ancestors": [(gate, gate)],
+            "code": 1, "needle": "reports no changed file",
+        },
+        {
+            "label": "missing tree identity",
+            "runs": [run_record(gate)], "gated": gate,
+            "commits": {head: commit("", gate, ["README.md"])},
+            "head_parent": gate, "ancestors": [(gate, gate)],
+            "code": 1, "needle": "no tree identity",
+        },
+        {
+            "label": "candidate reachable only through a second parent",
+            "runs": [run_record("other")], "gated": "other",
+            "commits": {head: commit("tree-gate", gate, [], "other")},
+            "head_parent": gate, "ancestors": [(gate, gate), ("other", head)],
+            "code": 1, "needle": "first-parent ancestry",
+        },
+        {
+            "label": "paginated canonical run discovery",
+            "runs": [
+                [run_record(f"filler{i:03d}", suite=50 + i,
+                            created=f"2025-12-{1 + i % 28:02d}T00:00:00Z", run_id=100 + i)
+                 for i in range(100)],
+                [run_record(gate, created="2026-01-01T00:00:00Z", run_id=2)],
+            ],
+            "gated": gate,
+            "commits": {head: commit("tree-head", gate, ["README.md"])},
+            "head_parent": gate, "ancestors": [(gate, gate)],
+            "code": 0, "needle": "covered by",
+        },
+        {
+            "label": "first-parent distance ignores second-parent history",
+            "runs": [
+                run_record("far", created="2026-01-01T00:00:00Z", run_id=2),
+                run_record("near", created="2026-02-01T00:00:00Z", run_id=3),
+            ],
+            "gated": "near",
+            "commits": {
+                head: commit("tree-near", "near", [], "side"),
+                "near": commit("tree-near", "far", ["README.md"]),
+            },
+            "head_parent": "near", "ancestors": [("near", "near"), ("far", "near")],
+            "distances": {"near": 101, "far": 2},
+            "first_parent_distances": {"near": 1, "far": 2},
+            "checks": {"near": [check_run("required")], "far": [check_run("required")]},
+            "code": 0, "needle": "run at near",
+        },
+        {
+            "label": "forged workflow cannot supply the suite",
+            "runs": [run_record(head, suite=21, path=".github/workflows/evil.yml")],
+            "gated": head, "checks": {head: [check_run("required", suite=21)]},
+            "commits": {head: commit("tree-head", gate, [])},
+            "head_parent": gate, "ancestors": [], "code": 1,
+            "needle": "first-parent ancestry",
+        },
+        {
+            "label": "exact pending run fails closed",
+            "runs": [run_record(head, status="in_progress", conclusion=None)],
+            "gated": head, "commits": {head: commit("tree-head", gate, [])},
+            "head_parent": gate, "ancestors": [], "code": 1, "needle": "still pending",
+        },
+        {
+            "label": "closest failed run cannot fall back",
+            "runs": [run_record("older"), run_record(gate, conclusion="failure",
+                                                     created="2026-02-01T00:00:00Z", run_id=3)],
+            "gated": gate,
+            "commits": {head: commit("tree-head", gate, ["README.md"])},
+            "head_parent": gate, "ancestors": [(gate, gate), ("older", gate)],
+            "distances": {gate: 1, "older": 2}, "code": 1, "needle": "completed as failure",
+        },
+        {
+            "label": "missing required check in the selected suite",
+            "runs": [run_record(gate)], "gated": gate, "checks": {gate: []},
+            "commits": {head: commit("tree-head", gate, ["README.md"])},
+            "head_parent": gate, "ancestors": [(gate, gate)],
+            "code": 1, "needle": "no successful required check",
+        },
+        {
+            "label": "truncated pull request file list",
+            "runs": [run_record(head)], "gated": head,
+            "commits": {head: commit("tree-head", gate, [])},
+            "head_parent": gate, "ancestors": [], "changed_files": 3000,
+            "code": 1, "needle": "3000-file API cap",
+        },
+    )
+    with tempfile.TemporaryDirectory(prefix="millivolt-merged-gate-") as temp:
+        root = Path(temp)
+        for index, scenario in enumerate(scenarios):
+            case = root / str(index)
+            fixtures = case / "fixtures"
+            fixtures.mkdir(parents=True)
+            (fixtures / "merge-parents").write_text("base\n" + head + "\n", encoding="utf-8")
+            (fixtures / "head-parent").write_text(scenario["head_parent"] + "\n", encoding="utf-8")
+            (fixtures / "ancestors").write_text(
+                "".join(f"{candidate} {descendant}\n"
+                        for candidate, descendant in scenario["ancestors"]), encoding="utf-8")
+            for candidate, distance in (scenario.get("distances") or {}).items():
+                (fixtures / f"distance-{candidate}").write_text(str(distance), encoding="utf-8")
+            for candidate, distance in (scenario.get("first_parent_distances") or {}).items():
+                (fixtures / f"distance-first-parent-{candidate}").write_text(
+                    str(distance), encoding="utf-8")
+            runs = scenario["runs"]
+            pages = ([workflow_run_page(page) for page in runs]
+                     if runs and isinstance(runs[0], list) else [workflow_run_page(runs)])
+            write_fixture(fixtures / "runs-branch.json", pages)
+            shas = {head, scenario["head_parent"], scenario["gated"]}
+            for document in scenario["commits"].values():
+                shas.update(parent["sha"] for parent in document["parents"] if parent["sha"])
+            for sha in shas:
+                write_fixture(fixtures / f"runs-head-{sha}.json", [workflow_run_page([])])
+                tree = scenario["commits"].get(sha, {}).get("commit", {}).get("tree", {}).get("sha")
+                (fixtures / f"tree-{sha}").write_text((tree or "tree-" + sha) + "\n", encoding="utf-8")
+                if sha in scenario["commits"]:
+                    (fixtures / f"commit-{sha}.json").write_text(
+                        json.dumps(scenario["commits"][sha], separators=(",", ":")),
+                        encoding="utf-8")
+            gated = scenario["gated"]
+            checks = (scenario.get("checks") or {}).get(gated, [check_run("required")])
+            write_fixture(fixtures / f"checks-{gated}.json", [check_run_page(checks)])
+            (fixtures / "pr-count").write_text(
+                str(scenario.get("changed_files", 1)) + "\n", encoding="utf-8")
+            (fixtures / "pr-files").write_text("README.md\n", encoding="utf-8")
+            output = case / "github-output"
+            env = {**os.environ, "FIXTURES": str(fixtures), "REPO": "owner/repo",
+                   "PR_NUMBER": "7", "MERGE_SHA": "merge", "HEAD_SHA": head,
+                   "BASE_SHA": "base", "HEAD_REPO": "owner/repo",
+                   "GITHUB_OUTPUT": str(output), "DOCS_PATH_PATTERNS": "docs/** *.md",
+                   "RELEASE_PATH_PATTERNS": "internal/**", "RELEASE_EXEMPT_PATTERNS": ""}
+            try:
+                result = subprocess.run(["bash", "-c", script], env=env, cwd=case,
+                                        capture_output=True, text=True, timeout=20,
+                                        check=False)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                return [f"workflows self-check: merged {scenario['label']} proof: {error}"]
+            if result.returncode != scenario["code"]:
+                return [f"workflows self-check: merged {scenario['label']} must exit "
+                        f"{scenario['code']}, got {result.returncode}: "
+                        f"{(result.stderr or result.stdout).strip()}"]
+            if scenario["needle"].lower() not in (result.stdout + result.stderr).lower():
+                return [f"workflows self-check: merged {scenario['label']} must report "
+                        f"{scenario['needle']!r}"]
+            actual = dict(line.split("=", 1) for line in
+                          output.read_text(encoding="utf-8").splitlines() if "=" in line) \
+                if output.exists() else {}
+            expected = {"docs_only": "true", "release_needed": "false"} if scenario["code"] == 0 else {}
+            if actual != expected:
+                return [f"workflows self-check: merged {scenario['label']} must write "
+                        f"{expected!r}, got {actual!r}"]
+    return []
+
+
 def full_gate_behavior_errors(run: str) -> list[str]:
     """Exercise the real full-gate step with fake git, gh and sleep.
 

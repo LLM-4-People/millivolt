@@ -27,7 +27,8 @@ REQUIRED_JOB_IF = (
 MERGED_VALIDATION_IF = (
     "success() && github.event_name == 'pull_request' && "
     "github.event.action == 'closed' && github.base_ref == 'main' && "
-    "github.event.pull_request.merged == true"
+    "github.event.pull_request.merged == true && "
+    "github.event.pull_request.user.login != 'dependabot[bot]'"
 )
 
 
@@ -406,23 +407,23 @@ def promotion_suite_errors(run: str) -> list[str]:
     """Return the missing suite-scoping needles for a merged-promotion proof.
 
     The reviewed `required` check must belong to the canonical check.yml
-    testing run for the reviewed commit. A commit-wide check-runs listing also
+    testing run for the selected commit. A commit-wide check-runs listing also
     carries every other workflow run on the same commit, so the canonical run
-    selector, the suite id and its presence guard are all load-bearing.
+    selector, the suite id and its presence guard are all load-bearing. Run
+    discovery and the per-commit validation walk are unbounded; every delta
+    guard remains fail closed.
     """
     errors = []
     for needle in (
         'select(.path == ".github/workflows/check.yml")',
         'select(.event == "push" or .event == "workflow_dispatch")',
         'select(.head_branch == "testing")',
-        'select(.head_sha == $sha)',
-        'if [ -z "$suite" ]; then',
+        'if [ -z "$gated" ] || [ -z "$suite" ] || [ "$suite" = "0" ]; then',
         'select(.check_suite.id == $suite)',
-        # The reviewed head may be an empty merge or a docs/site-only push,
-        # neither of which starts a run. The walk must stay bounded, must
-        # refuse a truncated file list, and must refuse a code delta with no
-        # gate of its own.
-        'for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do',
+        'actions/runs?branch=testing&per_page=100',
+        'git merge-base --is-ancestor "$candidate" "$head_first_parent"',
+        'git rev-list --count --first-parent "$candidate..$HEAD_SHA"',
+        'while [ "$cursor" != "$gated" ]; do',
         'if [ -z "$parent" ]; then',
         # "Empty" must be decided by tree identity, never by an absent file
         # list: the commit API reports a merge's diff against a base rather than
@@ -437,6 +438,8 @@ def promotion_suite_errors(run: str) -> list[str]:
     ):
         if needle not in run:
             errors.append(f"check.yml: merged promotion proof is missing {needle}")
+    if re.search(r"for _ in 1 2 3", run) or "max-count" in run:
+        errors.append("check.yml: merged promotion proof must not bound history by commit count")
     return errors
 
 
@@ -450,13 +453,27 @@ def check_promotion(checks: dict, errors: list[str]) -> None:
 
     required_steps = steps(required_job)
     promotion_checkout = next((step for step in required_steps
-                               if str(step.get("uses", "")).startswith("actions/checkout@")), {})
+                               if step.get("name") == "Check out the promotion merge"), {})
     checkout_options = promotion_checkout.get("with") or {}
     if checkout_options.get("fetch-depth") != 0:
         errors.append("check.yml: promotion checkout must fetch full history (fetch-depth: 0)")
     if checkout_options.get("persist-credentials") is not False:
         errors.append("check.yml: promotion checkout must set persist-credentials: false")
+    merged_checkout = next((step for step in required_steps
+                            if step.get("name") == "Check out merged promotion history"), {})
+    merged_checkout_options = merged_checkout.get("with") or {}
+    if not str(merged_checkout.get("uses", "")).startswith("actions/checkout@"):
+        errors.append("check.yml: merged promotion validation must check out the reviewed history")
+    elif merged_checkout_options != {
+            "ref": "${{ github.event.pull_request.head.sha }}",
+            "persist-credentials": False,
+            "fetch-depth": 0}:
+        errors.append("check.yml: merged promotion checkout must pin the reviewed head, "
+                      "fetch full history and not persist credentials")
 
+    if " ".join(str(merged_checkout.get("if", "")).split()) != MERGED_VALIDATION_IF:
+        errors.append("check.yml: merged promotion checkout condition must be exactly "
+                      + MERGED_VALIDATION_IF)
     merged_step = next((step for step in required_steps
                         if step.get("name") == "Validate merged promotion"), {})
     if not merged_step:
@@ -472,11 +489,13 @@ def check_promotion(checks: dict, errors: list[str]) -> None:
             'gh api "repos/$REPO/git/commits/$MERGE_SHA"',
             '.parents[].sha',
             'compare/$MERGE_SHA...main',
-            'actions/runs?head_sha=$gated&per_page=100',
+            'actions/runs?branch=testing&per_page=100',
             'select(.path == ".github/workflows/check.yml")',
             'select(.event == "push" or .event == "workflow_dispatch")',
             'select(.head_branch == "testing")',
-            'select(.head_sha == $sha)',
+            'git merge-base --is-ancestor "$candidate" "$head_first_parent"',
+            'git rev-list --count --first-parent "$candidate..$HEAD_SHA"',
+            'while [ "$cursor" != "$gated" ]; do',
             'select(.check_suite.id == $suite)',
             'check-runs?filter=all&per_page=100',
             '.name == "required" and .status == "completed"',
@@ -501,7 +520,8 @@ def check_promotion(checks: dict, errors: list[str]) -> None:
             ("the suite selector", merged_run.replace(
                 '| select(.check_suite.id == $suite)\n', '', 1)),
             ("the missing-suite guard", merged_run.replace(
-                'if [ -z "$suite" ]; then', 'if false; then', 1)),
+                'if [ -z "$gated" ] || [ -z "$suite" ] || [ "$suite" = "0" ]; then',
+                'if false; then', 1)),
             ("the canonical-run selector", merged_run.replace(
                 '| select(.path == ".github/workflows/check.yml")\n', '', 1)),
         ):
@@ -514,6 +534,8 @@ def check_promotion(checks: dict, errors: list[str]) -> None:
                 "github.event.pull_request.merged == true", "true")),
             ("broadening to closed testing PRs", merged_if.replace(
                 "github.base_ref == 'main'", "true")),
+            ("allowing Dependabot merged promotion validation", merged_if.replace(
+                "github.event.pull_request.user.login != 'dependabot[bot]'", "true")),
         ):
             if mutated_if == merged_if:
                 errors.append(f"workflows self-check: cannot mutate {label}")
@@ -529,7 +551,8 @@ def check_promotion(checks: dict, errors: list[str]) -> None:
     for step in required_steps:
         name = str(step.get("name", ""))
         step_if = " ".join(str(step.get("if", "")).split())
-        if (name not in ("Require every gate", "Validate merged promotion") and
+        if (name not in ("Require every gate", "Check out merged promotion history",
+                         "Validate merged promotion") and
                 "github.event_name == 'pull_request'" in step_if and
                 "github.event.action != 'closed'" not in step_if):
             errors.append(f"check.yml: promotion step must not run on a merged PR: {name}")
