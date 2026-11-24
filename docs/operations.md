@@ -274,7 +274,10 @@ reports no restart. Uninstall removes the archive and its install state. Update
 and rollback consult the managed install record: a verified `.mvplugin` archive
 placed directly in the plugin directory is adopted into the lock at boot (source
 `boot`), so it gains a record and the managed actions work on it; a legacy
-`.wasm` pair carries no record and is refused honestly as not installed.
+`.wasm` pair carries no record and is refused honestly as not installed. The
+dashboard disables Check updates, Roll back and Uninstall for that boot-captured
+unmanaged row with an explicit no-install-record reason; global Pin remains
+independent.
 
 Two UI honesty notes. The check-driven update flow surfaces only server-verified
 newer candidates, so the downgrade confirmation is unreachable from it by design;

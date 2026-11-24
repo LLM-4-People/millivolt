@@ -662,7 +662,9 @@ The view has these surfaces:
   server; JavaScript does not compare versions or archive bytes. A staged-unload
   id disables every loaded-row mutation with an accessible reason, while a
   staged load keeps a valid rollback cancel path. A missing retained target
-  disables rollback with a reason. Roll back and Uninstall confirm through the
+  disables rollback with a reason. A boot-captured `managed:false` legacy module
+  disables Check updates, Roll back and Uninstall with an explicit no-install-record
+  reason; global Pin remains independent. Roll back and Uninstall confirm through the
   shared destructive dialog with cancel focused first; the update dialog names
   the added-capability allowance. Every action's accessible name carries a
   visually-hidden `for <id>` suffix (the candidate Update button too), so two

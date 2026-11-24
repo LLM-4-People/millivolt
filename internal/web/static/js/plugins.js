@@ -611,6 +611,7 @@ function plugControlGate(action, cfg, module, install) {
   else if (action === 'plugin-pin') { if (!cfg.enabled) missing.push('plugins_enabled'); storage(); }
   if (module && PLUG_MODULE_ACTIONS.has(action)) {
     if (install && install.staged === 'unload') stateReason = 'unavailable: restart to unload this module';
+    else if (module.managed === false) stateReason = 'unavailable: this module has no install record';
     else if (action === 'plugin-rollback' && install && install.rollback_available === false) {
       stateReason = 'unavailable: no retained rollback archive';
     }
