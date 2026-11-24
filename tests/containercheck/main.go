@@ -50,6 +50,48 @@ const (
 	composePidsLimit   = 512     // Fork/thread amplification bound.
 )
 
+// smokeVolumeSpecs is the one owner for the native fixture's persistence
+// volumes. Each invocation mints all three names, mounts them at the declared
+// targets and copies the same targets into its stopped-container recovery.
+var smokeVolumeSpecs = []struct {
+	suffix string
+	target string
+}{
+	{suffix: "data", target: "/data"},
+	{suffix: "config", target: "/config"},
+	{suffix: "plugins", target: "/plugins"},
+}
+
+const (
+	pluginVolumeProbeName = ".millivolt-containercheck-volume"
+	pluginVolumeProbeBody = "millivolt nonroot plugin volume fixture\n"
+)
+
+func smokeVolumes(name string) []string {
+	volumes := make([]string, 0, len(smokeVolumeSpecs))
+	for _, spec := range smokeVolumeSpecs {
+		volumes = append(volumes, name+"-"+spec.suffix)
+	}
+	return volumes
+}
+
+func smokeMounts(volumes []string) ([]string, error) {
+	if len(volumes) != len(smokeVolumeSpecs) {
+		return nil, fmt.Errorf("smoke requires exactly %d persistence volumes", len(smokeVolumeSpecs))
+	}
+	seen := make(map[string]bool, len(volumes))
+	args := make([]string, 0, 2*len(volumes))
+	for i, spec := range smokeVolumeSpecs {
+		volume := volumes[i]
+		if volume == "" || seen[volume] {
+			return nil, fmt.Errorf("smoke volume %q must be nonempty and unique", volume)
+		}
+		seen[volume] = true
+		args = append(args, "--mount", "type=volume,source="+volume+",target="+spec.target)
+	}
+	return args, nil
+}
+
 func main() {
 	image := flag.String("image", "", "already-loaded local image ID")
 	inside := flag.String("inside", "", "internal container phase")
@@ -213,12 +255,16 @@ func check(image string) error {
 		}
 	}()
 	create := func(name string) (string, error) {
-		volumes := []string{name + "-data", name + "-config"}
+		volumes := smokeVolumes(name)
 		for _, volume := range volumes {
 			if _, err := command(ctx, "volume", "create", volume); err != nil {
 				return "", err
 			}
 			created = append(created, volume)
+		}
+		mounts, err := smokeMounts(volumes)
+		if err != nil {
+			return "", err
 		}
 		args := []string{"create", "--pull", "never", "--name", name, "--network", "none", "--read-only", "--cap-drop", "ALL",
 			"--security-opt", "no-new-privileges", "--env", smokeEnv + "=1",
@@ -227,9 +273,9 @@ func check(image string) error {
 			// and size as the deployment 16m tmpfs. Backup staging is pinned
 			// next to db_path by package tests, not by shrinking /tmp.
 			"--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m",
-			"--mount", "type=volume,source=" + volumes[0] + ",target=/data",
-			"--mount", "type=volume,source=" + volumes[1] + ",target=/config",
-			"--mount", "type=bind,source=" + executable + ",target=/containercheck,readonly", image}
+		}
+		args = append(args, mounts...)
+		args = append(args, "--mount", "type=bind,source="+executable+",target=/containercheck,readonly", image)
 		containerID, err := command(ctx, args...)
 		if err != nil {
 			return "", err
@@ -257,6 +303,7 @@ func check(image string) error {
 	if _, err := command(ctx, "start", container); err != nil {
 		return err
 	}
+	var restored, archiveDir string
 	for _, phase := range []string{"seed", "verify"} {
 		if _, err := command(ctx, "exec", container, "/containercheck", "-inside", phase); err != nil {
 			return err
@@ -315,28 +362,30 @@ func check(image string) error {
 			return err
 		}
 		if phase == "seed" {
+			// Recovery uses another stopped container with fresh volumes, never
+			// the source volumes or a helper image. Copy while the seed's plugin
+			// marker still exists; the original verify removes only its own copy.
+			restored, err = create(name + "-restored")
+			if err != nil {
+				return err
+			}
+			archiveDir, err = os.MkdirTemp("", "millivolt-container-backup-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(archiveDir) // Only this invocation's private scratch tree.
+			for _, spec := range smokeVolumeSpecs {
+				if err := daemon.copyVolumeArchive(ctx, container, restored, spec.target, filepath.Join(archiveDir, filepath.Base(spec.target)+".tar")); err != nil {
+					return err
+				}
+			}
 			if _, err := command(ctx, "start", container); err != nil {
 				return err
 			}
 		}
 	}
-	// The original stop/start/verify smoke remains above. Recovery uses another
-	// stopped container with fresh volumes, never the source volumes or a helper
-	// image, and must boot with the same saved settings and single durable row.
-	restored, err := create(name + "-restored")
-	if err != nil {
-		return err
-	}
-	archiveDir, err := os.MkdirTemp("", "millivolt-container-backup-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(archiveDir) // Only this invocation's private scratch tree.
-	for _, volume := range []string{"/data", "/config"} {
-		if err := daemon.copyVolumeArchive(ctx, container, restored, volume, filepath.Join(archiveDir, filepath.Base(volume)+".tar")); err != nil {
-			return err
-		}
-	}
+	// The restored fixture must boot with the same saved settings, single
+	// durable row and runtime-owned plugin marker copied from the stopped seed.
 	if _, err := command(ctx, "start", restored); err != nil {
 		return err
 	}
@@ -502,6 +551,81 @@ func probeGuard() error {
 	return nil
 }
 
+func validatePluginVolumeOwner(uid, gid, wantUID, wantGID int) error {
+	if uid != wantUID || gid != wantGID {
+		return fmt.Errorf("plugin volume owner %d:%d, want runtime owner %d:%d", uid, gid, wantUID, wantGID)
+	}
+	return nil
+}
+
+func writePluginVolumeProbe(path string) (err error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	if _, err := io.WriteString(file, pluginVolumeProbeBody); err != nil {
+		return err
+	}
+	return file.Sync()
+}
+
+func checkPluginVolumeProbe(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if string(data) != pluginVolumeProbeBody {
+		return errors.New("plugin volume probe bytes changed")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		return errors.New("plugin volume probe must be a regular private file")
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("plugin volume probe ownership is unavailable")
+	}
+	return validatePluginVolumeOwner(int(owner.Uid), int(owner.Gid), os.Getuid(), os.Getgid())
+}
+
+// exercisePluginVolume proves the mounted directory is runtime-owned and can
+// persist a private archive/lock/upload-staging stand-in. Seed creates and
+// reads it; verify reads and removes it. A failed read never removes evidence.
+func exercisePluginVolume(dir, phase string) error {
+	if phase != "seed" && phase != "verify" {
+		return fmt.Errorf("unknown plugin volume phase %q", phase)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("plugin volume must be a real directory")
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("plugin volume ownership is unavailable")
+	}
+	if err := validatePluginVolumeOwner(int(owner.Uid), int(owner.Gid), os.Getuid(), os.Getgid()); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, pluginVolumeProbeName)
+	if phase == "seed" {
+		if err := writePluginVolumeProbe(path); err != nil {
+			return err
+		}
+		return checkPluginVolumeProbe(path)
+	}
+	if err := checkPluginVolumeProbe(path); err != nil {
+		return err
+	}
+	return os.Remove(path)
+}
+
 type snapshot struct {
 	Records []struct {
 		Client string `json:"client"`
@@ -626,6 +750,9 @@ func probe(phase string) error {
 	}
 	if err := probeGuard(); err != nil {
 		return err
+	}
+	if err := exercisePluginVolume("/plugins", phase); err != nil {
+		return fmt.Errorf("plugin volume: %w", err)
 	}
 	// The whole dashboard plane is gated: every read below rides an
 	// authenticated transport, while the negative checks use a plain client.
