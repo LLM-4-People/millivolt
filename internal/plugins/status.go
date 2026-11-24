@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/LLM-4-People/millivolt"
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
 )
 
@@ -222,6 +223,10 @@ func (i *instance) metricSnapshot() []MetricObservation {
 const (
 	stagedLoad   = "load"
 	stagedUnload = "unload"
+
+	rollbackDirectionBackward   = "rollback"
+	rollbackDirectionForward    = "rollforward"
+	rollbackDirectionByteSwitch = "switch"
 )
 
 // InstallStatus is one committed install projected against the boot-loaded
@@ -230,13 +235,47 @@ const (
 // record; LoadedVersion is the running module's version. Staged is "load",
 // "unload" or "" (settled). A loaded archive is settled only when both its
 // version and boot-captured archive digest match the committed install.
+// Rollback* projects the retained previous archive as the next reversible
+// action, including server-classified direction and restart truth.
 type InstallStatus struct {
-	ID            string `json:"id"`
-	Version       string `json:"version"`
-	Source        string `json:"source"`
-	Loaded        bool   `json:"loaded"`
-	LoadedVersion string `json:"loaded_version,omitempty"`
-	Staged        string `json:"staged"`
+	ID                      string `json:"id"`
+	Version                 string `json:"version"`
+	Source                  string `json:"source"`
+	ArchiveSHA256           string `json:"archive_sha256,omitempty"`
+	Loaded                  bool   `json:"loaded"`
+	LoadedVersion           string `json:"loaded_version,omitempty"`
+	LoadedArchiveSHA256     string `json:"loaded_archive_sha256,omitempty"`
+	Staged                  string `json:"staged"`
+	RollbackAvailable       bool   `json:"rollback_available"`
+	RollbackDirection       string `json:"rollback_direction,omitempty"`
+	RollbackVersion         string `json:"rollback_version,omitempty"`
+	RollbackArchiveSHA256   string `json:"rollback_archive_sha256,omitempty"`
+	RollbackRestartRequired bool   `json:"rollback_restart_required"`
+}
+
+// archiveRestartRequired is the single loaded-versus-target byte comparison.
+// It sees the boot snapshot, so callers never infer restart truth from version
+// strings or from the mutable lock alone.
+func archiveRestartRequired(status Status, id, targetDigest string) bool {
+	if targetDigest == "" {
+		return true
+	}
+	for _, module := range status.Modules {
+		if module.ID == id {
+			return module.ArchiveSHA256 != targetDigest
+		}
+	}
+	return true
+}
+
+// RestartRequiredForArchive reports whether loading targetDigest for id would
+// replace the boot-loaded bytes. A nil runtime has no loaded match and therefore
+// always requires a restart.
+func (r *Runtime) RestartRequiredForArchive(id, targetDigest string) bool {
+	if r == nil {
+		return true
+	}
+	return archiveRestartRequired(r.Status(), id, targetDigest)
 }
 
 // InstallStatuses projects the committed install set (the lock document)
@@ -248,9 +287,9 @@ type InstallStatus struct {
 // equality is authoritative for capability equality because capabilities live
 // inside the hashed archive. A legacy .wasm pair or a lockless boot load carries
 // Managed=false and never stages an unload: without a boot record there is no
-// committed state to remove. The caller
-// reads the lock document once per status request; a missing document is
-// empty committed state (LoadLocks), never an error.
+// committed state to remove. The caller reads the lock document once per status
+// request; a missing document is empty committed state (LoadLocks), never an
+// error.
 func InstallStatuses(status Status, locks *Locks) ([]InstallStatus, bool) {
 	loaded := make(map[string]ModuleStatus, len(status.Modules))
 	for _, m := range status.Modules {
@@ -275,11 +314,35 @@ func InstallStatuses(status Status, locks *Locks) ([]InstallStatus, bool) {
 		if recorded {
 			entry.Version = state.Version
 			entry.Source = state.Source
+			entry.ArchiveSHA256 = state.ArchiveSHA256
 		}
 		m, isLoaded := loaded[id]
 		entry.Loaded = isLoaded
 		if isLoaded {
 			entry.LoadedVersion = m.Version
+			entry.LoadedArchiveSHA256 = m.ArchiveSHA256
+		}
+		if recorded && state.Previous != nil {
+			previous := state.Previous
+			entry.RollbackVersion = previous.Version
+			entry.RollbackArchiveSHA256 = previous.ArchiveSHA256
+			entry.RollbackRestartRequired = archiveRestartRequired(status, id, previous.ArchiveSHA256)
+			comparison, err := millivolt.CompareVersions(previous.Version, state.Version)
+			if err != nil {
+				// LoadLocks validates versions. Keep a hand-built invalid state
+				// fail-closed rather than guessing a direction in the UI.
+				entry.RollbackDirection = ""
+			} else {
+				entry.RollbackAvailable = true
+				switch {
+				case comparison < 0:
+					entry.RollbackDirection = rollbackDirectionBackward
+				case comparison > 0:
+					entry.RollbackDirection = rollbackDirectionForward
+				default:
+					entry.RollbackDirection = rollbackDirectionByteSwitch
+				}
+			}
 		}
 		switch {
 		case recorded && (!isLoaded || state.Version != m.Version || state.ArchiveSHA256 != m.ArchiveSHA256):

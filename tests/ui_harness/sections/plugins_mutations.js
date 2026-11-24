@@ -203,6 +203,46 @@ module.exports = async function pluginsMutations(H) {
     }
   }
 
+  // ---- retained rollback direction owns the confirmation and receipt words;
+  // the endpoint stays rollback while the server names roll-forward or a
+  // neutral same-version archive switch explicitly. ----
+  {
+    for (const row of [
+      { direction: 'rollback', label: 'Roll back', title: 'Roll back plugin', receipt: 'Rolled back', restart: false },
+      { direction: 'rollforward', label: 'Roll forward', title: 'Roll forward plugin', receipt: 'Rolled forward', restart: true },
+      { direction: 'switch', label: 'Switch archive', title: 'Switch plugin archive', receipt: 'Switched archive', restart: true },
+    ]) {
+      const doc = pluginDocFixture({ installs: [{
+        id: 'example-plugin', version: '1.0.0', source: 'github:owner/repo@v1.0.0',
+        loaded: true, loaded_version: '1.0.0', staged: '', rollback_available: true,
+        rollback_direction: row.direction, rollback_version: '1.0.0',
+        rollback_archive_sha256: 'b'.repeat(64), rollback_restart_required: row.restart,
+      }] });
+      const state = { doc, reports: { '/admin/plugins/rollback': { id: 'example-plugin', version: '1.0.0', restart_required: row.restart } } };
+      const { sw, sd } = await pluginControlsReady(H, state);
+      const originalConfirm = sw.ocConfirm;
+      let asked = null;
+      sw.ocConfirm = opts => { asked = opts; return Promise.resolve(true); };
+      try {
+        const button = sd.querySelector('[data-operator="plugin-rollback"]');
+        check('the ' + row.direction + ' control is never labelled as an ambiguous rollback',
+          button.childNodes[0].textContent.trim() === row.label);
+        button.click();
+        await settleUntil(() => postsTo(state, '/admin/plugins/rollback').length === 1);
+        check('the ' + row.direction + ' confirmation uses the projected direction',
+          !!asked && asked.title === row.title && asked.confirm === row.label &&
+          asked.body.includes(row.label) && asked.danger === true &&
+          (row.restart ? asked.body.includes('after a process restart') : asked.body.includes('no restart is required')));
+        await settleUntil(() => sd.getElementById('plugin-status').textContent.includes(row.receipt));
+        check('the ' + row.direction + ' receipt uses the projected direction',
+          sd.getElementById('plugin-status').textContent.includes(row.receipt + ' example-plugin to v1.0.0') &&
+          (row.restart ? sd.getElementById('plugin-status').textContent.includes('restart required to load')
+            : !sd.getElementById('plugin-status').textContent.includes('restart required')));
+      } finally { sw.ocConfirm = originalConfirm; }
+      sw.close();
+    }
+  }
+
   // ---- update check + capability allowance confirmation ----
   {
     const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0', resolved_version: '1.1.0' };

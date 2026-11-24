@@ -202,6 +202,22 @@ function renderPluginUnavailable() {
 // so the pre-document state renders the same copy from the same owner.
 const PLUGIN_NOTE = 'Plugins load at boot and run isolated per request. Configure paths, switches and trust in Settings, then restart to apply. Management actions stage changes for the next restart.';
 
+// PLUG_ROLLBACK_COPY is the one UI vocabulary for the server-classified
+// retained-target direction. JavaScript never compares versions or digests.
+const PLUG_ROLLBACK_COPY = {
+  rollback: { label: 'Roll back', title: 'Roll back plugin', receipt: 'Rolled back' },
+  rollforward: { label: 'Roll forward', title: 'Roll forward plugin', receipt: 'Rolled forward' },
+  switch: { label: 'Switch archive', title: 'Switch plugin archive', receipt: 'Switched archive' },
+};
+const PLUG_MODULE_ACTIONS = new Set(['plugin-check', 'plugin-update', 'plugin-rollback', 'plugin-uninstall']);
+function plugInstallFor(id) {
+  const installs = pluginDoc && Array.isArray(pluginDoc.installs) ? pluginDoc.installs : [];
+  return installs.find(entry => entry && entry.id === id) || null;
+}
+function plugRollbackCopy(install) {
+  return PLUG_ROLLBACK_COPY[install && install.rollback_direction] || PLUG_ROLLBACK_COPY.rollback;
+}
+
 function renderPluginSummary() {
   const st = pluginDoc.status || {};
   const cfg = pluginDoc.config || {};
@@ -250,6 +266,7 @@ function plugModuleHTML(m) {
     .map(x => `<span class="plug-metric">${escapeHtml(x.name)} <b>${vt(fmt(x.value), fmtFull(x.value))}</b></span>`)
     .join('');
   const id = escapeHtml(String(m.id));
+  const rollback = plugRollbackCopy(plugInstallFor(m.id));
   // No ABI chip: the manifest boundary rejects every value but v1, so a
   // per-row chip could never differ from the current ABI (F18f).
   return `<div class="plug-module" data-plugin-id="${id}" role="group" aria-label="Module ${id}">` +
@@ -263,7 +280,7 @@ function plugModuleHTML(m) {
     (metrics ? `<div class="plug-metrics">${metrics}</div>` : '') +
     `<div class="plug-actions">` +
     `<button type="button" class="btn" data-operator="plugin-check" data-value="${id}" data-focus-key="check-${id}">Check updates<span class="visually-hidden"> for ${id}</span></button>` +
-    `<button type="button" class="btn" data-operator="plugin-rollback" data-value="${id}" data-focus-key="rollback-${id}">Roll back<span class="visually-hidden"> for ${id}</span></button>` +
+    `<button type="button" class="btn" data-operator="plugin-rollback" data-value="${id}" data-focus-key="rollback-${id}">${rollback.label}<span class="visually-hidden"> for ${id}</span></button>` +
     `<button type="button" class="btn btn-danger" data-operator="plugin-uninstall" data-value="${id}" data-focus-key="uninstall-${id}">Uninstall<span class="visually-hidden"> for ${id}</span></button>` +
     `</div></div>`;
 }
@@ -534,9 +551,10 @@ function pluginRestoreFocus(token) {
 }
 
 // plugControlGate is the one owner of a management control's config
-// availability AND its explanation (F11): the same gate facts decide the
-// disabled state and name the missing settings, so the five route gate chains
-// and the reason cannot drift. The reason is '' when the control is available.
+// availability, per-id committed-state availability AND its explanation (F11):
+// the same gate facts decide the disabled state and name the missing settings
+// or impossible row action, so the route gate chains and the reason cannot
+// drift. The reason is '' when the control is available.
 // Availability mirrors every route's full config-level gate chain, so a
 // control is enabled exactly when each config gate on its route passes
 // (R2-C18, V2-1): requirePluginStorage (dir + lock_file) guards every
@@ -549,8 +567,9 @@ function pluginRestoreFocus(token) {
 // and Verify accepts an empty dir with an empty ok report. Filesystem and
 // content state (inbox contents, installed ids, signatures, network) remain
 // honest server refusals the document cannot carry.
-function plugControlGate(action, cfg) {
+function plugControlGate(action, cfg, module, install) {
   const missing = [];
+  let stateReason = '';
   const storage = () => {
     if (!cfg.dir) missing.push('plugin_dir');
     if (!cfg.lock_file) missing.push('plugin_lock_file');
@@ -564,7 +583,15 @@ function plugControlGate(action, cfg) {
   else if (action === 'plugin-inbox') { if (!cfg.inbox_dir) missing.push('plugin_inbox_dir'); storage(); }
   else if (action === 'plugin-upload' || action === 'plugin-uninstall' || action === 'plugin-rollback') storage();
   else if (action === 'plugin-pin') { if (!cfg.enabled) missing.push('plugins_enabled'); storage(); }
-  if (!missing.length) return { unavailable: false, reason: '' };
+  if (module && PLUG_MODULE_ACTIONS.has(action)) {
+    if (install && install.staged === 'unload') stateReason = 'unavailable: restart to unload this module';
+    else if (action === 'plugin-rollback' && install && install.rollback_available === false) {
+      stateReason = 'unavailable: no retained rollback archive';
+    }
+  }
+  if (!missing.length) {
+    return stateReason ? { unavailable: true, reason: stateReason } : { unavailable: false, reason: '' };
+  }
   const list = missing.length === 1 ? missing[0]
     : missing.slice(0, -1).join(', ') + ' and ' + missing[missing.length - 1];
   return { unavailable: true, reason: 'unavailable: set ' + list };
@@ -585,7 +612,11 @@ function syncPluginControls() {
   const focused = captureFocus(pane, plugFocusKey);
   if (focused) pluginBusyFocus = focused;
   document.querySelectorAll('#view-plugins [data-operator]').forEach(btn => {
-    const gate = plugControlGate(btn.dataset.operator, cfg);
+    const id = btn.dataset.value || '';
+    const modules = pluginDoc && Array.isArray(pluginDoc.status?.modules) ? pluginDoc.status.modules : [];
+    const module = id ? modules.find(m => m && m.id === id) || null : null;
+    const install = id ? plugInstallFor(id) : null;
+    const gate = plugControlGate(btn.dataset.operator, cfg, module, install);
     // A verified candidate without a source reference cannot be updated: the
     // update must post the exact source the check verified, never an empty
     // reference the server would re-resolve to a different release (F18c).
@@ -852,16 +883,21 @@ async function pluginUpdate(button) {
 }
 
 async function pluginRollback(id) {
+  const install = plugInstallFor(id);
+  const copy = plugRollbackCopy(install);
+  const target = String(install && install.rollback_version || '');
+  const restart = !install || install.rollback_restart_required !== false;
   const ok = await ocConfirm({
-    title: 'Roll back plugin',
-    body: 'Roll back ' + id + ' to its previous archived version? The restored archive loads after a process restart.',
-    confirm: 'Roll back',
+    title: copy.title,
+    body: copy.label + ' ' + id + (target ? ' to v' + target : ' to its retained archived version') + '? ' +
+      (restart ? 'The restored archive loads after a process restart.' : 'The retained archive is already running; no restart is required.'),
+    confirm: copy.label,
     danger: true,
     home: '#view-plugins',
   });
   if (!ok) return;
   await pluginMutate({ id }, report => {
-    pluginReceipt('Rolled back ' + id + ' to v' + report.version, report.restart_required, false, 'plugin-rollback');
+    pluginReceipt(copy.receipt + ' ' + id + ' to v' + report.version, report.restart_required, false, 'plugin-rollback');
     pluginResync();
   }, { route: '/admin/plugins/rollback', valid: pluginRollbackValid, fail: 'could not roll back the plugin' });
 }

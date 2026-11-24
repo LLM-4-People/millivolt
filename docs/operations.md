@@ -265,18 +265,22 @@ curl -X POST http://127.0.0.1:8080/admin/plugins/update \
 ```
 
 Rollback restores the recorded previous archive after full verification and keeps
-the rolled-from version as the new previous, so it stays reversible. Uninstall
-removes the archive and its install state. Update and rollback consult the managed
-install record: a verified `.mvplugin` archive placed directly in the plugin
-directory is adopted into the lock at boot (source `boot`), so it gains a record
-and the managed actions work on it; a legacy `.wasm` pair carries no record and is
-refused honestly as not installed.
+the rolled-from version as the new previous, so it stays reversible. Status
+projects that retained target and classifies the next action as `rollback`,
+`rollforward`, or a neutral `switch` for a same-version byte change. The update
+and rollback receipts derive `restart_required` from the target archive digest
+against the boot-loaded bytes: rolling back to the already-running archive
+reports no restart. Uninstall removes the archive and its install state. Update
+and rollback consult the managed install record: a verified `.mvplugin` archive
+placed directly in the plugin directory is adopted into the lock at boot (source
+`boot`), so it gains a record and the managed actions work on it; a legacy
+`.wasm` pair carries no record and is refused honestly as not installed.
 
 Two UI honesty notes. The check-driven update flow surfaces only server-verified
 newer candidates, so the downgrade confirmation is unreachable from it by design;
-a downgrade would need a separate explicit-source affordance. The rollback button
-is always offered, and the server refuses honestly when no previous archive or
-install record exists.
+a downgrade would need a separate explicit-source affordance. A staged-unload
+id has no enabled row mutations, and a missing retained rollback target disables
+the rollback action with a reason instead of offering a guaranteed refusal.
 
 ### Verify and pin
 

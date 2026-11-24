@@ -681,7 +681,7 @@ func TestInstallStatusesProjection(t *testing.T) {
 				return state
 			}()},
 			want: []InstallStatus{
-				{ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0", Loaded: true, LoadedVersion: "0.1.0"},
+				{ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0", ArchiveSHA256: strings.Repeat("a", 64), Loaded: true, LoadedVersion: "0.1.0", LoadedArchiveSHA256: strings.Repeat("a", 64)},
 			},
 		},
 		{
@@ -693,8 +693,29 @@ func TestInstallStatusesProjection(t *testing.T) {
 				return state
 			}()},
 			want: []InstallStatus{
-				{ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0", Loaded: true, LoadedVersion: "0.1.0", Staged: "load"},
+				{ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0", ArchiveSHA256: strings.Repeat("b", 64), Loaded: true, LoadedVersion: "0.1.0", LoadedArchiveSHA256: strings.Repeat("a", 64), Staged: "load"},
 			},
+			pending: true,
+		},
+		{
+			name:   "same version byte switch retains a neutral rollback direction",
+			status: Status{Modules: []ModuleStatus{withDigest(module("alpha", "0.1.0", true), strings.Repeat("a", 64))}},
+			installs: map[string]InstallState{"alpha": func() InstallState {
+				state := record("0.1.0")
+				state.ArchiveSHA256 = strings.Repeat("b", 64)
+				state.Previous = &PreviousInstallState{
+					Version: "0.1.0", Archive: "alpha.mvplugin.prev",
+					ArchiveSHA256: strings.Repeat("a", 64), Source: state.Source,
+				}
+				return state
+			}()},
+			want: []InstallStatus{{
+				ID: "alpha", Version: "0.1.0", Source: "github:owner/repo@v0.1.0",
+				ArchiveSHA256: strings.Repeat("b", 64), Loaded: true, LoadedVersion: "0.1.0",
+				LoadedArchiveSHA256: strings.Repeat("a", 64), Staged: "load",
+				RollbackAvailable: true, RollbackDirection: "switch", RollbackVersion: "0.1.0",
+				RollbackArchiveSHA256: strings.Repeat("a", 64), RollbackRestartRequired: false,
+			}},
 			pending: true,
 		},
 		{
@@ -834,5 +855,70 @@ func TestSameVersionReinstallProjectsLoadedArchiveDigest(t *testing.T) {
 	}
 	if digest := statusDigest(); digest != loadedState.ArchiveSHA256 {
 		t.Fatalf("running digest changed after install: got %q, want boot digest %q", digest, loadedState.ArchiveSHA256)
+	}
+}
+
+// TestRollbackProjectionRetainsDirectionAndRestartTruth proves the lock's
+// retained previous archive is the next action target. Rolling back to the
+// boot-loaded bytes settles the active install, but the next action is an
+// explicit roll-forward and still needs a restart.
+func TestRollbackProjectionRetainsDirectionAndRestartTruth(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
+	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
+	trust := trustedTestTrust(t, key)
+	r := newTestRuntime(t)
+	r.SetLockPath(lockPath)
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LoadDirWithPolicy(context.Background(), dir, trust, locks); err != nil {
+		t.Fatal(err)
+	}
+	next := fetchedArchive(t, "fixture", "0.2.0", key)
+	if _, err := Update(context.Background(), UpdateRequest{ID: "fixture", Source: "github:owner/repo@latest"}, dir, lockPath, trust, fakeSource{fetched: next}); err != nil {
+		t.Fatal(err)
+	}
+	project := func() (staged, direction, target string, restart, pending bool) {
+		t.Helper()
+		current, err := LoadLocks(lockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		installs, isPending := InstallStatuses(r.Status(), current)
+		raw, err := json.Marshal(installs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []struct {
+			Staged                  string `json:"staged"`
+			RollbackDirection       string `json:"rollback_direction"`
+			RollbackVersion         string `json:"rollback_version"`
+			RollbackRestartRequired bool   `json:"rollback_restart_required"`
+		}
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("projection rows = %+v", rows)
+		}
+		return rows[0].Staged, rows[0].RollbackDirection, rows[0].RollbackVersion,
+			rows[0].RollbackRestartRequired, isPending
+	}
+	staged, direction, target, restart, pending := project()
+	if staged != stagedLoad || direction != "rollback" || target != "0.1.0" || restart || !pending {
+		t.Fatalf("updated projection = staged %q direction %q target %q restart %v pending %v", staged, direction, target, restart, pending)
+	}
+	if _, err := Rollback(dir, lockPath, "fixture", trust); err != nil {
+		t.Fatal(err)
+	}
+	staged, direction, target, restart, pending = project()
+	if staged != "" || direction != "rollforward" || target != "0.2.0" || !restart || pending {
+		t.Fatalf("rolled-back projection = staged %q direction %q target %q restart %v pending %v", staged, direction, target, restart, pending)
 	}
 }

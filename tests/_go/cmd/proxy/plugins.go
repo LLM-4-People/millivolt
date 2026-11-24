@@ -507,17 +507,17 @@ func TestAdminPluginStorageCommitIs500(t *testing.T) {
 		{"update", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
 			cfg, trust, key := trustedPluginUpdateFixture(t)
 			source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
-			return cfg, handlePluginUpdate(cfg, trust, source), pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@0.2.0"}`)
+			return cfg, handlePluginUpdate(nil, cfg, trust, source), pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@0.2.0"}`)
 		}},
 		{"rollback", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
 			cfg, trust, key := trustedPluginUpdateFixture(t)
 			source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
 			rec := httptest.NewRecorder()
-			handlePluginUpdate(cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@0.2.0"}`))
+			handlePluginUpdate(nil, cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@0.2.0"}`))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("fixture update: %d %s", rec.Code, rec.Body.String())
 			}
-			return cfg, handlePluginRollback(cfg, trust), pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`)
+			return cfg, handlePluginRollback(nil, cfg, trust), pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`)
 		}},
 		{"pin", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
 			cfg := pluginDirConfig(t)
@@ -1032,10 +1032,24 @@ func TestAdminPluginUpdatesCheck(t *testing.T) {
 
 func TestAdminPluginUpdateAndRollback(t *testing.T) {
 	cfg, trust, key := trustedPluginUpdateFixture(t)
+	cfg.PluginsEnabled = true
 	source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
+	runtime, err := plugins.NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime.SetLockPath(cfg.PluginLockFile)
+	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.LoadDirWithPolicy(context.Background(), cfg.PluginDir, trust, locks); err != nil {
+		t.Fatal(err)
+	}
 
 	rec := httptest.NewRecorder()
-	handlePluginUpdate(cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest"}`))
+	handlePluginUpdate(runtime, cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1043,12 +1057,12 @@ func TestAdminPluginUpdateAndRollback(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.FromVersion != "0.1.0" || report.ToVersion != "0.2.0" {
+	if report.FromVersion != "0.1.0" || report.ToVersion != "0.2.0" || !report.RestartRequired {
 		t.Fatalf("update report = %+v", report)
 	}
 
 	rec = httptest.NewRecorder()
-	handlePluginRollback(cfg, trust).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`))
+	handlePluginRollback(runtime, cfg, trust).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rollback status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1056,15 +1070,33 @@ func TestAdminPluginUpdateAndRollback(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rollback); err != nil {
 		t.Fatal(err)
 	}
-	if rollback.Version != "0.1.0" {
-		t.Fatalf("rollback report = %+v", rollback)
+	if rollback.Version != "0.1.0" || rollback.RestartRequired {
+		t.Fatalf("rollback to running bytes report = %+v, want restart_required false", rollback)
+	}
+
+	rec = httptest.NewRecorder()
+	handlePlugins(runtime, cfg, nil, trust, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status after rollback = %d: %s", rec.Code, rec.Body.String())
+	}
+	var doc pluginInstallDoc
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.RestartPending || len(doc.Installs) != 1 {
+		t.Fatalf("settled rollback document = %+v", doc)
+	}
+	entry := doc.Installs[0]
+	if entry.Staged != "" || !entry.RollbackAvailable || entry.RollbackDirection != "rollforward" ||
+		entry.RollbackVersion != "0.2.0" || entry.RollbackArchiveSHA256 == "" || !entry.RollbackRestartRequired {
+		t.Fatalf("retained roll-forward projection = %+v", entry)
 	}
 }
 
 func TestAdminPluginUpdateRefusals(t *testing.T) {
 	cfg, trust, key := trustedPluginUpdateFixture(t)
 	source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
-	h := handlePluginUpdate(cfg, trust, source)
+	h := handlePluginUpdate(nil, cfg, trust, source)
 
 	for _, body := range []string{`{}`, `{"id":`, `{"id":"absent"}`} {
 		rec := httptest.NewRecorder()
@@ -1089,12 +1121,12 @@ func TestAdminPluginUpdateRefusals(t *testing.T) {
 	// Capability growth needs the explicit confirmation boolean.
 	grownSource := pluginFakeSource{fetched: pluginFetchedWithCapabilities(t, "fixture", "0.3.0", key, "emit_metric", "read:records")}
 	rec = httptest.NewRecorder()
-	handlePluginUpdate(cfg, trust, grownSource).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest"}`))
+	handlePluginUpdate(nil, cfg, trust, grownSource).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest"}`))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "capabilities") {
 		t.Fatalf("capability growth status = %d: %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	handlePluginUpdate(cfg, trust, grownSource).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest","confirm_capability_change":true}`))
+	handlePluginUpdate(nil, cfg, trust, grownSource).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest","confirm_capability_change":true}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("confirmed capability growth status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1112,7 +1144,7 @@ func pluginFetchedWithCapabilities(t *testing.T, id, version string, key ed25519
 
 func TestAdminPluginRollbackRefusals(t *testing.T) {
 	cfg, trust, _ := trustedPluginUpdateFixture(t)
-	h := handlePluginRollback(cfg, trust)
+	h := handlePluginRollback(nil, cfg, trust)
 	for _, body := range []string{`{}`, `{"id":`, `{"id":"absent"}`, `{"id":"fixture"}`} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", body))
@@ -1138,12 +1170,12 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
 
 	rec := httptest.NewRecorder()
-	handlePluginUpdate(cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest"}`))
+	handlePluginUpdate(nil, cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	handlePluginRollback(cfg, trust).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`))
+	handlePluginRollback(nil, cfg, trust).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rollback: %d %s", rec.Code, rec.Body.String())
 	}
@@ -1202,12 +1234,17 @@ type pluginInstallDoc struct {
 		RulePacks []config.RulePackOrigin `json:"rule_packs"`
 	} `json:"config"`
 	Installs []struct {
-		ID            string `json:"id"`
-		Version       string `json:"version"`
-		Source        string `json:"source"`
-		Loaded        bool   `json:"loaded"`
-		LoadedVersion string `json:"loaded_version"`
-		Staged        string `json:"staged"`
+		ID                      string `json:"id"`
+		Version                 string `json:"version"`
+		Source                  string `json:"source"`
+		Loaded                  bool   `json:"loaded"`
+		LoadedVersion           string `json:"loaded_version"`
+		Staged                  string `json:"staged"`
+		RollbackAvailable       bool   `json:"rollback_available"`
+		RollbackDirection       string `json:"rollback_direction"`
+		RollbackVersion         string `json:"rollback_version"`
+		RollbackArchiveSHA256   string `json:"rollback_archive_sha256"`
+		RollbackRestartRequired bool   `json:"rollback_restart_required"`
 	} `json:"installs"`
 	RestartPending bool   `json:"restart_pending"`
 	InstallsError  string `json:"installs_error"`

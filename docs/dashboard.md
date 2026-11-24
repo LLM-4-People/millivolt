@@ -649,11 +649,17 @@ The view has these surfaces:
   update" checkbox, and the verified update candidates. A candidate without a
   source reference disables its Update button with a reason: the update posts
   the exact source the check verified, never an empty reference.
-- **Per-module actions.** Check updates, Roll back and Uninstall. Roll back and
-  Uninstall confirm through the shared destructive dialog with cancel focused
-  first; the update dialog names the added-capability allowance. Every action's
-  accessible name carries a visually-hidden `for <id>` suffix (the candidate
-  Update button too), so two modules never expose identical button names.
+- **Per-module actions.** Check updates, the server-labelled rollback action
+  ("Roll back", "Roll forward", or "Switch archive"), and Uninstall. The label
+  and receipt vocabulary follow the retained target direction projected by the
+  server; JavaScript does not compare versions or archive bytes. A staged-unload
+  id disables every loaded-row mutation with an accessible reason, while a
+  staged load keeps a valid rollback cancel path. A missing retained target
+  disables rollback with a reason. Roll back and Uninstall confirm through the
+  shared destructive dialog with cancel focused first; the update dialog names
+  the added-capability allowance. Every action's accessible name carries a
+  visually-hidden `for <id>` suffix (the candidate Update button too), so two
+  modules never expose identical button names.
 - **Plugin panels card.** Guest descriptors render as declared tools and panels.
   Each descriptor is a labelled group with an h3 naming the plugin; each panel
   is a labelled group with an h4 title.
@@ -676,8 +682,9 @@ Management actions stage changes for the next restart."
 
 Mutation receipts name the result and append the action's own restart truth
 when a restart is pending: " · restart required to load" for install, update
-and rollback, " · restart required to unload the running module" for
-uninstall, and " · restart required to apply the pins" for pin.
+and a rollback that changes the running bytes, " · restart required to unload
+the running module" for uninstall, and " · restart required to apply the pins"
+for pin. A rollback to the already-running archive reports no restart suffix.
 
 Every refusal - server answer, cancelled sign-in prompt, transport failure,
 busy gate or missing input - replaces the previous receipt on the same live

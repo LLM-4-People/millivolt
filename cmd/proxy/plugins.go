@@ -112,8 +112,8 @@ func registerPluginAdminRoutes(mux *http.ServeMux, runtime *plugins.Runtime, cfg
 		mux.Handle("/admin/plugins/install", handlePluginInstall(cfg, trust, source))
 		mux.Handle("/admin/plugins/uninstall", handlePluginUninstall(cfg))
 		mux.Handle("/admin/plugins/updates/check", handlePluginUpdatesCheck(cfg, trust, source))
-		mux.Handle("/admin/plugins/update", handlePluginUpdate(cfg, trust, source))
-		mux.Handle("/admin/plugins/rollback", handlePluginRollback(cfg, trust))
+		mux.Handle("/admin/plugins/update", handlePluginUpdate(runtime, cfg, trust, source))
+		mux.Handle("/admin/plugins/rollback", handlePluginRollback(runtime, cfg, trust))
 		return
 	}
 	mux.Handle("/admin/plugins", pluginDisabledStatusHandler(runtime, cfg, delivery, trust, rulePacks))
@@ -571,7 +571,7 @@ func handlePluginUpdatesCheck(cfg *config.Config, trust *plugins.Trust, source p
 }
 
 // handlePluginUpdate fetches, validates and stages one signed plugin update.
-func handlePluginUpdate(cfg *config.Config, trust *plugins.Trust, source plugins.SourceFetcher) http.Handler {
+func handlePluginUpdate(runtime *plugins.Runtime, cfg *config.Config, trust *plugins.Trust, source plugins.SourceFetcher) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost {
@@ -595,6 +595,7 @@ func handlePluginUpdate(cfg *config.Config, trust *plugins.Trust, source plugins
 			return
 		}
 		auditLog("plugin_update", "id", report.ID, "from", report.FromVersion, "to", report.ToVersion, "outcome", "ok")
+		report.RestartRequired = runtime.RestartRequiredForArchive(report.ID, report.ArchiveSHA256)
 		writePluginsJSON(w, report)
 	})
 }
@@ -602,7 +603,7 @@ func handlePluginUpdate(cfg *config.Config, trust *plugins.Trust, source plugins
 // handlePluginRollback restores the recorded previous archive. The rollback
 // keeps the rolled-from version as the new previous (roll-forward), so the
 // action is reversible and the confirmation stays with the operator UI.
-func handlePluginRollback(cfg *config.Config, trust *plugins.Trust) http.Handler {
+func handlePluginRollback(runtime *plugins.Runtime, cfg *config.Config, trust *plugins.Trust) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost {
@@ -625,6 +626,7 @@ func handlePluginRollback(cfg *config.Config, trust *plugins.Trust) http.Handler
 			return
 		}
 		auditLog("plugin_rollback", "id", report.ID, "version", report.Version, "outcome", "ok")
+		report.RestartRequired = runtime.RestartRequiredForArchive(report.ID, report.ArchiveSHA256)
 		writePluginsJSON(w, report)
 	})
 }

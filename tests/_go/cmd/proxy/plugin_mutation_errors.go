@@ -107,8 +107,8 @@ func TestAdminPluginDomainRefusalsAre400(t *testing.T) {
 		{"inbox", handlePluginInstall(cfg, nil, nil), pluginJSONRequest(http.MethodPost, "/admin/plugins/install", `{"action":"install_inbox"}`), "plugin_inbox_dir"},
 		{"uninstall", handlePluginUninstall(cfg), pluginJSONRequest(http.MethodPost, "/admin/plugins/uninstall", `{"id":"../escape"}`), "invalid plugin id"},
 		{"updates check", handlePluginUpdatesCheck(cfg, trust, pluginErrorSource{}), pluginJSONRequest(http.MethodGet, "/admin/plugins/updates/check?id=../escape", ""), "invalid plugin id"},
-		{"update", handlePluginUpdate(cfg, trust, pluginFakeSource{}), pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"absent"}`), "not installed"},
-		{"rollback", handlePluginRollback(cfg, trust), pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"../escape"}`), "invalid plugin id"},
+		{"update", handlePluginUpdate(nil, cfg, trust, pluginFakeSource{}), pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"absent"}`), "not installed"},
+		{"rollback", handlePluginRollback(nil, cfg, trust), pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"../escape"}`), "invalid plugin id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := servePluginMutation(t, tc.handler, tc.request)
@@ -199,7 +199,7 @@ func TestAdminPluginStorageFailuresAre500(t *testing.T) {
 			t.Fatal(err)
 		}
 		source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
-		rec := servePluginMutation(t, handlePluginUpdate(cfg, trust, source),
+		rec := servePluginMutation(t, handlePluginUpdate(nil, cfg, trust, source),
 			pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@0.2.0"}`))
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("update storage status = %d: %s", rec.Code, rec.Body.String())
@@ -208,7 +208,7 @@ func TestAdminPluginStorageFailuresAre500(t *testing.T) {
 	t.Run("rollback", func(t *testing.T) {
 		cfg, trust, key := trustedPluginUpdateFixture(t)
 		source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
-		rec := servePluginMutation(t, handlePluginUpdate(cfg, trust, source),
+		rec := servePluginMutation(t, handlePluginUpdate(nil, cfg, trust, source),
 			pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@0.2.0"}`))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("fixture update: %d %s", rec.Code, rec.Body.String())
@@ -216,7 +216,7 @@ func TestAdminPluginStorageFailuresAre500(t *testing.T) {
 		if err := os.Remove(filepath.Join(cfg.PluginDir, "fixture.mvplugin.prev")); err != nil {
 			t.Fatal(err)
 		}
-		rec = servePluginMutation(t, handlePluginRollback(cfg, trust),
+		rec = servePluginMutation(t, handlePluginRollback(nil, cfg, trust),
 			pluginJSONRequest(http.MethodPost, "/admin/plugins/rollback", `{"id":"fixture"}`))
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("rollback storage status = %d: %s", rec.Code, rec.Body.String())

@@ -55,6 +55,12 @@ module.exports = async function pluginsStaged(H) {
     check('a staged unload renders restart to unload beside the still-loaded row',
       found && !!unload && unload.textContent.includes('restart to unload') &&
       unload.textContent.includes('v1.0.0') && !!sd.querySelector('.plug-module:not(.plug-staged)'));
+    const loaded = sd.querySelector('.plug-module:not(.plug-staged)[data-plugin-id="example-plugin"]');
+    const rowActions = loaded ? [...loaded.querySelectorAll('[data-operator]')] : [];
+    check('a staged-unload id disables every loaded-row mutation with one reason',
+      rowActions.length === 3 && rowActions.every(btn => btn.disabled &&
+        btn.title === 'unavailable: restart to unload this module' &&
+        sd.getElementById(btn.getAttribute('aria-describedby'))?.textContent === btn.title));
     sw.eval('pluginClearNotice()');
     await sw.fetchBootstrap('full');
     await sleep(30);
@@ -84,17 +90,44 @@ module.exports = async function pluginsStaged(H) {
     sw.close();
   }
 
-  // ---- settled installs render no staged rows and no pending marker ----
+  // ---- settled installs render no staged rows, and the retained rollback
+  // target supplies an explicit action label for every server direction. ----
   {
-    const doc = pluginDocFixture({ installs: [
-      { id: 'example-plugin', version: '1.0.0', source: 'github:owner/repo@v1.0.0', loaded: true, loaded_version: '1.0.0', staged: '' },
-    ] });
+    for (const row of [
+      { direction: 'rollback', label: 'Roll back' },
+      { direction: 'rollforward', label: 'Roll forward' },
+      { direction: 'switch', label: 'Switch archive' },
+    ]) {
+      const doc = pluginDocFixture({ installs: [{
+        id: 'example-plugin', version: '1.0.0', source: 'github:owner/repo@v1.0.0',
+        loaded: true, loaded_version: '1.0.0', staged: '',
+        rollback_available: true, rollback_direction: row.direction,
+        rollback_version: '1.1.0', rollback_archive_sha256: 'b'.repeat(64),
+        rollback_restart_required: row.direction !== 'rollback',
+      }] });
+      const { sw, sd } = await pluginPage(H, { doc });
+      sw.setDashView('plugins');
+      await settleUntil(() => sd.querySelector('.plug-module'));
+      const button = sd.querySelector('[data-operator="plugin-rollback"]');
+      check('a settled ' + row.direction + ' target renders no staged row and an explicit label',
+        !sd.querySelector('.plug-staged') &&
+        !sd.getElementById('plugin-summary').textContent.includes('restart pending') &&
+        button && button.childNodes[0].textContent.trim() === row.label &&
+        button.textContent.includes(' for example-plugin'));
+      sw.close();
+    }
+  }
+  {
+    const doc = pluginDocFixture({ installs: [{
+      id: 'example-plugin', version: '1.0.0', source: 'github:owner/repo@v1.0.0',
+      loaded: true, loaded_version: '1.0.0', staged: '', rollback_available: false,
+    }] });
     const { sw, sd } = await pluginPage(H, { doc });
     sw.setDashView('plugins');
     await settleUntil(() => sd.querySelector('.plug-module'));
-    check('a settled install renders no staged row and no pending marker',
-      !sd.querySelector('.plug-staged') &&
-      !sd.getElementById('plugin-summary').textContent.includes('restart pending'));
+    const button = sd.querySelector('[data-operator="plugin-rollback"]');
+    check('a server-proven missing rollback target disables the action with a reason',
+      button.disabled && button.title === 'unavailable: no retained rollback archive');
     sw.close();
   }
 
