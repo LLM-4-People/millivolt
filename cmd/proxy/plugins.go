@@ -749,6 +749,13 @@ func installUploadedPlugin(r *http.Request, cfg *config.Config, trust *plugins.T
 		closeErr := tmp.Close()
 		partErr := body.closePart(part)
 		if err != nil {
+			// A cause recorded from the underlying body outranks a parser
+			// sentinel with the same text, notably io.ErrUnexpectedEOF. The cap
+			// remains a typed client refusal; every other recorded cause keeps
+			// its exact identity and maps to an operational 500.
+			if body.err != nil {
+				return report, pluginUploadCapError(body.err)
+			}
 			return report, pluginUploadBodyError(err)
 		}
 		if closeErr != nil {

@@ -120,6 +120,23 @@ func TestAdminPluginUploadReadClassification(t *testing.T) {
 			wantText: bodyErr.Error(),
 		},
 		{
+			name: "underlying unexpected EOF in file body",
+			request: func(*testing.T) *http.Request {
+				return pluginUploadErrorRequest(io.MultiReader(bytes.NewBufferString(partPrefix), pluginUploadFailReader{err: io.ErrUnexpectedEOF}))
+			},
+			want:     http.StatusInternalServerError,
+			wantText: io.ErrUnexpectedEOF.Error(),
+		},
+		{
+			name: "underlying cap error in file body",
+			request: func(*testing.T) *http.Request {
+				cause := &http.MaxBytesError{Limit: pluginFormFileCap + 1}
+				return pluginUploadErrorRequest(io.MultiReader(bytes.NewBufferString(partPrefix), pluginUploadFailReader{err: cause}))
+			},
+			want:     http.StatusBadRequest,
+			wantText: "request body too large",
+		},
+		{
 			name: "operational ignored-part discard error",
 			request: func(*testing.T) *http.Request {
 				return pluginUploadIgnoredPartDiscardRequest(bodyErr)
@@ -178,6 +195,23 @@ func TestInstallUploadedPluginHeaderReadErrorIdentity(t *testing.T) {
 	for _, cause := range []error{errors.New("upload header transport failure"), io.ErrUnexpectedEOF} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			req := pluginUploadErrorRequest(io.MultiReader(bytes.NewBufferString(headerPrefix), pluginUploadFailReader{err: cause}))
+			_, err := installUploadedPlugin(req, pluginDirConfig(t), nil)
+			requirePluginUploadOperationalError(t, err, cause)
+		})
+	}
+}
+
+// TestInstallUploadedPluginFileBodyReadErrorIdentity proves the copy path keeps
+// the underlying body cause itself. The same unexpected-EOF sentinel generated
+// by multipart for a clean-EOF truncation remains a separate client refusal.
+func TestInstallUploadedPluginFileBodyReadErrorIdentity(t *testing.T) {
+	bodyErr := errors.New("upload file body transport failure")
+	for _, cause := range []error{bodyErr, io.ErrUnexpectedEOF} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			req := pluginUploadErrorRequest(io.MultiReader(
+				bytes.NewBufferString(pluginUploadFilePartHeader+"\r\n"),
+				pluginUploadFailReader{err: cause},
+			))
 			_, err := installUploadedPlugin(req, pluginDirConfig(t), nil)
 			requirePluginUploadOperationalError(t, err, cause)
 		})
