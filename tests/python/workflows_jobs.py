@@ -127,6 +127,11 @@ def container_matrix_mutation(job: dict, platform: str, field: str | None = None
 
 BROWSER_STEP = "Check isolated browser fixtures"
 MCP_GATE_ENV = "MILLIVOLT_MCP_INTEGRATION"
+LIVE_MCP_COMMAND = (
+    "bash scripts/check.sh go test -count=1 -json "
+    "-run '^(TestLiveDevInstanceExercisesEveryTool|TestLiveHTTPEndpointServesTheSameTools)$' "
+    "./internal/mcp/... | python3 -B -m tests.go live-mcp-proof"
+)
 GATE_STEP_COMMANDS = (
     ("unit", "Check source and unit tests", (
         "bash scripts/check.sh",
@@ -134,7 +139,7 @@ GATE_STEP_COMMANDS = (
     )),
     ("browser", BROWSER_STEP, (
         'bash scripts/check.sh browser --target "http://${DEV_HOST}:${DEV_PORT}"',
-        "bash scripts/check.sh go test -count=1 ./internal/mcp/...",
+        LIVE_MCP_COMMAND,
     )),
 )
 CONTAINER_CHECK_COMMAND = 'bash scripts/check.sh container --image "$IMAGE_ID"'
@@ -335,6 +340,18 @@ def check_job_graph(checks: dict, errors: list[str]) -> None:
         ("dropping the live MCP command",
          lambda workflow: named_step_in(workflow, "browser", "Check isolated browser fixtures")
          .update({"run": 'bash scripts/check.sh browser --target "http://${DEV_HOST}:${DEV_PORT}"'})),
+        ("dropping one exact live MCP test",
+         lambda workflow: named_step_in(workflow, "browser", "Check isolated browser fixtures")
+         .update({"run": 'bash scripts/check.sh browser --target "http://${DEV_HOST}:${DEV_PORT}"\n'
+                          + LIVE_MCP_COMMAND.replace("TestLiveDevInstanceExercisesEveryTool|", "")})),
+        ("dropping the live MCP JSON proof",
+         lambda workflow: named_step_in(workflow, "browser", "Check isolated browser fixtures")
+         .update({"run": 'bash scripts/check.sh browser --target "http://${DEV_HOST}:${DEV_PORT}"\n'
+                          + LIVE_MCP_COMMAND.split(" | ", 1)[0]})),
+        ("masking the live MCP JSON proof",
+         lambda workflow: named_step_in(workflow, "browser", "Check isolated browser fixtures")
+         .update({"run": 'bash scripts/check.sh browser --target "http://${DEV_HOST}:${DEV_PORT}"\n'
+                          + LIVE_MCP_COMMAND + " || true"})),
         ("dropping the live MCP opt-in",
          lambda workflow: (named_step_in(workflow, "browser", BROWSER_STEP).get("env") or {})
          .pop(MCP_GATE_ENV, None)),

@@ -19,7 +19,10 @@ npm test
 `scripts/check.sh` owns the local/CI check sequence. `go test ./...` without this
 entry point does **not** discover the relocated package tests; it can succeed
 with no tests run. Likewise, use the overlay-aware command for vet and module
-tidying so test code and test-only dependencies are included.
+tidying so test code and test-only dependencies are included. For test commands,
+a caller-supplied `-run` must still select a top-level test after `-skip`; the
+runner proves that with native `go test -list` before execution. Explicit
+benchmark-only probes may use `-run='^$'` with `-bench`.
 
 ## Go source layout
 

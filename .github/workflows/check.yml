@@ -266,6 +266,7 @@ jobs:
           # Opt-in for the integration test below; a plain local run stays fast.
           MILLIVOLT_MCP_INTEGRATION: "1"
         run: |
+          set -euo pipefail
           trap 'scripts/dev.sh stop' EXIT
           scripts/dev.sh up
           bash scripts/check.sh browser --target "http://${DEV_HOST}:${DEV_PORT}"
@@ -278,7 +279,10 @@ jobs:
           # guards would merge green; MILLIVOLT_MCP_INTEGRATION above is its
           # opt-in, and tests/python/workflows_jobs.py pins both the variable
           # and this command so dropping either fails the contract.
-          bash scripts/check.sh go test -count=1 ./internal/mcp/...
+          # The JSON proof requires both live tests to run and pass. A skipped,
+          # missing or failed test cannot leave this step green merely because
+          # the rest of the MCP package succeeded.
+          bash scripts/check.sh go test -count=1 -json -run '^(TestLiveDevInstanceExercisesEveryTool|TestLiveHTTPEndpointServesTheSameTools)$' ./internal/mcp/... | python3 -B -m tests.go live-mcp-proof
 
   container:
     name: container (${{ matrix.platform }})
