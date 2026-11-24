@@ -434,36 +434,57 @@ func loadYAMLBytes(path string, b []byte) (*Config, []string, error) {
 	return cfg, skipped, nil
 }
 
-// loadYAMLBytesFailClosed parses one document for the applying paths (boot
+// failClosedYAMLResult carries the canonical loader's config, repair report and
+// sorted document presence keys. Consumers that only need the historical config
+// and skipped-key shape use loadYAMLBytesFailClosed; rule-pack merging consumes
+// this result so presence never requires a second decode.
+type failClosedYAMLResult struct {
+	cfg     *Config
+	skipped []string
+	keys    []string
+}
+
+// loadYAMLBytesFailClosed preserves the config-loader result shape for callers
+// that do not need document presence keys.
+func loadYAMLBytesFailClosed(path string, b []byte, repairDebris bool) (*Config, []string, error) {
+	result, err := loadYAMLBytesFailClosedResult(path, b, repairDebris)
+	if err != nil {
+		return nil, nil, err
+	}
+	return result.cfg, result.skipped, nil
+}
+
+// loadYAMLBytesFailClosedResult parses one document for the applying paths (boot
 // repair, reload, backup restore). A recognized key's invalid value is always
 // an error. repairDebris additionally allows boot to drop and rewrite unknown
 // top-level keys, unknown nested fields and extra documents; reload refuses
-// the latter two so only an explicit boot repair can clean a document.
-func loadYAMLBytesFailClosed(path string, b []byte, repairDebris bool) (*Config, []string, error) {
+// the latter two so only an explicit boot repair can clean a document. The
+// returned keys are the same sorted presence keys the apply loop consumes.
+func loadYAMLBytesFailClosedResult(path string, b []byte, repairDebris bool) (*failClosedYAMLResult, error) {
 	def := Default()
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	var first yaml.Node
 	if err := dec.Decode(&first); err != nil && !errors.Is(err, io.EOF) {
-		return nil, nil, parseConfig(path, err)
+		return nil, parseConfig(path, err)
 	}
 	var skipped []string
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if !repairDebris {
-			return nil, nil, parseConfig(path, errors.New("multiple YAML documents"))
+			return nil, parseConfig(path, errors.New("multiple YAML documents"))
 		}
 		skipped = append(skipped, skippedExtraDocument)
 	}
 	mapping, err := yamlDocumentMapping(&first)
 	if err != nil {
-		return nil, nil, parseConfig(path, err)
+		return nil, parseConfig(path, err)
 	}
 	present, nodes, err := yamlMappingValues(mapping)
 	if err != nil {
-		return nil, nil, parseConfig(path, err)
+		return nil, parseConfig(path, err)
 	}
 	if len(present) == 0 {
-		return def, skipped, nil
+		return &failClosedYAMLResult{cfg: def, skipped: skipped}, nil
 	}
 	keys := slices.Sorted(maps.Keys(present))
 	accepted := make([]string, 0, len(keys))
@@ -476,11 +497,11 @@ func loadYAMLBytesFailClosed(path string, b []byte, repairDebris bool) (*Config,
 		}
 		loose, err := overlayYAMLKey(def.Clone(), key, nodes[key], present[key])
 		if err != nil {
-			return nil, nil, &configValueError{key: key, err: err}
+			return nil, &configValueError{key: key, err: err}
 		}
 		if loose {
 			if !repairDebris {
-				return nil, nil, parseConfig(path, fmt.Errorf("config key %q has unknown fields", key))
+				return nil, parseConfig(path, fmt.Errorf("config key %q has unknown fields", key))
 			}
 			skipped = append(skipped, key+" (unknown fields)")
 		}
@@ -488,9 +509,9 @@ func loadYAMLBytesFailClosed(path string, b []byte, repairDebris bool) (*Config,
 	}
 	cfg, err := mergeYAMLKeys(def, present, nodes, accepted)
 	if err != nil {
-		return nil, nil, &configValueError{err: err}
+		return nil, &configValueError{err: err}
 	}
-	return cfg, skipped, nil
+	return &failClosedYAMLResult{cfg: cfg, skipped: skipped, keys: keys}, nil
 }
 
 func yamlResolved(n *yaml.Node) *yaml.Node {

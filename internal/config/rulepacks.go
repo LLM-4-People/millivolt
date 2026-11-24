@@ -1,10 +1,8 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,7 +11,6 @@ import (
 
 	"github.com/LLM-4-People/millivolt/internal/boundedread"
 	"github.com/LLM-4-People/millivolt/internal/errtext"
-	"gopkg.in/yaml.v3"
 )
 
 // Rule-pack bounds. Each file is read with an explicit byte limit before it is
@@ -200,16 +197,13 @@ func ApplyRulePacks(base *Config, verify PackVerifier) (*Config, []RulePackOrigi
 				return nil, nil, rulePackEntryError(name, err)
 			}
 		}
-		pack, skipped, err := loadYAMLBytesFailClosed(path, body, false)
+		loaded, err := loadYAMLBytesFailClosedResult(path, body, false)
 		if err != nil {
 			return nil, nil, rulePackEntryError(name, err)
 		}
-		if len(skipped) != 0 {
-			return nil, nil, fmt.Errorf("rule pack %q: dropped keys %q", name, strings.Join(skipped, ", "))
-		}
-		keys, err := rulePackPresentKeys(path, body)
-		if err != nil {
-			return nil, nil, rulePackEntryError(name, err)
+		pack, keys := loaded.cfg, loaded.keys
+		if len(loaded.skipped) != 0 {
+			return nil, nil, fmt.Errorf("rule pack %q: dropped keys %q", name, strings.Join(loaded.skipped, ", "))
 		}
 		for _, key := range keys {
 			if !slices.Contains(rulePackKeys, key) {
@@ -260,23 +254,6 @@ func readRulePack(path string) ([]byte, error) {
 	return boundedread.Read(path, RulePackMaxBytes,
 		func() error { return fmt.Errorf("not a regular file") },
 		func(int64) error { return fmt.Errorf("file exceeds the %d byte cap", RulePackMaxBytes) })
-}
-
-func rulePackPresentKeys(path string, body []byte) ([]string, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(body))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil && err != io.EOF {
-		return nil, parseConfig(path, err)
-	}
-	mapping, err := yamlDocumentMapping(&doc)
-	if err != nil {
-		return nil, parseConfig(path, err)
-	}
-	present, _, err := yamlMappingValues(mapping)
-	if err != nil {
-		return nil, parseConfig(path, err)
-	}
-	return slices.Sorted(maps.Keys(present)), nil
 }
 
 func rulePackEntryCount(pack *Config, keys []string) int {

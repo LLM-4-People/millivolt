@@ -80,6 +80,158 @@ func TestRulePacksMergeAllowedKeysInFileOrder(t *testing.T) {
 	}
 }
 
+// TestRulePackLoadDocumentShapes pins the canonical loader's exact presence
+// keys, repair report and refusals for every document shape ApplyRulePacks uses.
+func TestRulePackLoadDocumentShapes(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		repair      bool
+		wantKeys    []string
+		wantSkipped []string
+		wantErr     string
+	}{
+		{"empty", "", false, nil, nil, ""},
+		{"mapping", "sub_conversations: []\nmodel_rules: []\n", false, []string{"model_rules", "sub_conversations"}, nil, ""},
+		{"unknown key", "mystery_key: 1\nmodel_rules: []\n", false, []string{"model_rules", "mystery_key"}, []string{"mystery_key"}, ""},
+		{"duplicate key", "model_rules: []\nmodel_rules: []\n", false, nil, nil, `parse config pack.yaml: duplicate key "model_rules" at line 2 (first defined at line 1)`},
+		{"extra document refused", "model_rules: []\n---\nmodel_rules: []\n", false, nil, nil, "parse config pack.yaml: multiple YAML documents"},
+		{"extra document repaired", "model_rules: []\n---\nmodel_rules: []\n", true, []string{"model_rules"}, []string{skippedExtraDocument}, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := loadYAMLBytesFailClosedResult("pack.yaml", []byte(test.body), test.repair)
+			if test.wantErr != "" {
+				if err == nil || err.Error() != test.wantErr {
+					t.Fatalf("load error = %v, want %q", err, test.wantErr)
+				}
+				if result != nil {
+					t.Fatalf("refused load returned a result: %+v", result)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if result == nil || result.cfg == nil {
+				t.Fatal("successful load returned no config")
+			}
+			if !reflect.DeepEqual(result.keys, test.wantKeys) {
+				t.Fatalf("keys = %v, want %v", result.keys, test.wantKeys)
+			}
+			if !reflect.DeepEqual(result.skipped, test.wantSkipped) {
+				t.Fatalf("skipped = %v, want %v", result.skipped, test.wantSkipped)
+			}
+		})
+	}
+}
+
+// TestRulePackPresenceDecodeIsSingular is the ARCH-3 regression: ApplyRulePacks
+// must consume the canonical loader's presence result, never reparse the body.
+func TestRulePackPresenceDecodeIsSingular(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "rulepacks.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse rulepacks.go: %v", err)
+	}
+	resultLoads := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		fn, ok := n.(*ast.FuncDecl)
+		if !ok {
+			return true
+		}
+		if fn.Name.Name == "rulePackPresentKeys" {
+			t.Error("rulePackPresentKeys still exists; presence keys must come from the canonical loader")
+		}
+		if fn.Name.Name != "ApplyRulePacks" {
+			return true
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name, ok := call.Fun.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			switch name.Name {
+			case "loadYAMLBytesFailClosedResult":
+				resultLoads++
+			case "loadYAMLBytesFailClosed", "rulePackPresentKeys":
+				t.Errorf("ApplyRulePacks calls %s instead of the result-returning canonical loader", name.Name)
+			}
+			return true
+		})
+		return false
+	})
+	if resultLoads != 1 {
+		t.Errorf("ApplyRulePacks result-loader calls = %d, want exactly 1", resultLoads)
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || selector.Sel.Name != "NewDecoder" {
+			return true
+		}
+		pkg, ok := selector.X.(*ast.Ident)
+		if ok && pkg.Name == "yaml" {
+			t.Error("rulepacks.go still creates a second YAML decoder")
+		}
+		return true
+	})
+}
+
+// TestRulePacksOriginsAndCountsUseLoaderKeys drives every allowlisted field
+// through the canonical loader. Its exact key slice must own the origin and the
+// entry count, and the same slice must select the field's merge rule.
+func TestRulePacksOriginsAndCountsUseLoaderKeys(t *testing.T) {
+	fixtures := []struct {
+		key  string
+		body string
+	}{
+		{"model_rules", "model_rules:\n  - mode: lower\n"},
+		{"provider_aliases", "provider_aliases:\n  old.example: new.example\n"},
+		{"providers", "providers:\n  pack.example: {}\n"},
+		{"request_overrides", "request_overrides:\n  - client: pack-client\n    headers:\n      X-Pack: yes\n"},
+		{"sub_conversations", "sub_conversations:\n  - client: pack-client\n    params: [packKey]\n"},
+	}
+	for _, fixture := range fixtures {
+		t.Run(fixture.key, func(t *testing.T) {
+			result, err := loadYAMLBytesFailClosedResult("pack.yaml", []byte(fixture.body), false)
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if !reflect.DeepEqual(result.keys, []string{fixture.key}) {
+				t.Fatalf("loader keys = %v, want [%s]", result.keys, fixture.key)
+			}
+			if got := rulePackEntryCount(result.cfg, result.keys); got != 1 {
+				t.Fatalf("entry count from loader keys = %d, want 1", got)
+			}
+			dir := t.TempDir()
+			writePack(t, dir, "pack.yaml", fixture.body)
+			base := enabledBase(dir)
+			merged, origins, err := ApplyRulePacks(base, nil)
+			if err != nil {
+				t.Fatalf("ApplyRulePacks: %v", err)
+			}
+			if len(origins) != 1 || !reflect.DeepEqual(origins[0].Keys, result.keys) {
+				t.Fatalf("origins = %+v, want exact loader keys %v", origins, result.keys)
+			}
+			rule, ok := rulePackKeyRuleFor(fixture.key)
+			if !ok {
+				t.Fatalf("no merge rule for %q", fixture.key)
+			}
+			if got := rule.count(merged) - rule.count(base); got != 1 {
+				t.Fatalf("merged %s entries = %d, want 1", fixture.key, got)
+			}
+		})
+	}
+}
+
 func TestRulePacksRejectUnknownKeyWithoutPartialMerge(t *testing.T) {
 	dir := t.TempDir()
 	writePack(t, dir, "bad.yaml", "model_rules:\n  - mode: lower\nlisten: \":9999\"\n")
@@ -749,8 +901,8 @@ func TestApplyRulePacksBoundaryCompleteness(t *testing.T) {
 		}
 		return true
 	})
-	if entryErrorBoundary != 6 {
-		t.Errorf("rulePackEntryError entry-error boundaries = %d, want the declared 6 (info, read, verify, parse, keys, merge)", entryErrorBoundary)
+	if entryErrorBoundary != 5 {
+		t.Errorf("rulePackEntryError entry-error boundaries = %d, want the declared 5 (info, read, verify, load result, merge)", entryErrorBoundary)
 	}
 	if mergedValidateEscape != 1 {
 		t.Errorf("errtext.Escape merged-validate boundaries = %d, want the declared 1", mergedValidateEscape)
