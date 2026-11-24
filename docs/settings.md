@@ -919,11 +919,11 @@ Operator-plane access policy: the trusted-proxy list the brute-force throttle re
 
 Trusted proxies · `strings`
 
-Default `[]` · Accepted - · Hot-reloads
+Default `[]` · Accepted <= 64 · Hot-reloads
 
 IPs or CIDRs of the ingress hops whose appended X-Forwarded-For the operator gate's brute-force throttle may trust. Default empty: the header is never read and the throttle keys on the socket peer, so a directly exposed instance needs no configuration. List every hop between the client and this listener that correctly appends the client address (the shipped same-host NGINX example: 127.0.0.1/32 and ::1/128).
 
-With a trusted peer the gate merges every X-Forwarded-For line, walks right to left skipping trusted addresses, and keys on the first untrusted one; an unparseable element stops the walk and an all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that passes a client-supplied header through without appending is spoofable, and trusting every address (0.0.0.0/0 or ::/0) reopens that spoofing. Hot-reloads; no restart required.
+With a trusted peer the gate merges every X-Forwarded-For line, walks right to left skipping trusted addresses, and keys on the first untrusted one; an unparseable element stops the walk and an all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that passes a client-supplied header through without appending is spoofable, and trusting every address (0.0.0.0/0 or ::/0) reopens that spoofing. At most 64 entries. Hot-reloads; no restart required.
 
 ## Dashboard
 

@@ -835,10 +835,10 @@ mcp_timeout: 30s
 # and keys on the first untrusted one; an unparseable element stops the walk and an
 # all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that
 # passes a client-supplied header through without appending is spoofable, and trusting
-# every address (0.0.0.0/0 or ::/0) reopens that spoofing. Hot-reloads; no restart
-# required.
+# every address (0.0.0.0/0 or ::/0) reopens that spoofing. At most 64 entries.
+# Hot-reloads; no restart required.
 # Hot-reload: yes.
-#   type: list of string
+#   type: list of string · range <= 64
 operator_trusted_proxies: []
 
 # ---- Dashboard ----

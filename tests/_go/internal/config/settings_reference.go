@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -35,6 +36,25 @@ func TestSettingsReferenceMatchesTheCode(t *testing.T) {
 	root := filepath.Join("..", "..")
 	if err := settingsdoc.Check(root); err != nil {
 		t.Fatalf("%v", err)
+	}
+}
+
+// TestTrustedProxySettingsReferencePublishesCap prevents the generated page
+// from hiding a server-enforced list bound behind an unbounded dash.
+func TestTrustedProxySettingsReferencePublishesCap(t *testing.T) {
+	root := filepath.Join("..", "..")
+	page, err := os.ReadFile(filepath.Join(root, settingsdoc.PagePath))
+	if err != nil {
+		t.Fatalf("read %s: %v; run go run ./cmd/docgen -write", settingsdoc.PagePath, err)
+	}
+	block := parseBlocks(t, string(page))["operator_trusted_proxies"]
+	if block == nil {
+		t.Fatalf("%s has no operator_trusted_proxies block", settingsdoc.PagePath)
+	}
+	want := "Accepted <= " + strconv.Itoa(config.OperatorTrustedProxiesMax) + " · Hot-reloads"
+	if !strings.Contains(block.text, want) {
+		t.Errorf("%s:%d: operator_trusted_proxies block omits %q",
+			settingsdoc.PagePath, block.line, want)
 	}
 }
 

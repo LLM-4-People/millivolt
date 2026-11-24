@@ -158,3 +158,23 @@ func TestOperatorTrustedProxiesValidated(t *testing.T) {
 		t.Fatalf("round trip lost the list: %v", got.OperatorTrustedProxies)
 	}
 }
+
+// TestOperatorTrustedProxiesSchemaPublishesCap keeps the schema/API and
+// generated operator guidance aligned with the validation owner's count cap.
+func TestOperatorTrustedProxiesSchemaPublishesCap(t *testing.T) {
+	field := FieldByKey("operator_trusted_proxies")
+	if field == nil {
+		t.Fatal("operator_trusted_proxies missing from Schema()")
+	}
+	if field.Max == nil || *field.Max != OperatorTrustedProxiesMax {
+		t.Fatalf("operator_trusted_proxies Max = %v, want %d", field.Max, OperatorTrustedProxiesMax)
+	}
+	wantRange := "<= " + strconv.Itoa(OperatorTrustedProxiesMax)
+	if got := field.RangeText(); got != wantRange {
+		t.Fatalf("operator_trusted_proxies RangeText() = %q, want %q", got, wantRange)
+	}
+	wantHelp := "At most " + strconv.Itoa(OperatorTrustedProxiesMax) + " entries"
+	if !strings.Contains(field.Help, wantHelp) {
+		t.Fatalf("operator_trusted_proxies Help omits %q: %s", wantHelp, field.Help)
+	}
+}
