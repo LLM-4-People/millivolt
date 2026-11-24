@@ -766,10 +766,10 @@ jobs:
           # Validate every first-parent commit after the selected gate. An
           # endpoint diff is insufficient: transient code that was later
           # reverted would disappear from it. Empty commits inherit by tree
-          # identity; every non-empty commit must be docs/site-only and carry a
-          # complete file list. A merge that introduces code on its second
-          # parent has a different tree and is classified by its commit delta,
-          # never mistaken for an empty merge.
+          # identity; every non-empty commit must be docs/site-only on both
+          # sides of any rename and carry a complete file list. A merge that
+          # introduces code on its second parent has a different tree and is
+          # classified by its commit delta, never mistaken for an empty merge.
           cursor="$HEAD_SHA"
           while [ "$cursor" != "$gated" ]; do
             commit="$(gh api "repos/$REPO/commits/$cursor")"
@@ -800,7 +800,15 @@ jobs:
               echo "::error::The reviewed commit $cursor has no gate and its file list is truncated, so its delta cannot be classified; it needs its own full gate."
               exit 1
             fi
-            files="$(printf '%s' "$commit" | jq -r '(.files // [])[].filename')"
+            if ! printf '%s' "$commit" | jq -e '
+              (.files // []) | all(.[];
+                .status != "renamed" or
+                ((.previous_filename | type) == "string" and .previous_filename != "")
+              )' >/dev/null; then
+              echo "::error::The reviewed commit $cursor reports an invalid file list or a renamed file without a valid previous path, so its delta cannot be classified."
+              exit 1
+            fi
+            files="$(printf '%s' "$commit" | jq -r '(.files // [])[] | .filename, (.previous_filename // empty)')"
             if [ -z "$files" ]; then
               echo "::error::The reviewed commit $cursor has no gate, differs from its first parent, and reports no changed file; its delta cannot be classified."
               exit 1

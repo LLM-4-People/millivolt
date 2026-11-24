@@ -404,14 +404,14 @@ def check_job_graph(checks: dict, errors: list[str]) -> None:
 
 
 def promotion_suite_errors(run: str) -> list[str]:
-    """Return the missing suite-scoping needles for a merged-promotion proof.
+    """Return the missing suite-scoping and merged-history needles.
 
     The reviewed `required` check must belong to the canonical check.yml
     testing run for the selected commit. A commit-wide check-runs listing also
     carries every other workflow run on the same commit, so the canonical run
     selector, the suite id and its presence guard are all load-bearing. Run
     discovery and the per-commit validation walk are unbounded; every delta
-    guard remains fail closed.
+    guard remains fail closed, including both sides of every rename.
     """
     errors = []
     for needle in (
@@ -434,6 +434,11 @@ def promotion_suite_errors(run: str) -> list[str]:
         'has the same tree as $parent',
         'reports no changed file; its delta cannot be classified',
         'is truncated, so its delta cannot be classified',
+        '(.files // []) | all(.[];',
+        '.status != "renamed" or',
+        '((.previous_filename | type) == "string" and .previous_filename != "")',
+        'invalid file list or a renamed file without a valid previous path',
+        '(.files // [])[] | .filename, (.previous_filename // empty)',
         'has no canonical check.yml testing gate run and changes code',
     ):
         if needle not in run:
@@ -484,6 +489,7 @@ def check_promotion(checks: dict, errors: list[str]) -> None:
             errors.append("check.yml: merged promotion validation condition must be exactly "
                           + MERGED_VALIDATION_IF)
         merged_run = str(merged_step.get("run", ""))
+        errors.extend(promotion_suite_errors(merged_run))
         for needle in (
             'set -euo pipefail',
             'gh api "repos/$REPO/git/commits/$MERGE_SHA"',
@@ -524,6 +530,12 @@ def check_promotion(checks: dict, errors: list[str]) -> None:
                 'if false; then', 1)),
             ("the canonical-run selector", merged_run.replace(
                 '| select(.path == ".github/workflows/check.yml")\n', '', 1)),
+            ("the previous rename path", merged_run.replace(
+                '(.files // [])[] | .filename, (.previous_filename // empty)',
+                '(.files // [])[].filename', 1)),
+            ("the malformed-rename guard", merged_run.replace(
+                '((.previous_filename | type) == "string" and .previous_filename != "")',
+                'true', 1)),
         ):
             if mutated == merged_run:
                 errors.append(f"workflows self-check: cannot remove {label} from the merged proof")

@@ -202,9 +202,9 @@ def merged_promotion_behavior_errors(run: str) -> list[str]:
     The real step is extracted verbatim. Fixtures cover an exact gate, more
     than twenty docs-only commits, empty and code-bearing merges, code on the
     promoted merge's second parent, transient code later reverted, truncated
-    and missing file lists, merge-topology exclusions, paginated run discovery,
-    failed gates and malformed identities. No classifier or failure guard is
-    injected by the harness.
+    and missing file lists, malformed rename identities, merge-topology
+    exclusions, paginated run discovery, failed gates and malformed identities.
+    No classifier or failure guard is injected by the harness.
     """
     required = missing_commands(run, ("set -euo pipefail",))
     if required:
@@ -287,8 +287,10 @@ gh() {
         parents = [{"sha": parent}] if parent else []
         if second_parent:
             parents.append({"sha": second_parent})
+        entries = [file if isinstance(file, dict) else {"filename": file}
+                   for file in files]
         return {"commit": {"tree": {"sha": tree}}, "parents": parents,
-                "files": [{"filename": path} for path in files]}
+                "files": entries}
 
     docs_chain = {head: commit("tree-head", "h24", ["README.md"])}
     for index in range(1, 25):
@@ -436,6 +438,46 @@ gh() {
             "code": 1, "needle": "3000-file API cap",
         },
     )
+    rename_scenarios = (
+        ("code-to-docs rename", [
+            {"filename": "docs/renamed.md", "previous_filename": "internal/web/main.go",
+             "status": "renamed"},
+        ], 1, "internal/web/main.go"),
+        ("docs-to-code rename", [
+            {"filename": "internal/web/main.go", "previous_filename": "docs/old.md",
+             "status": "renamed"},
+        ], 1, "internal/web/main.go"),
+        ("docs-to-docs rename", [
+            {"filename": "docs/renamed.md", "previous_filename": "docs/old.md",
+             "status": "renamed"},
+        ], 0, "covered by"),
+        ("code-to-code rename", [
+            {"filename": "cmd/proxy/main.go", "previous_filename": "internal/web/main.go",
+             "status": "renamed"},
+        ], 1, "internal/web/main.go"),
+        ("renamed file with missing previous path", [
+            {"filename": "docs/renamed.md", "status": "renamed"},
+        ], 1, "valid previous path"),
+        ("renamed file with empty previous path", [
+            {"filename": "docs/renamed.md", "previous_filename": "", "status": "renamed"},
+        ], 1, "valid previous path"),
+        ("renamed file with non-string previous path", [
+            {"filename": "docs/renamed.md", "previous_filename": 17, "status": "renamed"},
+        ], 1, "valid previous path"),
+        ("new docs file", [
+            {"filename": "docs/added.md", "status": "added"},
+        ], 0, "covered by"),
+        ("deleted docs file", [
+            {"filename": "docs/removed.md", "status": "removed"},
+        ], 0, "covered by"),
+    )
+    scenarios += tuple({
+        "label": label,
+        "runs": [run_record(gate)], "gated": gate,
+        "commits": {head: commit("tree-head", gate, files)},
+        "head_parent": gate, "ancestors": [(gate, gate)],
+        "code": code, "needle": needle,
+    } for label, files, code, needle in rename_scenarios)
     with tempfile.TemporaryDirectory(prefix="millivolt-merged-gate-") as temp:
         root = Path(temp)
         for index, scenario in enumerate(scenarios):
