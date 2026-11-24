@@ -1069,7 +1069,9 @@ Default `""` · Accepted <= 4096 · Restart required
 
 Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. The credentials file must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries, so a credentials file resolving inside either can be planted or flipped by a guest to grant attacker-chosen credentials, and is refused at load, naming both keys.
 
-Place it beside the operator config (for example /config/credentials.json). Entries are {id, hash, scopes}: a unique whitespace-free id, the token's lowercase-hex SHA-256, and a non-empty scope list from the MCP capability vocabulary, at most 64 entries in 64 KiB. Provision them with pluginpkg -credential (raw token via stdin) instead of hashing by hand; rotate by replacing an entry's hash and revoke by removing it, then restart. Restart required.
+Place it beside the operator config (for example /config/credentials.json). Entries are {id, hash, scopes}: a unique whitespace-free id, the token's lowercase-hex SHA-256, and a non-empty scope list from the MCP capability vocabulary, at most 64 entries in 64 KiB. Scoped MCP tokens must be 16 to 512 bytes when presented; the digest-only file cannot validate the raw token at load.
+
+Provision them with pluginpkg -credential (raw token via stdin) instead of hashing by hand; rotate by replacing an entry's hash and revoke by removing it, then restart. Restart required.
 
 #### `plugin_trust_file`
 

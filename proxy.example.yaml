@@ -1059,9 +1059,10 @@ plugin_dir: ""
 # load, naming both keys. Place it beside the operator config (for example
 # /config/credentials.json). Entries are {id, hash, scopes}: a unique whitespace-free id,
 # the token's lowercase-hex SHA-256, and a non-empty scope list from the MCP capability
-# vocabulary, at most 64 entries in 64 KiB. Provision them with pluginpkg -credential (raw
-# token via stdin) instead of hashing by hand; rotate by replacing an entry's hash and
-# revoke by removing it, then restart. Restart required.
+# vocabulary, at most 64 entries in 64 KiB. Scoped MCP tokens must be 16 to 512 bytes when
+# presented; the digest-only file cannot validate the raw token at load. Provision them
+# with pluginpkg -credential (raw token via stdin) instead of hashing by hand; rotate by
+# replacing an entry's hash and revoke by removing it, then restart. Restart required.
 # Hot-reload: NO (restart required).
 #   type: string · range <= 4096
 plugin_credentials_file: ""

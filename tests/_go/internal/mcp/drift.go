@@ -946,6 +946,28 @@ func TestDocumentedToolCountMatchesTheRegistry(t *testing.T) {
 	}
 }
 
+// TestScopedCredentialPresentationBandOwners pins the hand-written schema and
+// MCP-guide band to the same constants that reject an unusable credential when
+// the request service is built. The hash-only boot loader cannot enforce this
+// band, so the operator-facing copy must state it explicitly.
+func TestScopedCredentialPresentationBandOwners(t *testing.T) {
+	field := config.FieldByKey("plugin_credentials_file")
+	if field == nil {
+		t.Fatal("plugin_credentials_file missing from Schema()")
+	}
+	want := fmt.Sprintf("%d to %d bytes", OperatorTokenMinLen, OperatorTokenMaxLen)
+	if !strings.Contains(field.Help, "must be "+want) {
+		t.Fatalf("plugin_credentials_file help omits %q: %s", "must be "+want, field.Help)
+	}
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "mcp.md"))
+	if err != nil {
+		t.Fatalf("read the MCP guide: %v", err)
+	}
+	if !strings.Contains(string(guide), "operator credential band, "+want) {
+		t.Fatalf("docs/mcp.md must state the operator credential band, %s", want)
+	}
+}
+
 // TestGuidePinsTheLimitAndRedactionOwners pins the hand-written numbers in
 // docs/mcp.md to the constants that own them: the token band, the status code
 // band, the cancel status code, the explorer and chart caps, the credential

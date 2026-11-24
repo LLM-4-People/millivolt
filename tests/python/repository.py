@@ -1380,6 +1380,23 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("Pin commits only the lock document", architecture)
         self.assertIn("`restart_required: true`", architecture)
 
+    def test_scoped_credential_band_residuals_are_documented(self):
+        """The file stores digests, not raw tokens, so boot cannot enforce the
+        presentation band. The guide must name the short-token 400 path and
+        the fail-closed multiple-newline residual beside the band (L9)."""
+        mcp = re.sub(r"\s+", " ", self.read("docs/mcp.md"))
+        section = mcp.split("The token is read from stdin", 1)[1].split("Rotation and revocation", 1)[0]
+        for phrase in (
+            "operator credential band, 16 to 512 bytes",
+            "stores only a digest",
+            "manually provisioned short token",
+            "fails with 400",
+            "one trailing LF",
+            "multiple trailing newlines",
+            "cannot authenticate the intended token",
+        ):
+            self.assertIn(phrase, section)
+
     def test_fetch_credential_family_is_host_wide_in_docs(self):
         """The environment credential family is shared by every fetch-capable
         guest. All three public owners must state the cross-plugin reuse and

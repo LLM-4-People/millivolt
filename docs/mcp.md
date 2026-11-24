@@ -518,6 +518,15 @@ accepted it and looked the token up, so an emitted entry always authenticates
 its token. Merge the entry into the file's `credentials` array; the raw token
 never enters the file, a log line or the summary.
 
+The credential file stores only a digest, so the boot loader cannot enforce
+this presentation band. A manually provisioned short token can load and match
+at admission, then every MCP request fails with 400 when the request service
+rejects the token.
+
+The producer strips one trailing LF and an immediately preceding CR. With
+multiple trailing newlines, only one LF is removed and the remaining bytes stay
+covered by the hash; that residual cannot authenticate the intended token.
+
 Rotation and revocation are file edits plus a restart. Rotate by replacing an
 entry's `hash` with the new token's digest (the id may stay or change); revoke
 by removing the entry. The store loads once at boot, so a changed file never
