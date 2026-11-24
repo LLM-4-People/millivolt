@@ -901,8 +901,9 @@ The optional plugin platform is deny by default and boot-bound. Core loads the
 credential file, trust store and lock document, merges rule packs, then verifies
 and pre-instantiates every active module; a bad manifest, signature, pin, digest,
 export or version floor fails the whole boot. The platform never hot-swaps a
-running module: install, update, rollback, pin and uninstall stage verified files
-and report `restart_required`.
+running module: install, update, rollback and uninstall stage verified files
+and report `restart_required`. Pin commits only the lock document, stages no
+module files, and returns the `pinned` list with `restart_required: true`.
 
 ### Sandbox and imports
 

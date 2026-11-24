@@ -28,7 +28,10 @@ Rules:
 - Entry names are exact and case-sensitive.
 - Directories, symlinks, absolute paths, `..`, backslashes and duplicate names
   are refused.
-- `LICENSE` and `README.md` are never loaded by the runtime.
+- `LICENSE` and `README.md` are never loaded by the runtime. The reader accepts
+  `LICENSE` and `README.md` as informational entries, but `WritePackage` emits
+  only `manifest.json` and `module.wasm`; the producer does not copy source-tree
+  license or readme files into the archive.
 - The producer writes a deterministic archive: fixed entry order, the ZIP epoch
   timestamp and fixed modes, so identical inputs produce identical bytes.
 
@@ -233,16 +236,18 @@ POST /admin/plugins/update
 POST /admin/plugins/rollback
 ```
 
+Both `plugin_dir` and `plugin_lock_file` must be configured before any
+management mutation; otherwise the route refuses with 400.
+
 Install accepts a multipart file, a JSON `source`, or JSON
 `{"action":"install_inbox"}`. The inbox action scans at most 16 entries and
-refuses symlinks and non-regular files. A committed install consumes its inbox
-file right after the ok-audit receipt, so a rescan reports no new work instead
-of already-installed failures and the entry cap never accumulates consumed
-archives; a failed removal is a logged warning, never a failed install. Invalid
-archives stay in place with a per-file failure report. The other routes use
-bounded JSON. Every route inherits
-the `/admin/` operator gate, and no route accepts plugin-supplied HTML,
-JavaScript or CSS. [Routes](routes.md) documents each method and confirmation.
+refuses symlinks and non-regular files. A committed install consumes its inbox file right after the ok-audit receipt, so a
+rescan reports no new work instead of already-installed failures and the entry
+cap never accumulates consumed archives; a failed removal is a logged warning,
+never a failed install. Invalid archives stay in place with a per-file failure
+report. The other routes use bounded JSON. Every route inherits the `/admin/`
+operator gate, and no route accepts plugin-supplied HTML, JavaScript or CSS.
+[Routes](routes.md) documents each method and confirmation.
 
 ## Non-goals
 

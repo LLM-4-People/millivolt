@@ -102,14 +102,17 @@ resp, ok := p.host.HTTPFetch(v1.HTTPFetchRequest{
 })
 ```
 
-The value already includes the request's auth prefix and never enters guest
-memory; the host attaches it only to that request's own provider host. URL
-`${env:NAME}` placeholders are expanded by the host from the closed credential
-family only. The destination must be HTTPS and operator-allowlisted, the method
-is GET, and redirects are never followed. Fetch errors are static class strings,
-never the expanded URL or a credential value.
+The host does not copy the value into guest memory when it attaches the
+header, and attaches it only to that request's own provider host. This is a
+host-side attachment guarantee, not end-to-end secrecy: an allowlisted
+destination can reflect the forwarded header in its response body, which the
+guest can read. URL `${env:NAME}` placeholders are expanded by the host from
+the closed credential family only. The destination must be HTTPS and
+operator-allowlisted, the method is GET, and redirects are never followed.
+Fetch errors are static class strings, never the expanded URL or a credential
+value.
 
-## Declare the install manifest
+## Declare the plugin source
 
 A demo ships a tracked `plugin.json` declaration that the producer reads. It owns
 identity, version, license, capabilities and the guest main package; the producer
@@ -147,15 +150,22 @@ time; authors never hand-write a floor. The ABI is `v1` and the module entry is
 ## Test before packaging
 
 Use the mock host to prove behavior natively, then run the shared conformance
-suite with your adapter:
+suite with your adapter. This excerpt is the compiled
+`TestPassesSharedConformance` function from the
+[dashboard-focus demo](../demo-plugins/dashboard-focus/focus_test.go); a
+repository check pins these bytes to that source:
 
 ```go
-host := mock.New("log", "emit_metric", "read:records", "declare_ui_panel")
-failures := conformance.Run(func(h guest.Host) guest.Guest {
-    p := myplugin.New()
-    p.SetHost(h)
-    return p
-})
+func TestPassesSharedConformance(t *testing.T) {
+	failures := conformance.Run(func(h guest.Host) guest.Guest {
+		p := New()
+		p.SetHost(h)
+		return p
+	})
+	for _, failure := range failures {
+		t.Errorf("%s: %s", failure.Case, failure.Detail)
+	}
+}
 ```
 
 A plausible bug must fail a test: secret exposure, a wrong provider filter, a
@@ -192,8 +202,9 @@ exports; the SDK owns the imports and event loop.
 
 ## Install locally
 
-The Plugins view supports local upload, inbox scan and a GitHub source. The API
-equivalent is:
+The Plugins view supports local upload, inbox scan and a GitHub source. Both
+`plugin_dir` and `plugin_lock_file` must be configured before any management
+mutation; otherwise the route refuses with 400. The API equivalent is:
 
 ```sh
 curl -X POST http://127.0.0.1:8080/admin/plugins/install \
@@ -218,9 +229,10 @@ verify procedures.
 Create a public repository and a semantic-versioned release with the `.mvplugin`
 asset, then install with `github:owner/repo@v0.1.0` or `github:owner/repo@latest`.
 Requirements: `plugin_downloads_enabled: true`, a configured `plugin_trust_file`,
-a signed manifest whose signer is in that trust file, an asset filename ending in
-`.mvplugin`, and a release tag equal to a semantic version. This repository hosts
-no demo releases; publishing is the release operator's step.
+a signed manifest whose signer is in that trust file, an asset filename matching
+`^[a-z0-9][a-z0-9._-]{0,127}\.mvplugin$` (lowercase ASCII letters, digits, dot,
+underscore or hyphen only), and a release tag equal to a semantic version. This
+repository hosts no demo releases; publishing is the release operator's step.
 
 After publishing a newer release, check and stage the update, then restart to
 load it; use rollback if the new module fails. See the

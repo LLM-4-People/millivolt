@@ -27,11 +27,13 @@ without leaving the instance.
 
 One Go binary is the whole product: proxy, SQLite history, dashboard, MCP
 surface. Optional operator-installed sandboxed plugins extend observation, not
-control, and may fetch only operator-allowlisted HTTPS hosts. It stays a relay,
-not a platform - no separate provider registry, no API-key vault, no user
-accounts, no bundled analytics or telemetry. Per-attempt observability is the
-differentiator: retries, absorbed failures, and in-band statuses a committed 200
-hid are first-class facts.
+control, and may fetch only operator-allowlisted HTTPS hosts. Rule packs are
+the traffic-affecting exception: declarative config fragments under the same
+signature trust policy as modules. It stays a relay, not a platform - no
+separate provider registry, no API-key vault, no user accounts, no bundled
+analytics or telemetry. Per-attempt observability is the differentiator:
+retries, absorbed failures, and in-band statuses a committed 200 hid are
+first-class facts.
 
 ## Operating context
 

@@ -1343,13 +1343,81 @@ class PublishedContracts(unittest.TestCase):
             self.assertIn(phrase, section)
         self.assertNotIn("lock document has no cross-process fence", section)
 
-    def test_authoring_guide_documents_the_verify_provider_declaration(self):
+    def test_authoring_conformance_excerpt_matches_compiled_demo(self):
+        """The authoring excerpt is copied byte-for-byte from a compiled demo
+        test. A documentation-only edit cannot invent an uncompilable adapter
+        or drift from the real conformance call (L7)."""
+        guide = self.read("docs/plugin-authoring.md")
+        self.assertIn("## Declare the plugin source", guide)
+        self.assertNotIn("## Declare the install manifest", guide)
+        section = guide.split("## Test before packaging", 1)[1].split("\n## ", 1)[0]
+        blocks = re.findall(r"```go\n(.*?)```", section, re.DOTALL)
+        self.assertEqual(len(blocks), 1, "the conformance section must own one Go excerpt")
+        source = self.read("demo-plugins/dashboard-focus/focus_test.go")
+        start = source.index("func TestPassesSharedConformance")
+        end = source.index("\n}\n", start) + 3
+        self.assertEqual(blocks[0], source[start:end])
+
+    def test_plugin_install_and_package_docs_name_their_owners(self):
+        """Install prerequisites, the lowercase remote asset grammar, the
+        reader/producer archive split and pin's lock-only commit are mechanical
+        facts, not optional prose (L7)."""
+        prerequisite = "Both `plugin_dir` and `plugin_lock_file` must be configured"
+        for path, heading in (
+            ("docs/plugin-authoring.md", "## Install locally"),
+            ("docs/plugin-package.md", "## Management surface"),
+            ("docs/operations.md", "### Install, update, rollback"),
+        ):
+            text = self.read(path)
+            section = re.sub(r"\s+", " ", text.split(heading, 1)[1].split("\n#", 1)[0])
+            self.assertIn(prerequisite, section, path)
+        authoring = re.sub(r"\s+", " ", self.read("docs/plugin-authoring.md"))
+        self.assertIn("`^[a-z0-9][a-z0-9._-]{0,127}\\.mvplugin$`", authoring)
+        package = re.sub(r"\s+", " ", self.read("docs/plugin-package.md"))
+        self.assertIn("The reader accepts `LICENSE` and `README.md` as informational", package)
+        self.assertIn("`WritePackage` emits only `manifest.json` and `module.wasm`", package)
+        architecture = re.sub(r"\s+", " ", self.read("docs/architecture.md"))
+        self.assertIn("Pin commits only the lock document", architecture)
+        self.assertIn("`restart_required: true`", architecture)
+
+    def test_plugin_security_and_table_claims_keep_their_scope(self):
+        """Rule packs are the control exception, scoped MCP capabilities are
+        not user roles, fetch secrecy ends at host-side attachment, and the
+        table residual distinguishes decoder limits from the local cap (L7,
+        V-N1, H6)."""
+        product = re.sub(r"\s+", " ", self.read("PRODUCT.md"))
+        self.assertIn("Rule packs are the traffic-affecting exception", product)
+        security = re.sub(r"\s+", " ", self.read("SECURITY.md"))
+        self.assertIn("no per-user authorization roles or tenant isolation", security)
+        self.assertIn("eight scoped plugin capabilities", security)
+        for path in ("SECURITY.md", "docs/plugin-ecosystem.md", "docs/plugin-authoring.md"):
+            text = re.sub(r"\s+", " ", self.read(path))
+            self.assertIn("host-side attachment", text, path)
+            self.assertIn("reflect", text, path)
+            self.assertNotIn("Credential values never enter guest memory", text, path)
+            self.assertNotIn("The secret value never enters guest memory", text, path)
+        for phrase in (
+            "does not decoder-cap Max",
+            "Min in `(1<<20,1<<27]`",
+            "absent-Max",
+            "no aggregate multi-table ceiling",
+        ):
+            self.assertIn(phrase, security)
+        runtime = re.sub(r"\s+", " ", self.read("internal/plugins/runtime.go"))
+        for phrase in ("does not decoder-cap Max", "absent Max", "no aggregate"):
+            self.assertIn(phrase, runtime)
+        mcp = re.sub(r"\s+", " ", self.read("docs/mcp.md"))
+        self.assertIn("`conversation_id` labels", mcp)
+        self.assertIn("not `client_ip`", mcp)
+
+    def test_authoring_guide_documents_the_plugin_source_declaration(self):
         """The producer's optional verify_provider declaration field is
-        discoverable in the authoring guide's manifest section, with its
+        discoverable in the authoring guide's source section, with its
         neutral default and the producer source owner, so it cannot become
         undocumented again (R2-C31)."""
         guide = re.sub(r"\s+", " ", self.read("docs/plugin-authoring.md"))
-        manifest = guide.split("Declare the install manifest", 1)[1].split(" ## ", 1)[0]
+        self.assertIn("Declare the plugin source", guide)
+        manifest = guide.split("Declare the plugin source", 1)[1].split(" ## ", 1)[0]
         self.assertIn("verify_provider", manifest)
         self.assertIn("example.test", manifest)
         self.assertIn("../cmd/pluginpkg/package.go", manifest)

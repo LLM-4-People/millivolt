@@ -538,7 +538,7 @@ shape actually returns, not a flat per-route label:
 
 | Capability | Data class | What it grants |
 | --- | --- | --- |
-| `read:metrics` | aggregates | counts, cost, tokens, percentiles, the time series, the storage and `model_canon` probes, and every explorer facet except `key`. No record rows and no identity fields. |
+| `read:metrics` | aggregates | counts, cost, tokens, percentiles, the time series, the storage and `model_canon` probes, and every explorer facet except `key`. No record rows and no client identity fields; the exception is explorer `dim=conversation`, which returns `conversation_id` labels, not `client_ip`. |
 | `read:records` | record rows | the durable log and ad-hoc `SELECT` over the record tables, including `key_hash` and `client_ip`, the explorer `key` facet, and allowlisted read-only `PRAGMA` metadata reads. Not capture bodies. |
 | `read:audit` | capture bodies | the stored request/response documents through `audit_capture_get`, and the capture session state. |
 | `read:config` | configuration | the live configuration document. |
@@ -549,9 +549,11 @@ shape actually returns, not a flat per-route label:
 
 The selector-shaped calls are re-checked at call time by the same gate: a
 `read:metrics` credential keeps `explore` but is refused on `dim=key`, and
-`snapshot` (which returns the recent record rows) needs `read:records` too.
-`query` denies `request_debug` for every caller, so capture bodies have one
-path: `audit_capture_get`. An unknown route, method or selector is 403.
+`dim=conversation` stays metrics-class while returning `conversation_id` labels,
+not `client_ip`. `snapshot` (which returns the recent record rows) needs
+`read:records` too. `query` denies `request_debug` for every caller, so capture
+bodies have one path: `audit_capture_get`. An unknown route, method or selector
+is 403.
 
 A scoped credential is accepted as a Bearer only on `/mcp` and on the transport's
 unforgeable context-marked internal calls. It never mints a session cookie and

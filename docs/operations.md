@@ -233,9 +233,11 @@ misconfiguration and fails boot. Never commit a private signing key.
 
 ### Install, update, rollback
 
-Install accepts one multipart upload, one GitHub release source, or an inbox
-scan. All three stage verified files and report `restart_required: true`; restart
-to load them, then re-check status.
+Both `plugin_dir` and `plugin_lock_file` must be configured before any
+management mutation; otherwise the route refuses with 400. Install accepts one
+multipart upload, one GitHub release source, or an inbox scan. All three stage
+verified files and report `restart_required: true`; restart to load them, then
+re-check status.
 
 ```sh
 curl -X POST http://127.0.0.1:8080/admin/plugins/install \
@@ -320,11 +322,13 @@ write, an enabled boot takes an exclusive, nonblocking kernel claim on
 `plugin_dir` and holds it for the process lifetime. Linux, Darwin, DragonFly,
 FreeBSD, NetBSD, OpenBSD and illumos use `flock` on a close-on-exec directory
 file descriptor. A second enabled process claiming the same directory fails
-boot before sweep, adoption or module load. The descriptor is not inherited by
-the handoff child. During a dashboard restart, the parent releases the claim
-after request drain and store flush, before creating the readiness pipe or
-spawning the child; the child claims the directory during boot before it
-signals readiness. A failed handoff re-claims before the parent resumes.
+boot before sweep, adoption or module load.
+
+The descriptor is not inherited by the handoff child. During a dashboard
+restart, the parent releases the claim after request drain and store flush,
+before creating the readiness pipe or spawning the child; the child claims the
+directory during boot before it signals readiness. A failed handoff re-claims
+before the parent resumes.
 
 The claim requires a local filesystem. NFS directory locking cannot provide
 the required exclusive lock through the read-only directory descriptor, so an

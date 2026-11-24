@@ -32,11 +32,12 @@ const (
 	maxOutputBytes = 256 << 10 // ABI v1 MaxMessageBytes
 	maxMemoryPages = 128       // 8 MiB linear memory for full-capability Go WASI guests
 	// maxTableEntries caps a guest's declared table minimum and maximum before
-	// instantiation: wazero's buildTables allocates Min references (8 bytes
-	// each) with no host cap of its own, and table.grow can reach Max, so a few
-	// declared bytes could exhaust host memory despite the linear-memory cap.
-	// 1<<20 entries is 8 MiB of references, the same class as maxMemoryPages
-	// (M5).
+	// instantiation. wazero v1.12.0's decoder refuses Min above 1<<27 (1 GiB of
+	// 8-byte references per table on a 64-bit host) but does not decoder-cap Max;
+	// this preflight rejects declared Min or Max above 1<<20 before host
+	// allocation. Residuals are absent Max tables, whose nil-Max growth
+	// approaches MaxUint32, and a per-table cap with no aggregate multi-table
+	// ceiling (M5).
 	maxTableEntries = 1 << 20
 	// pluginCallLimit bounds mv_init, mv_handle and mv_shutdown alike: the
 	// bounded http:fetch cap plus one second of guest work, derived from the
@@ -478,11 +479,13 @@ var lifecycleExports = []string{"mv_init", "mv_handle", "mv_shutdown"}
 // instantiation. A refused compile releases its compiled code through the
 // same no-op closer wazero uses for an instantiation failure.
 func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.CompiledModule, error) {
-	// Cap declared table sizes before wazero decodes or instantiates them:
-	// buildTables allocates Min references per table with no host cap, so this
-	// pre-flight (the one choke point load and Verify share) refuses an
-	// over-cap table from the bounded module bytes before any host allocation
-	// (M5).
+	// Cap declared table sizes before wazero decodes or instantiates them.
+	// buildTables allocates Min references per table; the decoder already
+	// refuses Min above 1<<27 but does not decoder-cap Max. This pre-flight
+	// rejects declared Min or Max above maxTableEntries from the bounded module
+	// bytes before host allocation. Absent Max growth and aggregate multi-table
+	// allocation remain residuals; this is the one choke point load and Verify
+	// share (M5).
 	if err := capTableSizes(code); err != nil {
 		return nil, err
 	}

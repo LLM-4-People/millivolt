@@ -107,8 +107,11 @@ Fetch is deny by default and only reaches HTTPS hosts in
 only for the operator credential family
 `MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>`. The reserved credential id `request`
 attaches the tracked request's own provider credential, and only to that
-provider's exact host. The secret value never enters guest memory, logs or
-descriptors. See [security](../SECURITY.md) for the trust and fetch boundary.
+provider's exact host. The host does not copy the secret into guest memory at
+attachment time. This host-side attachment guarantee is not end-to-end secrecy:
+an allowlisted destination can reflect the forwarded header in its response
+body, which the guest can read. See [security](../SECURITY.md) for the trust and
+fetch boundary.
 
 ## Trust, install and update
 
