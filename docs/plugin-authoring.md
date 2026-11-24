@@ -234,7 +234,8 @@ verify procedures.
 Create a public repository and a semantic-versioned release with the `.mvplugin`
 asset, then install with `github:owner/repo@v0.1.0` or `github:owner/repo@latest`.
 Requirements: `plugin_downloads_enabled: true`, a configured `plugin_trust_file`,
-a signed manifest whose signer is in that trust file, an asset filename matching
+`plugin_dir` and `plugin_lock_file`, a signed manifest whose signer is in that
+trust file, an asset filename matching
 `^[a-z0-9][a-z0-9._-]{0,127}\.mvplugin$` (lowercase ASCII letters, digits, dot,
 underscore or hyphen only), and a release tag equal to a semantic version. This
 repository hosts no demo releases; publishing is the release operator's step.

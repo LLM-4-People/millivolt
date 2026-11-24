@@ -223,12 +223,11 @@ func TestPluginHTTPAllowHostsValidation(t *testing.T) {
 	}
 }
 
-// TestPluginCrossFieldDependencies is the L14 regression: a setting that can
-// never take effect must be refused at load, naming both keys, like the MCP
-// byte-budget band. plugin_downloads_enabled without plugin_trust_file leaves
-// every remote install/update refusing (InstallSource requires a configured
-// trust); plugin_inbox_dir without plugin_dir and plugin_lock_file leaves the
-// inbox install route always 400 (requirePluginStorage). The valid pairs load.
+// TestPluginCrossFieldDependencies is the L14/CONFIG-1 regression: a setting
+// that can never take effect must be refused at load, naming every missing key.
+// Downloads need trust for signed remote sources and both storage keys for the
+// install/update routes; the inbox needs the same storage pair. Valid complete
+// dependencies and downloads-disabled controls load.
 func TestPluginCrossFieldDependencies(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -236,8 +235,30 @@ func TestPluginCrossFieldDependencies(t *testing.T) {
 		wantKeys []string
 	}{
 		{"downloads without trust", func(c *Config) { c.PluginDownloadsEnabled = true },
-			[]string{"plugin_downloads_enabled", "plugin_trust_file"}},
-		{"downloads with trust", func(c *Config) { c.PluginDownloadsEnabled = true; c.PluginTrustFile = "ptrust.json" }, nil},
+			[]string{"plugin_downloads_enabled", "plugin_trust_file", "plugin_dir", "plugin_lock_file"}},
+		{"downloads without dir or lock", func(c *Config) {
+			c.PluginDownloadsEnabled = true
+			c.PluginTrustFile = "ptrust.json"
+		}, []string{"plugin_downloads_enabled", "plugin_dir", "plugin_lock_file"}},
+		{"downloads without lock", func(c *Config) {
+			c.PluginDownloadsEnabled = true
+			c.PluginTrustFile = "ptrust.json"
+			c.PluginDir = "pdir"
+		}, []string{"plugin_downloads_enabled", "plugin_lock_file"}},
+		{"downloads without dir", func(c *Config) {
+			c.PluginDownloadsEnabled = true
+			c.PluginTrustFile = "ptrust.json"
+			c.PluginLockFile = "plock.json"
+		}, []string{"plugin_downloads_enabled", "plugin_dir"}},
+		{"downloads with complete dependencies", func(c *Config) {
+			c.PluginDownloadsEnabled = true
+			c.PluginTrustFile = "ptrust.json"
+			c.PluginDir = "pdir"
+			c.PluginLockFile = "plock.json"
+		}, nil},
+		{"downloads disabled needs no storage", func(c *Config) {
+			c.PluginTrustFile = "ptrust.json"
+		}, nil},
 		{"inbox without dir or lock", func(c *Config) { c.PluginInboxDir = "pinbox" },
 			[]string{"plugin_inbox_dir", "plugin_dir", "plugin_lock_file"}},
 		{"inbox without lock", func(c *Config) { c.PluginInboxDir = "pinbox"; c.PluginDir = "pdir" },
@@ -402,6 +423,15 @@ func TestPluginSchemaMetadata(t *testing.T) {
 	for _, want := range []string{"Different plugin_dir values must not share this lock file", "not a shared lock document"} {
 		if !strings.Contains(lock.Help, want) {
 			t.Errorf("plugin_lock_file help omits %q: %s", want, lock.Help)
+		}
+	}
+	downloads := FieldByKey("plugin_downloads_enabled")
+	if downloads == nil {
+		t.Fatal("plugin_downloads_enabled missing from Schema()")
+	}
+	for _, want := range []string{"plugin_trust_file", "plugin_dir", "plugin_lock_file", "refused at load"} {
+		if !strings.Contains(downloads.Help, want) {
+			t.Errorf("plugin_downloads_enabled help omits dependency %q: %s", want, downloads.Help)
 		}
 	}
 	const moduleSurface = ".wasm manifest pairs and .mvplugin archives"

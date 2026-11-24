@@ -64,6 +64,31 @@ func TestRestorePreflightsPluginDocuments(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "rule packs"},
+		{"downloads without dir or lock refused", func(t *testing.T, c *config.Config) {
+			c.PluginDownloadsEnabled = true
+			pluginPreflightTrust(t, c.PluginTrustFile)
+			c.PluginDir = ""
+			c.PluginLockFile = ""
+		}, "plugin_downloads_enabled"},
+		{"downloads without lock refused", func(t *testing.T, c *config.Config) {
+			c.PluginDownloadsEnabled = true
+			pluginPreflightTrust(t, c.PluginTrustFile)
+			c.PluginLockFile = ""
+		}, "plugin_downloads_enabled"},
+		{"downloads without dir refused", func(t *testing.T, c *config.Config) {
+			c.PluginDownloadsEnabled = true
+			pluginPreflightTrust(t, c.PluginTrustFile)
+			c.PluginDir = ""
+		}, "plugin_downloads_enabled"},
+		{"downloads with complete dependencies accepted", func(t *testing.T, c *config.Config) {
+			c.PluginDownloadsEnabled = true
+			pluginPreflightTrust(t, c.PluginTrustFile)
+		}, ""},
+		{"downloads disabled without storage accepted", func(t *testing.T, c *config.Config) {
+			pluginPreflightTrust(t, c.PluginTrustFile)
+			c.PluginDir = ""
+			c.PluginLockFile = ""
+		}, ""},
 		{"missing lock tolerated", func(t *testing.T, c *config.Config) {
 			pluginPreflightTrust(t, c.PluginTrustFile)
 		}, ""},

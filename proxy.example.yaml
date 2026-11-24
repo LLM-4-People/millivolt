@@ -1105,8 +1105,9 @@ plugin_inbox_dir: ""
 
 # Permit the operator install and update routes to fetch signed plugins from allowlisted
 # GitHub release URLs. Remote plugin sources are refused while false. Requires
-# plugin_trust_file: remote installs fetch signed plugins, so downloads without a trust
-# file are refused at load, naming both keys. Restart required.
+# plugin_trust_file, plugin_dir and plugin_lock_file: remote installs and updates fetch
+# signed plugins into plugin_dir under the lock's digest pins. Missing dependencies are
+# refused at load by name. Restart required.
 # Hot-reload: NO (restart required).
 #   type: bool · default false
 plugin_downloads_enabled: false

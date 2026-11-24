@@ -817,6 +817,39 @@ func validateClientErrorClass(c *Config) error {
 	return fmt.Errorf("client_error_class: %q must be one of %s", c.ClientErrorClass, clientErrorClassModes())
 }
 
+// pluginDownloadDependencies is the one complete dependency set for enabled
+// remote installs. Validation names every missing member; schema Help renders
+// the same list so admission and operator guidance cannot drift.
+var pluginDownloadDependencies = []struct {
+	key        string
+	configured func(*Config) bool
+}{
+	{key: "plugin_trust_file", configured: func(c *Config) bool { return c.PluginTrustFile != "" }},
+	{key: "plugin_dir", configured: func(c *Config) bool { return c.PluginDir != "" }},
+	{key: "plugin_lock_file", configured: func(c *Config) bool { return c.PluginLockFile != "" }},
+}
+
+func pluginDownloadDependencyKeys() []string {
+	keys := make([]string, 0, len(pluginDownloadDependencies))
+	for _, dependency := range pluginDownloadDependencies {
+		keys = append(keys, dependency.key)
+	}
+	return keys
+}
+
+func pluginDownloadDependencyText(keys []string) string {
+	switch len(keys) {
+	case 0:
+		return ""
+	case 1:
+		return keys[0]
+	case 2:
+		return keys[0] + " and " + keys[1]
+	default:
+		return strings.Join(keys[:len(keys)-1], ", ") + " and " + keys[len(keys)-1]
+	}
+}
+
 // validatePlugins owns the plugin platform's path and fetch-allowlist bounds.
 // Every path field is checked independently against the one rule-pack path
 // cap and names its own key: a nested or shared check would let an over-long
@@ -847,15 +880,23 @@ func validatePlugins(c *Config) error {
 	if err := validatePluginFilePlacement(c); err != nil {
 		return err
 	}
-	// Dead cross-field pairs are refused at load, naming both keys, like the
-	// MCP byte-budget band: accepting a setting that can never take effect
-	// would leave a dead configuration and confusing help. Downloads fetch
-	// signed plugins, so without a trust file every remote install/update
-	// refuses (InstallSource requires a configured trust); the inbox install
-	// route stores verified modules in plugin_dir under the lock's digest
-	// pins, so without both it always 400s (requirePluginStorage).
-	if c.PluginDownloadsEnabled && c.PluginTrustFile == "" {
-		return fmt.Errorf("plugin_downloads_enabled: requires plugin_trust_file: remote installs fetch signed plugins, so without a trust file every download route refuses; configure plugin_trust_file or disable plugin_downloads_enabled")
+	// Dead cross-field pairs are refused at load, naming every missing key,
+	// like the MCP byte-budget band: accepting a setting that can never take
+	// effect would leave a dead configuration and confusing help. Downloads
+	// fetch signed plugins and both install and update require plugin storage,
+	// so trust, directory and lock are one complete dependency set. The inbox
+	// route stores verified modules in plugin_dir under the lock's digest pins,
+	// so without both it always 400s (requirePluginStorage).
+	if c.PluginDownloadsEnabled {
+		var missing []string
+		for _, dependency := range pluginDownloadDependencies {
+			if !dependency.configured(c) {
+				missing = append(missing, dependency.key)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("plugin_downloads_enabled: requires %s: remote installs and updates fetch signed plugins into plugin_dir under the lock's digest pins; configure every dependency or disable plugin_downloads_enabled", pluginDownloadDependencyText(missing))
+		}
 	}
 	if c.PluginInboxDir != "" && (c.PluginDir == "" || c.PluginLockFile == "") {
 		return fmt.Errorf("plugin_inbox_dir: requires plugin_dir and plugin_lock_file: the inbox install route stores verified modules in plugin_dir under the lock's digest pins, so without both every inbox install refuses; configure them or clear plugin_inbox_dir")

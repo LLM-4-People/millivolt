@@ -1107,7 +1107,7 @@ Allow plugin downloads · `bool`
 
 Default `false` · Accepted - · Restart required
 
-Permit the operator install and update routes to fetch signed plugins from allowlisted GitHub release URLs. Remote plugin sources are refused while false. Requires plugin_trust_file: remote installs fetch signed plugins, so downloads without a trust file are refused at load, naming both keys. Restart required.
+Permit the operator install and update routes to fetch signed plugins from allowlisted GitHub release URLs. Remote plugin sources are refused while false. Requires plugin_trust_file, plugin_dir and plugin_lock_file: remote installs and updates fetch signed plugins into plugin_dir under the lock's digest pins. Missing dependencies are refused at load by name. Restart required.
 
 #### `plugin_http_allow_hosts`
 

@@ -112,7 +112,9 @@ a malformed signature or changed pack bytes refuse the merge. Without
   and signature, and every rule pack a valid sidecar signature.
 - A configured trust file with zero keys is a misconfiguration and fails boot;
   development mode is no trust file at all.
-- Remote installs always require `plugin_trust_file` and a valid signature.
+- Remote installs always require `plugin_trust_file`, `plugin_dir` and
+  `plugin_lock_file`, and a valid signature. Enabled downloads without any one
+  of those dependencies are refused at config load by name.
 - A pin changes only through a verified install, update, rollback or explicit pin
   operation.
 - An invalid signature, module digest or archive pin refuses the archive before

@@ -122,7 +122,9 @@ guest can read. See [security](../SECURITY.md) for the trust and fetch boundary.
 With no `plugin_trust_file`, unsigned development manifests and rule packs load;
 this is local experimentation mode. With a trust file configured, every manifest
 and every rule pack must carry a valid signer and signature, and remote installs
-always require trust. A configured trust file with zero keys is a
+always require trust plus `plugin_dir` and `plugin_lock_file`. Enabled downloads
+without any one of those dependencies are refused at config load by name. A
+configured trust file with zero keys is a
 misconfiguration and fails boot.
 
 Install accepts one multipart `.mvplugin` upload, one GitHub release source, or

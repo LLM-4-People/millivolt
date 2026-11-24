@@ -228,6 +228,8 @@ func TestWriteYAMLRoundTripEachSchemaKey(t *testing.T) {
 				c.PluginLockFile = "plock.json"
 			case "plugin_downloads_enabled":
 				c.PluginTrustFile = "ptrust.json"
+				c.PluginDir = "pdir"
+				c.PluginLockFile = "plock.json"
 			}
 			if err := c.Validate(); err != nil {
 				t.Fatalf("Validate %s: %v", f.Key, err)

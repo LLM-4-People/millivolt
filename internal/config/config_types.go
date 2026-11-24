@@ -662,9 +662,10 @@ type Config struct {
 	PluginInboxDir string `yaml:"plugin_inbox_dir" json:"plugin_inbox_dir"`
 	// PluginDownloadsEnabled permits the operator install/update routes to
 	// fetch signed plugins from allowlisted GitHub release URLs. Remote
-	// sources are refused while false. Requires PluginTrustFile: remote
-	// installs fetch signed plugins, so downloads without a trust file are
-	// refused at load. Restart required.
+	// sources are refused while false. Requires PluginTrustFile, PluginDir
+	// and PluginLockFile: remote installs fetch signed plugins and both
+	// install and update require committed storage. Missing dependencies are
+	// refused at load by name. Restart required.
 	PluginDownloadsEnabled bool `yaml:"plugin_downloads_enabled" json:"plugin_downloads_enabled"`
 	// PluginHTTPAllowHosts is the exact host[:port] allowlist for the generic
 	// http:fetch plugin capability: the fetch boundary for guest outbound
