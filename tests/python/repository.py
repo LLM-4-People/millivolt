@@ -1380,6 +1380,21 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("Pin commits only the lock document", architecture)
         self.assertIn("`restart_required: true`", architecture)
 
+    def test_fetch_credential_family_is_host_wide_in_docs(self):
+        """The environment credential family is shared by every fetch-capable
+        guest. All three public owners must state the cross-plugin reuse and
+        the reserved request credential's exact-host exception (L8)."""
+        for path in ("SECURITY.md", "docs/plugin-ecosystem.md", "docs/plugin-authoring.md"):
+            text = re.sub(r"\s+", " ", self.read(path))
+            for phrase in (
+                "credential family is host-wide",
+                "any guest with `http:fetch` can name any `MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>`",
+                "any operator-allowlisted host",
+                "manifest has no per-plugin credential allowlist",
+                "reserved `request` credential remains bound to the tracked request's exact provider host",
+            ):
+                self.assertIn(phrase, text, path)
+
     def test_plugin_security_and_table_claims_keep_their_scope(self):
         """Rule packs are the control exception, scoped MCP capabilities are
         not user roles, fetch secrecy ends at host-side attachment, and the

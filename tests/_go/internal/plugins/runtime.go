@@ -1613,11 +1613,11 @@ func TestRuntimeFetchSizeContract(t *testing.T) {
 	}
 }
 
-// TestRuntimeMultiPluginFanOutAndCredentialIsolation proves per-call state
-// isolation across instances: two guests fetch with different credentials in
-// one publish, each server request carries only its own credential, and each
-// guest reads back only its own response.
-func TestRuntimeMultiPluginFanOutAndCredentialIsolation(t *testing.T) {
+// TestRuntimeMultiPluginFanOutKeepsResponsesSeparate proves per-call state
+// isolation across instances: two guests choose different named credentials
+// in one publish, and each guest reads back only its own response. This is not
+// per-plugin credential isolation; the host-wide family is pinned separately.
+func TestRuntimeMultiPluginFanOutKeepsResponsesSeparate(t *testing.T) {
 	t.Setenv("MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_ALPHA", "fixture-alpha-value")
 	t.Setenv("MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_BETA", "fixture-beta-value")
 	var mu sync.Mutex
@@ -1655,7 +1655,7 @@ func TestRuntimeMultiPluginFanOutAndCredentialIsolation(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if observed["/alpha"] != "fixture-alpha-value" || observed["/beta"] != "fixture-beta-value" {
-		t.Fatalf("credential isolation broken: %v", observed)
+		t.Fatalf("named credential selection broken: %v", observed)
 	}
 	for i, inst := range r.instances {
 		mem, ok := inst.module.Memory().Read(guestBufferOffset, 512)
@@ -1667,6 +1667,53 @@ func TestRuntimeMultiPluginFanOutAndCredentialIsolation(t *testing.T) {
 		if !bytes.Contains(mem, []byte("/"+inst.id)) || bytes.Contains(mem, []byte("/"+otherID(inst.id))) {
 			t.Fatalf("instance %d (%s) read another guest's response: %q", i, inst.id, mem)
 		}
+	}
+}
+
+// TestRuntimeFetchCredentialFamilyIsHostWideAcrossPlugins characterizes the
+// accepted docs-only policy: plugin alpha can name beta's environment
+// credential, and both guests can attach it to the same allowlisted host. The
+// manifest has no per-plugin credential allowlist. The reserved request
+// credential's exact-provider-host exception is pinned by
+// TestRuntimeRequestCredentialHostBinding.
+func TestRuntimeFetchCredentialFamilyIsHostWideAcrossPlugins(t *testing.T) {
+	t.Setenv("MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_BETA", "fixture-beta-value")
+	var mu sync.Mutex
+	observed := map[string]string{}
+	server, _, client := fetchTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		observed[r.URL.Path] = r.Header.Get("Cookie")
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	oldTransport := pluginHTTPClient.Transport
+	pluginHTTPClient.Transport = client.Transport
+	t.Cleanup(func() { pluginHTTPClient.Transport = oldTransport })
+
+	dir := t.TempDir()
+	for _, id := range []string{"alpha", "beta"} {
+		doc := []byte(fmt.Sprintf(`{"url":%q,"credential_id":"beta","credential_header":"Cookie"}`, server.URL+"/"+id))
+		code := fixtureModuleWith([]string{"mv_http_fetch_request", "mv_http_fetch_response"},
+			handleBody(callImport(0, 0, len(doc)), callImport(1, guestBufferOffset, 8192)),
+			[]dataChunk{{Offset: 0, Bytes: doc}})
+		writePlugin(t, dir, id, code, []string{"http:fetch"})
+	}
+	r := newTestRuntime(t)
+	r.SetHTTPAllowHosts([]string{strings.TrimPrefix(server.URL, "https://")})
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if failures := r.Failures(); failures != 0 {
+		t.Fatalf("Failures() = %d, want 0", failures)
+	}
+	if denials := r.Denials(); denials != 0 {
+		t.Fatalf("Denials() = %d, want 0", denials)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if observed["/alpha"] != "fixture-beta-value" || observed["/beta"] != "fixture-beta-value" {
+		t.Fatalf("host-wide credential family not shared across plugins: %v", observed)
 	}
 }
 

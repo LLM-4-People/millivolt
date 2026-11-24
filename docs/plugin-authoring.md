@@ -90,9 +90,10 @@ strict: an over-cap document is refused whole, never truncated. The generated
 [contract](../sdk/abi/v1/contract.md) lists every limit; `guest.ValidateOutput`
 preflights the same bounds guest-side.
 
-### Request-scoped credentials
+### Fetch credentials
 
-If you declare `http:fetch`, the host can attach the credential of the request
+The reserved `request` credential remains bound to the tracked request's exact
+provider host. If you declare `http:fetch`, the host can attach it to the request
 that produced the event:
 
 ```go
@@ -103,14 +104,18 @@ resp, ok := p.host.HTTPFetch(v1.HTTPFetchRequest{
 ```
 
 The host does not copy the value into guest memory when it attaches the
-header, and attaches it only to that request's own provider host. This is a
-host-side attachment guarantee, not end-to-end secrecy: an allowlisted
-destination can reflect the forwarded header in its response body, which the
-guest can read. URL `${env:NAME}` placeholders are expanded by the host from
-the closed credential family only. The destination must be HTTPS and
-operator-allowlisted, the method is GET, and redirects are never followed.
-Fetch errors are static class strings, never the expanded URL or a credential
-value.
+header. This is a host-side attachment guarantee, not end-to-end secrecy: an
+allowlisted destination can reflect the forwarded header in its response body,
+which the guest can read.
+
+The credential family is host-wide: any guest with `http:fetch` can name any
+`MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>` and attach it to any operator-allowlisted
+host. The manifest has no per-plugin credential allowlist.
+
+URL `${env:NAME}` placeholders are expanded by the host from the closed
+credential family only. The destination must be HTTPS and operator-allowlisted,
+the method is GET, and redirects are never followed. Fetch errors are static
+class strings, never the expanded URL or a credential value.
 
 ## Declare the plugin source
 

@@ -105,13 +105,17 @@ gated individually. The full import and bound tables live in the generated
 Fetch is deny by default and only reaches HTTPS hosts in
 `plugin_http_allow_hosts`. A fetch URL may expand `${env:NAME}` placeholders
 only for the operator credential family
-`MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>`. The reserved credential id `request`
-attaches the tracked request's own provider credential, and only to that
-provider's exact host. The host does not copy the secret into guest memory at
-attachment time. This host-side attachment guarantee is not end-to-end secrecy:
-an allowlisted destination can reflect the forwarded header in its response
-body, which the guest can read. See [security](../SECURITY.md) for the trust and
-fetch boundary.
+`MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>`.
+
+The credential family is host-wide: any guest with `http:fetch` can name any
+`MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>` and attach it to any operator-allowlisted
+host. The manifest has no per-plugin credential allowlist. The reserved
+`request` credential remains bound to the tracked request's exact provider host.
+
+The host does not copy the secret into guest memory at attachment time. This
+host-side attachment guarantee is not end-to-end secrecy: an allowlisted
+destination can reflect the forwarded header in its response body, which the
+guest can read. See [security](../SECURITY.md) for the trust and fetch boundary.
 
 ## Trust, install and update
 
