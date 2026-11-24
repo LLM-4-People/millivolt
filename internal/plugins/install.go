@@ -290,6 +290,38 @@ func uninstallStagingOriginal(name string) (string, bool) {
 	return "", false
 }
 
+// listUninstallStaging is the shared bounded name enumeration used by the boot
+// sweep and the read-only static preflight.
+func listUninstallStaging(pluginDir string) ([]os.DirEntry, error) {
+	tooMany := NewRefusal(fmt.Errorf("plugin dir: more than %d uninstall staging entries", maxUninstallStagingFiles))
+	entries, err := boundedread.ListDir(pluginDir, maxUninstallStagingFiles,
+		func(entry os.DirEntry) bool {
+			_, ok := uninstallStagingOriginal(entry.Name())
+			return ok
+		},
+		func() error { return tooMany })
+	if err != nil {
+		if errors.Is(err, tooMany) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("plugin dir %q: %w", pluginDir, err)
+	}
+	return entries, nil
+}
+
+// uninstallStagingRestores is the one committed-lock decision for a staged
+// archive. originalPresent describes the effective next-boot view; when the
+// original is absent and still recorded, the pre-commit uninstall is undone.
+func uninstallStagingRestores(locks *Locks, orig string, originalPresent bool) bool {
+	if originalPresent {
+		return false
+	}
+	active := strings.TrimSuffix(orig, previousArchiveSuffix)
+	state, recorded := locks.Install(archiveID(active))
+	return recorded && (state.Archive == orig ||
+		(state.Previous != nil && state.Previous.Archive == orig))
+}
+
 // sweepUninstallStaging reconciles the private staging entries a crashed
 // uninstall left behind, immediately before the boot scan so a restored
 // archive loads on the same boot (H2). The committed lock decides each entry:
@@ -308,18 +340,9 @@ func sweepUninstallStaging(pluginDir, lockPath string) error {
 	}
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
-	tooMany := NewRefusal(fmt.Errorf("plugin dir: more than %d uninstall staging entries", maxUninstallStagingFiles))
-	entries, err := boundedread.ListDir(pluginDir, maxUninstallStagingFiles,
-		func(entry os.DirEntry) bool {
-			_, ok := uninstallStagingOriginal(entry.Name())
-			return ok
-		},
-		func() error { return tooMany })
+	entries, err := listUninstallStaging(pluginDir)
 	if err != nil {
-		if errors.Is(err, tooMany) {
-			return err
-		}
-		return fmt.Errorf("plugin dir %q: %w", pluginDir, err)
+		return err
 	}
 	if len(entries) == 0 {
 		return nil
@@ -338,19 +361,15 @@ func sweepUninstallStaging(pluginDir, lockPath string) error {
 		if !IsRegularFileInfo(info) {
 			continue
 		}
-		active := strings.TrimSuffix(orig, previousArchiveSuffix)
-		state, recorded := locks.Install(archiveID(active))
-		recordsOriginal := recorded && (state.Archive == orig ||
-			(state.Previous != nil && state.Previous.Archive == orig))
 		original := filepath.Join(pluginDir, orig)
 		present, err := installFilePresent(original)
 		if err != nil {
 			return fmt.Errorf("uninstall staging %q: %w", name, err)
 		}
 		staged := filepath.Join(pluginDir, name)
-		if recordsOriginal && !present {
-			// Undo the pre-commit staging. The rename replaces the directory
-			// entry without following anything planted at the original name.
+		if uninstallStagingRestores(locks, orig, present) {
+			// Rename replaces the directory entry without following anything
+			// planted at the original name.
 			if err := os.Rename(staged, original); err != nil {
 				return fmt.Errorf("uninstall staging %q: restore of %s: %w", name, orig, err)
 			}

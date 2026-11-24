@@ -24,6 +24,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
+	"github.com/LLM-4-People/millivolt/internal/plugins"
 	"github.com/LLM-4-People/millivolt/internal/proxy"
 	"github.com/LLM-4-People/millivolt/internal/storage"
 )
@@ -767,15 +768,27 @@ func prepareRestoreConfig(raw []byte, mode string) (*restoreConfigPlan, error) {
 	applyCLIOverrides(effective)
 	// Preflight the restored plugin state with the same document order boot
 	// runs after CLI overrides (credentials -> trust -> rule packs -> locks),
-	// so a config restore cannot persist a plugins_enabled document the next
-	// boot refuses (M10). This is the ValidatePendingSnapshot principle -
-	// check the pending state before writing - and stays outside
-	// config.Validate, which owns path shape, not document reads. The boot
-	// policy mirrors exactly: a disabled platform opens no document, and a
-	// missing lock is empty committed state. Independent of db_path: the
-	// database member has its own preflight.
-	if _, err := loadPluginDocuments(effective); err != nil {
+	// then the shared read-only static plugin-set policy. This is the
+	// ValidatePendingSnapshot principle: check the pending state before writing.
+	// It stays outside config.Validate, which owns path shape, not document
+	// reads. A disabled platform opens no document or archive; a missing lock is
+	// empty committed state. The verifier neither claims the live plugin
+	// directory nor adopts, sweeps, recovers, saves locks or executes guests.
+	// Independent of db_path: the database member has its own preflight.
+	documents, err := loadPluginDocuments(effective)
+	if err != nil {
 		return nil, fmt.Errorf("plugin state preflight: %w", err)
+	}
+	pluginCfg := documents.cfg
+	if pluginCfg.PluginsEnabled {
+		if err := plugins.CheckStaticPluginSet(context.Background(), pluginCfg.PluginDir, plugins.StaticPolicy{
+			Trust:        documents.trust,
+			Locks:        documents.locks,
+			BootRecovery: pluginCfg.PluginBootRecovery,
+			LockPath:     pluginCfg.PluginLockFile,
+		}); err != nil {
+			return nil, fmt.Errorf("plugin state preflight: %w", err)
+		}
 	}
 	return &restoreConfigPlan{
 		path:           path,

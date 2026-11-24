@@ -342,7 +342,8 @@ supplied deployment), the trust, lock and credentials files beside the operator
 config, and the optional inbox. None of them enters the `.mvb` archive; back
 them up with the volumes that hold them. A config-only restore onto fresh
 volumes therefore needs the plugin files restored too: the restore preflight
-refuses an enabled config whose documents cannot load, before writing anything.
+refuses an enabled config whose documents or static plugin set cannot load,
+before writing anything.
 
 Encoding streams each member into the compressor while hashing and counting it,
 writes the archive once into a staging file, and self-checks that file before
@@ -381,10 +382,17 @@ preflights for admission before the config member is written.
 A restored config that enables plugins also preflights the plugin documents
 before anything is written: the same boot order (credentials, trust, rule
 packs, locks) runs against the effective restored config under the CLI
-overrides, so a restore cannot persist a `plugins_enabled` document the next
-boot would refuse. The boot policy mirrors exactly: a disabled platform opens
-no plugin document, and a missing lock file is empty committed state, not an
-error.
+overrides, followed by the shared read-only static plugin-set verifier. Archive
+shape, trust, pins, version floor, duplicate ids, compile/export shape, pending
+transaction state and recovery eligibility must all pass before the config can
+be published.
+
+Preflight never claims the live directory, adopts, sweeps,
+recovers, saves locks or executes a guest. A disabled platform opens no plugin
+document or archive, and a missing lock file is empty committed state, not an
+error. A corrupt active archive is acceptable only when the configured
+boot-recovery policy can statically verify the recorded previous archive and
+the rest of the effective set.
 
 Decode holds the uncompressed payload to the same `backup_max_bytes` ceiling as
 the upload (and to the Schema maximum, whichever is lower), so a small

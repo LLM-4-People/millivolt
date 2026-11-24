@@ -289,50 +289,31 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 	if err := sweepUninstallStaging(dir, r.lockPath); err != nil {
 		return err
 	}
-	scanned, err := scanPluginDir(dir)
+	validation, err := validateStaticPluginSet(ctx, r.rt, dir, StaticPolicy{
+		Trust:        trust,
+		Locks:        locks,
+		BootRecovery: r.bootRecovery,
+		LockPath:     r.lockPath,
+	})
 	if err != nil {
 		return err
 	}
-	for _, entry := range scanned {
-		manifest, code, digest, archive := entry.manifest, entry.module, entry.digest, ""
+	defer func() { _ = validation.Close(ctx) }()
+	if err := validation.BootError(); err != nil {
+		return err
+	}
+	for _, plugin := range validation.plugins {
+		entry := plugin.effective
+		manifest, digest, archive := entry.manifest, entry.digest, ""
 		if strings.HasSuffix(entry.name, PackageArchiveSuffix) {
 			archive = entry.name
-			// Any shape or policy error on the active archive offers the
-			// recorded previous archive as the one recovery source.
-			err := entry.err
-			if err == nil {
-				err = trust.Verify(manifest)
-			}
-			if err == nil {
-				err = locks.Check(entry.name, digest)
-			}
-			if err != nil {
-				recovered, recoveryErr := r.recoverArchive(ctx, dir, entry.name, trust, locks)
+			if plugin.recovery != nil {
+				recovered, recoveryErr := r.recoverArchive(ctx, dir, entry.name, locks, plugin.recovery)
 				if recoveryErr != nil {
-					return fmt.Errorf("plugin archive %q: %w; recovery failed: %v", entry.name, err, recoveryErr)
+					return fmt.Errorf("plugin archive %q: %w; recovery failed: %v", entry.name, plugin.verifyErr, recoveryErr)
 				}
-				// recoverArchive verified the previous package fully (shape,
-				// install identity, signature, floor) and committed its pin,
-				// so the healed entry skips a second verify pass (A1).
-				manifest, code, digest = recovered.Manifest, recovered.Module, recovered.ArchiveSHA256
+				manifest, digest = recovered.Manifest, recovered.ArchiveSHA256
 			}
-		} else {
-			if entry.err != nil {
-				return fmt.Errorf("plugin module %q: %w", entry.name, entry.err)
-			}
-			if err := trust.Verify(manifest); err != nil {
-				return fmt.Errorf("plugin module %q: %w", entry.name, err)
-			}
-			if err := locks.Check(entry.name, digest); err != nil {
-				return fmt.Errorf("plugin module %q: %w", entry.name, err)
-			}
-		}
-		// The duplicate-id refusal is the shared scan owner's fact, computed
-		// over the same effective ids recovery verifies: a .wasm pair and a
-		// .mvplugin archive naming the same id fail with the real cause, not
-		// wazero's module-name collision message (R1-35, H1).
-		if entry.duplicate != nil {
-			return fmt.Errorf("plugin module %q: %w", entry.name, entry.duplicate)
 		}
 		// A verified active archive without an install record is adopted into
 		// the lock before load, after the full static boot policy including
@@ -348,17 +329,16 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 			// assumed, and a .wasm pair never reaches this branch (H4).
 			_, managed = locks.Install(archiveID(archive))
 		}
-		if err := r.load(ctx, manifest, code, archive, digest, managed); err != nil {
+		if err := r.load(ctx, manifest, archive, digest, managed, plugin.compiled); err != nil {
 			return fmt.Errorf("plugin module %q: %w", entry.name, err)
 		}
 	}
 	return nil
 }
 
-// recoverArchive heals one invalid active archive from its recorded previous
-// archive. The previous package must pass the shared stored-package owner
-// (shape, install-state identity, pin, signature and version floor) before
-// anything is written. The active file is replaced through the one atomic
+// recoverArchive heals one invalid active archive from the previous package
+// already verified by the shared static plugin-set owner. This function owns
+// only the mutation: the active file is replaced through the one atomic
 // no-follow rename-over owner - a symlink planted at the active entry is
 // replaced, never written through, so recovery cannot destroy a file outside
 // plugin_dir (R3-C1) - then the lock document commits; a failed lock commit
@@ -366,7 +346,7 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 // unreadable) through the shared restore owner and surfaces every restore
 // failure, and the previous archive is removed only after the commit, so a
 // crash at any point leaves a recoverable state.
-func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *Trust, locks *Locks) (*Package, error) {
+func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, locks *Locks, verified *staticRecovery) (*Package, error) {
 	// Recovery mutates the active archive and the lock document, so it takes
 	// the same process-wide mutation fence as every operator mutation.
 	mutationMu.Lock()
@@ -387,14 +367,10 @@ func (r *Runtime) recoverArchive(ctx context.Context, dir, name string, trust *T
 	if !ok || state.Previous == nil {
 		return nil, fmt.Errorf("no previous archive for %q", id)
 	}
-	prevRaw, err := ReadBoundedFile(filepath.Join(dir, state.Previous.Archive), MaxPackageArchiveBytes)
-	if err != nil {
-		return nil, err
+	if verified == nil {
+		return nil, fmt.Errorf("recovery requires a statically verified previous archive")
 	}
-	pkg, err := verifyStoredPackage(prevRaw, id, state.Previous.stored(), trust, locks)
-	if err != nil {
-		return nil, fmt.Errorf("previous archive: %w", err)
-	}
+	prevRaw, pkg := verified.raw, verified.pkg
 	currentRaw, currentErr := ReadBoundedFile(filepath.Join(dir, name), MaxPackageArchiveBytes)
 	next := locks.Clone()
 	if err := next.SetPin(name, pkg.ArchiveSHA256); err != nil {
@@ -478,18 +454,19 @@ func (r *Runtime) Pin(dir, lockPath string) ([]string, error) {
 	return pinned, nil
 }
 
-// lifecycleExports is the ABI v1 lifecycle surface every guest exports. Boot's
-// load and Verify's guest pre-flight read this one list, so a renamed or added
-// export cannot be checked at one boundary and missed at the other.
+// lifecycleExports is the ABI v1 lifecycle surface every guest exports. The
+// shared static verifier's compile/export check reads this one list before boot
+// instantiates a module, so a renamed or added export cannot be checked at one
+// boundary and missed at the other.
 var lifecycleExports = []string{"mv_init", "mv_handle", "mv_shutdown"}
 
 // compileGuest compiles one guest and refuses a module that omits a lifecycle
 // export or declares one with a shape other than the ABI's () -> i32. It runs
 // no guest code: the start section executes at instantiation, not compilation,
-// so Verify can apply the same shape pre-flight that load applies before
-// instantiation. A refused compile releases its compiled code through the
+// so the shared static verifier can apply the same shape pre-flight for boot,
+// Verify and restore. A refused compile releases its compiled code through the
 // same no-op closer wazero uses for an instantiation failure.
-func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.CompiledModule, error) {
+func compileGuest(ctx context.Context, rt wazero.Runtime, code []byte) (wazero.CompiledModule, error) {
 	// Cap declared table sizes before wazero decodes or instantiates them.
 	// buildTables allocates Min references per table; the decoder already
 	// refuses Min above 1<<27 but does not decoder-cap Max. This pre-flight
@@ -504,7 +481,7 @@ func (r *Runtime) compileGuest(ctx context.Context, code []byte) (wazero.Compile
 	// context.Background() (boot): wazero's compiler observes ctx per function.
 	compileCtx, cancel := context.WithTimeout(ctx, pluginLoadLimit)
 	defer cancel()
-	compiled, err := r.rt.CompileModule(compileCtx, code)
+	compiled, err := rt.CompileModule(compileCtx, code)
 	if err != nil {
 		return nil, loadStageError("compile", err)
 	}
@@ -653,18 +630,6 @@ func readULEB32(b []byte) (uint64, int, error) {
 	return 0, 0, fmt.Errorf("overflow")
 }
 
-// checkGuest is Verify's guest pre-flight: the shared compile and export check
-// with no instantiation, then the compiled code is released so repeated
-// verification does not accumulate engines. load uses compileGuest directly
-// because it hands the compiled module to instantiation.
-func (r *Runtime) checkGuest(ctx context.Context, code []byte) error {
-	compiled, err := r.compileGuest(ctx, code)
-	if err != nil {
-		return err
-	}
-	return compiled.Close(ctx)
-}
-
 // callLifecycle invokes one ABI v1 lifecycle export (mv_init, mv_handle or
 // mv_shutdown) and enforces its declared () -> i32 return contract: the first
 // result is the guest's status, and a nonzero value is a guest failure the
@@ -707,19 +672,14 @@ func guestStatus(status uint64) error {
 	return fmt.Errorf("guest returned status %d", status)
 }
 
-// load compiles and instantiates exactly the verified in-memory bytes. The
-// version floor is enforced here, the one choke point every boot load passes
-// (R1-20). The guest's start function runs exactly once before mv_init.
-// managed is the boot-captured install-fact from LoadDirWithPolicy (H4).
+// load instantiates exactly the bytes already compiled by the shared static
+// plugin-set verifier. The guest's start function runs exactly once before
+// mv_init. managed is the boot-captured install-fact from LoadDirWithPolicy (H4).
 // archiveSHA256 is the exact verified archive digest captured at boot; legacy
 // .wasm pairs carry an empty digest because they have no install archive.
-func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byte, archive, archiveSHA256 string, managed bool) error {
-	if err := CheckMinMillivolt(manifest.MinMillivolt); err != nil {
-		return err
-	}
-	compiled, err := r.compileGuest(ctx, code)
-	if err != nil {
-		return err
+func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, archive, archiveSHA256 string, managed bool, compiled wazero.CompiledModule) error {
+	if compiled == nil {
+		return fmt.Errorf("missing statically compiled module")
 	}
 	// The start section runs inside InstantiateModule; the load deadline
 	// bounds it (and the instantiation) even on a background caller context.

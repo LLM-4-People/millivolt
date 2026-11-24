@@ -294,27 +294,149 @@ func cleanupCommittedArchiveCommit(pluginDir, id, pendingPath string) {
 	}
 }
 
+// listArchiveCommitPending is the shared bounded enumeration owner for boot
+// reconciliation and the read-only static preflight. Both see the same pending
+// names and the same cap refusal before parsing any transaction.
+func listArchiveCommitPending(pluginDir string) ([]os.DirEntry, error) {
+	tooMany := NewRefusal(fmt.Errorf("plugin dir: more than %d pending archive commits", MaxPluginFiles))
+	entries, err := boundedread.ListDir(pluginDir, MaxPluginFiles,
+		func(entry os.DirEntry) bool {
+			_, ok := archiveCommitPendingID(entry.Name())
+			return ok
+		},
+		func() error { return tooMany })
+	if err != nil {
+		if errors.Is(err, tooMany) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("plugin dir %q: %w", pluginDir, err)
+	}
+	return entries, nil
+}
+
+// archiveCommitRecoveryPlan is the parsed, fully digest-checked transaction.
+// It performs no writes. Boot applies selectedRoles; the static preflight also
+// validates every recorded role before accepting the effective next-boot set.
+type archiveCommitRecoveryPlan struct {
+	old           InstallState
+	new           InstallState
+	roles         archiveCommitRoles
+	selected      InstallState
+	selectedRoles archiveCommitRoles
+	newMatch      bool
+}
+
+// inspectArchiveCommit is the one pending-transaction parser and lock matcher.
+// The committed lock alone selects the complete role pair to restore; canonical
+// archive bytes are never consulted to guess the direction.
+func inspectArchiveCommit(pluginDir string, locks *Locks, pendingName string) (archiveCommitRecoveryPlan, error) {
+	id, ok := archiveCommitPendingID(pendingName)
+	if !ok {
+		return archiveCommitRecoveryPlan{}, fmt.Errorf("invalid pending archive commit name")
+	}
+	pendingPath := filepath.Join(pluginDir, pendingName)
+	if err := requireRegularFile(pendingPath); err != nil {
+		return archiveCommitRecoveryPlan{}, err
+	}
+	raw, err := readBoundedInput(pendingPath, maxArchiveCommitBytes)
+	if err != nil {
+		return archiveCommitRecoveryPlan{}, err
+	}
+	var record archiveCommitRecord
+	if err := adminjson.Unmarshal(raw, &record); err != nil {
+		return archiveCommitRecoveryPlan{}, fmt.Errorf("invalid pending archive commit: %w", err)
+	}
+	if record.Version != archiveCommitVersion || record.ID != id ||
+		record.Old.Archive != PackageArchiveName(id) || record.New.Archive != record.Old.Archive ||
+		record.New.Previous == nil {
+		return archiveCommitRecoveryPlan{}, fmt.Errorf("invalid pending archive commit state")
+	}
+	if err := record.Old.Validate(id); err != nil {
+		return archiveCommitRecoveryPlan{}, fmt.Errorf("old archive commit state: %w", err)
+	}
+	if err := record.New.Validate(id); err != nil {
+		return archiveCommitRecoveryPlan{}, fmt.Errorf("new archive commit state: %w", err)
+	}
+	oldMatch := lockMatchesArchiveCommit(locks, id, record.Old)
+	newMatch := lockMatchesArchiveCommit(locks, id, record.New)
+	if oldMatch == newMatch {
+		return archiveCommitRecoveryPlan{}, fmt.Errorf("committed lock matches neither or both archive commit states")
+	}
+
+	roles, err := readArchiveCommitRoles(pluginDir, id, record.Old, record.New)
+	if err != nil {
+		return archiveCommitRecoveryPlan{}, err
+	}
+	plan := archiveCommitRecoveryPlan{
+		old:      record.Old,
+		new:      record.New,
+		roles:    roles,
+		selected: record.Old,
+		newMatch: newMatch,
+	}
+	if newMatch {
+		plan.selectedRoles = archiveCommitRoles{
+			oldActive:      roles.newActive,
+			oldPrevious:    roles.newPrevious,
+			hadOldPrevious: true,
+		}
+	} else {
+		plan.selectedRoles = roles
+	}
+	return plan, nil
+}
+
+// applyArchiveCommitRecovery restores the already-inspected committed pair and
+// removes the transaction evidence. It remains idempotent if interrupted between
+// the two canonical restores.
+func applyArchiveCommitRecovery(pluginDir string, plan archiveCommitRecoveryPlan) error {
+	id := archiveID(plan.selected.Archive)
+	activePath := filepath.Join(pluginDir, plan.selected.Archive)
+	previousPath := filepath.Join(pluginDir, previousArchiveName(id))
+	if err := restoreArchive(activePath, plan.selectedRoles.oldActive, true); err != nil {
+		return fmt.Errorf("restore active archive: %w", err)
+	}
+	if err := restoreArchive(previousPath, plan.selectedRoles.oldPrevious, plan.selectedRoles.hadOldPrevious); err != nil {
+		return fmt.Errorf("restore previous archive: %w", err)
+	}
+	if err := syncArchiveCommitFile(activePath); err != nil {
+		return err
+	}
+	if plan.selectedRoles.hadOldPrevious {
+		if err := syncArchiveCommitFile(previousPath); err != nil {
+			return err
+		}
+	}
+	if err := syncArchiveCommitDir(pluginDir); err != nil {
+		return err
+	}
+	if err := removeArchiveCommitPending(pluginDir, filepath.Join(pluginDir, archiveCommitPendingName(id))); err != nil {
+		return err
+	}
+	if err := cleanupArchiveCommitStages(pluginDir, id); err != nil {
+		logging.Printf("", "plugins: recovered archive commit for %s but removing staged state failed: %v", id, err)
+	}
+	committed := "old"
+	if plan.newMatch {
+		committed = "new"
+	}
+	logging.Printf("", "plugins: recovered interrupted archive commit for %s from committed %s state (version %s)", id, committed, plan.selected.Version)
+	return nil
+}
+
 // reconcileArchiveCommits runs before the boot scan. It reads the committed
 // lock, never the canonical archive bytes, to choose rollback or roll-forward.
 // Both staged pairs are verified before any write. Recovery performs no guest
-// execution, adoption, uninstall sweep or lock save, and remains idempotent if
-// it is interrupted between the two canonical restores.
+// execution, adoption, uninstall sweep or lock save.
 func (r *Runtime) reconcileArchiveCommits(pluginDir string) error {
 	mutationMu.Lock()
 	defer mutationMu.Unlock()
 	if err := RequirePlainDir(pluginDir); err != nil {
 		return err
 	}
-	entries, err := boundedread.ListDir(pluginDir, MaxPluginFiles,
-		func(entry os.DirEntry) bool {
-			_, ok := archiveCommitPendingID(entry.Name())
-			return ok
-		},
-		func() error {
-			return NewRefusal(fmt.Errorf("plugin dir: more than %d pending archive commits", MaxPluginFiles))
-		})
+	entries, err := listArchiveCommitPending(pluginDir)
 	if err != nil {
-		return fmt.Errorf("plugin dir %q: %w", pluginDir, err)
+		return err
 	}
 	if len(entries) == 0 {
 		return nil
@@ -327,88 +449,14 @@ func (r *Runtime) reconcileArchiveCommits(pluginDir string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if err := recoverArchiveCommit(pluginDir, locks, entry.Name()); err != nil {
+		plan, err := inspectArchiveCommit(pluginDir, locks, entry.Name())
+		if err != nil {
+			return fmt.Errorf("pending archive commit %q: %w", entry.Name(), err)
+		}
+		if err := applyArchiveCommitRecovery(pluginDir, plan); err != nil {
 			return fmt.Errorf("pending archive commit %q: %w", entry.Name(), err)
 		}
 	}
-	return nil
-}
-
-func recoverArchiveCommit(pluginDir string, locks *Locks, pendingName string) error {
-	id, ok := archiveCommitPendingID(pendingName)
-	if !ok {
-		return fmt.Errorf("invalid pending archive commit name")
-	}
-	pendingPath := filepath.Join(pluginDir, pendingName)
-	if err := requireRegularFile(pendingPath); err != nil {
-		return err
-	}
-	raw, err := readBoundedInput(pendingPath, maxArchiveCommitBytes)
-	if err != nil {
-		return err
-	}
-	var record archiveCommitRecord
-	if err := adminjson.Unmarshal(raw, &record); err != nil {
-		return fmt.Errorf("invalid pending archive commit: %w", err)
-	}
-	if record.Version != archiveCommitVersion || record.ID != id ||
-		record.Old.Archive != PackageArchiveName(id) || record.New.Archive != record.Old.Archive ||
-		record.New.Previous == nil {
-		return fmt.Errorf("invalid pending archive commit state")
-	}
-	if err := record.Old.Validate(id); err != nil {
-		return fmt.Errorf("old archive commit state: %w", err)
-	}
-	if err := record.New.Validate(id); err != nil {
-		return fmt.Errorf("new archive commit state: %w", err)
-	}
-	oldMatch := lockMatchesArchiveCommit(locks, id, record.Old)
-	newMatch := lockMatchesArchiveCommit(locks, id, record.New)
-	if oldMatch == newMatch {
-		return fmt.Errorf("committed lock matches neither or both archive commit states")
-	}
-
-	roles, err := readArchiveCommitRoles(pluginDir, id, record.Old, record.New)
-	if err != nil {
-		return err
-	}
-	// readArchiveCommitRoles validates all four roles, including the direction
-	// boot is not taking, so a corrupt pending transaction fails closed instead
-	// of hiding debris.
-	if !oldMatch {
-		roles.oldActive, roles.oldPrevious, roles.hadOldPrevious = roles.newActive, roles.newPrevious, true
-		record.Old = record.New
-	}
-	activePath := filepath.Join(pluginDir, record.Old.Archive)
-	previousPath := filepath.Join(pluginDir, previousArchiveName(id))
-	if err := restoreArchive(activePath, roles.oldActive, true); err != nil {
-		return fmt.Errorf("restore active archive: %w", err)
-	}
-	if err := restoreArchive(previousPath, roles.oldPrevious, roles.hadOldPrevious); err != nil {
-		return fmt.Errorf("restore previous archive: %w", err)
-	}
-	if err := syncArchiveCommitFile(activePath); err != nil {
-		return err
-	}
-	if roles.hadOldPrevious {
-		if err := syncArchiveCommitFile(previousPath); err != nil {
-			return err
-		}
-	}
-	if err := syncArchiveCommitDir(pluginDir); err != nil {
-		return err
-	}
-	if err := removeArchiveCommitPending(pluginDir, pendingPath); err != nil {
-		return err
-	}
-	if err := cleanupArchiveCommitStages(pluginDir, id); err != nil {
-		logging.Printf("", "plugins: recovered archive commit for %s but removing staged state failed: %v", id, err)
-	}
-	committed := "old"
-	if newMatch {
-		committed = "new"
-	}
-	logging.Printf("", "plugins: recovered interrupted archive commit for %s from committed %s state (version %s)", id, committed, record.Old.Version)
 	return nil
 }
 

@@ -221,9 +221,11 @@ type pluginDocuments struct {
 	cfg         *config.Config
 }
 
-// loadPluginDocuments is the one plugin boot-order owner: credentials -> trust
-// -> rule packs (merged under the same trust verifier) -> locks. The
-// plugins_enabled switch gates the whole order before any document is opened.
+// loadPluginDocuments is the one plugin document boot-order owner: credentials
+// -> trust -> rule packs (merged under the same trust verifier) -> locks. The
+// static archive-set verifier is separate and read-only: LoadDirWithPolicy runs
+// it for boot and Verify, and restore calls it directly without loading guests.
+// The plugins_enabled switch gates the whole order before any document is opened.
 // Every enabled failure is fail-closed with its named document class; a
 // malformed trust or lock document never boots a partially verified plugin
 // set. Config path validity is separate and still runs at load while disabled

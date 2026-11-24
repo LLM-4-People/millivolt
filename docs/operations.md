@@ -194,10 +194,18 @@ deployments and the persistent volumes, use
 Plugin state is outside the Settings archive: the archives and rule packs in
 `plugin_dir`, the trust, lock and credentials files beside the operator config,
 and the optional inbox are separate files on their volumes. Back them up with
-those volumes. A config restore preflights the restored plugin documents with
-the same boot order (credentials, trust, rule packs, locks) and refuses an
-enabled config whose documents cannot load, before writing anything; a disabled
-platform opens no plugin document and a missing lock is empty committed state.
+those volumes.
+
+A config restore preflights the restored plugin documents with
+the same boot order (credentials, trust, rule packs, locks), then runs the shared
+read-only static plugin-set verifier against the effective config under CLI
+overrides. It refuses an enabled config whose documents or archives would fail
+the next boot before writing anything. The verifier checks archive shape, trust,
+committed pins, the version floor, duplicate ids, compile/export shape, pending
+transaction state and boot-recovery eligibility. It does not claim the live
+plugin directory, adopt, sweep, recover, save locks, instantiate guests or run
+lifecycle functions. A disabled platform opens no plugin document or archive and
+a missing lock is empty committed state.
 
 ## Plugin operations
 
@@ -270,7 +278,9 @@ projects that retained target and classifies the next action as `rollback`,
 `rollforward`, or a neutral `switch` for a same-version byte change. The update
 and rollback receipts derive `restart_required` from the target archive digest
 against the boot-loaded bytes: rolling back to the already-running archive
-reports no restart. Uninstall removes the archive and its install state. Update
+reports no restart.
+
+Uninstall removes the archive and its install state. Update
 and rollback consult the managed install record: a verified `.mvplugin` archive
 placed directly in the plugin directory is adopted into the lock at boot (source
 `boot`), so it gains a record and the managed actions work on it; a legacy
@@ -288,14 +298,19 @@ the rollback action with a reason instead of offering a guaranteed refusal.
 ### Verify and pin
 
 `POST /admin/plugins` with `{"action":"verify"}` re-reads every committed archive
-without running guest code and applies the static boot policy: manifest and
-digest shape, trust signatures, the committed digest pins, the version floor,
-duplicate ids and a compile/export pre-flight. An all-ok report means the set
-passes every static boot check and compiles with the full lifecycle export
-surface; boot additionally instantiates each module and runs its start function
-and `mv_init`, so a guest whose initialization fails still refuses at boot. The
-dashboard receipt keeps each failed file's server detail as escaped text, bounds
-it with a named UI safety limit, and marks any truncation explicitly.
+without running guest code and uses the same read-only static plugin-set verifier
+as boot and restore: manifest and digest shape, trust signatures, committed pins,
+the version floor, duplicate ids, compile/export shape, pending transaction state
+and recovery eligibility.
+
+An all-ok report means the set passes every static boot
+check and compiles with the full lifecycle export surface; boot additionally
+instantiates each module and runs its start function and `mv_init`, so a guest
+whose initialization fails still refuses at boot. Verify keeps the committed
+per-file view: an invalid active archive remains a failed Verify row even when
+the configured boot-recovery policy could heal it from a verified previous
+archive. The dashboard receipt keeps each failed file's server detail as escaped
+text, bounds it with a named UI safety limit, and marks any truncation explicitly.
 
 While `plugins_enabled` is false, every plugin mutation (verify and pin
 included) answers one 403 disabled refusal before any storage or body check,
@@ -310,9 +325,15 @@ because a missing file reads as empty committed state.
 ### Boot-bound loading and recovery
 
 Modules load at boot and run isolated per request; management actions stage
-changes for the next restart. An invalid active archive fails boot closed unless
-`plugin_boot_recovery` (default on) heals it from a fully verified previous
-archive. The recovery is logged prominently and surfaced in the status
+changes for the next restart. After crash reconciliation and the uninstall sweep,
+boot runs the shared read-only static plugin-set verifier over the effective
+directory. The verifier compiles and checks every lifecycle export before any
+guest is instantiated, and boot reuses those compiled modules rather than
+compiling a second time.
+
+An invalid active archive fails boot closed unless
+`plugin_boot_recovery` (default on) can statically verify and compile its recorded
+previous archive. The recovery is logged prominently and surfaced in the status
 `recoveries` list; setting the toggle false fails boot closed so the invalid
 archive can be inspected. Recovery never bypasses trust.
 
@@ -381,7 +402,9 @@ reload instead of living only in a session receipt. Loaded `.mvplugin` modules
 carry the boot-captured `archive_sha256`. The projection compares that digest
 with the committed install digest as well as the version, because capabilities
 are inside the hashed archive: a same-version reinstall with different bytes
-stays staged until restart. A missing lock document is empty committed state;
+stays staged until restart.
+
+A missing lock document is empty committed state;
 only a real read or parse failure answers `installs_error`. The dashboard renders
 that failure as persistent unknown committed state, preserves loaded-module
 truth, and disables every lock-dependent management action with one accessible

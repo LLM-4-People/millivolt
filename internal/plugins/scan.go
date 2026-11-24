@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/LLM-4-People/millivolt/internal/boundedread"
@@ -132,17 +133,7 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 		return scanned
 	}
 	if isArchive {
-		pkg, err := ReadPackage(raw)
-		if err == nil {
-			err = CheckArchiveName(name, pkg.Manifest)
-		}
-		if err != nil {
-			scanned.err = guestEntryError(err)
-			return scanned
-		}
-		scanned.manifest, scanned.module = pkg.Manifest, pkg.Module
-		scanned.digest = pkg.ArchiveSHA256
-		return scanned
+		return scanArchiveBytes(name, raw)
 	}
 	manifest, err := LoadPluginManifest(filepath.Join(dir, strings.TrimSuffix(name, PackageModuleSuffix)+".json"))
 	if err != nil {
@@ -160,4 +151,29 @@ func scanPluginEntry(dir string, entry os.DirEntry, isArchive bool) scannedPlugi
 		scanned.manifest, scanned.module, scanned.digest = manifest, raw, digest
 	}
 	return scanned
+}
+
+// scanArchiveBytes applies the same archive shape, name and digest chain to
+// bytes from the live directory or from a read-only pending/staging recovery
+// plan. The static preflight can therefore validate the effective next-boot
+// entry without copying files or maintaining a second package parser.
+func scanArchiveBytes(name string, raw []byte) scannedPlugin {
+	scanned := scannedPlugin{name: name}
+	pkg, err := ReadPackage(raw)
+	if err == nil {
+		err = CheckArchiveName(name, pkg.Manifest)
+	}
+	if err != nil {
+		scanned.err = guestEntryError(err)
+		return scanned
+	}
+	scanned.manifest, scanned.module = pkg.Manifest, pkg.Module
+	scanned.digest = pkg.ArchiveSHA256
+	return scanned
+}
+
+// sortScannedPlugins keeps the effective set in the same filename order as the
+// directory scan after read-only recovery overlays add or replace entries.
+func sortScannedPlugins(scanned []scannedPlugin) {
+	sort.Slice(scanned, func(i, j int) bool { return scanned[i].name < scanned[j].name })
 }

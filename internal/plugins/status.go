@@ -392,45 +392,33 @@ func (r *Runtime) Verify(ctx context.Context, dir string) (VerifyReport, error) 
 	if dir == "" {
 		return report, nil
 	}
-	scanned, err := scanPluginDir(dir)
-	if err != nil {
-		return report, err
-	}
 	trust := r.trust
 	var locks *Locks
 	if r.lockPath != "" {
-		locks, err = LoadLocks(r.lockPath)
+		loadedLocks, err := LoadLocks(r.lockPath)
 		if err != nil {
 			return report, err
 		}
+		locks = loadedLocks
 	}
-	for _, entry := range scanned {
+	validation, err := validateStaticPluginSet(ctx, r.rt, dir, StaticPolicy{
+		Trust:        trust,
+		Locks:        locks,
+		BootRecovery: r.bootRecovery,
+		LockPath:     r.lockPath,
+	})
+	if err != nil {
+		return report, err
+	}
+	defer func() { _ = validation.Close(ctx) }()
+	for _, plugin := range validation.plugins {
+		entry := plugin.entry
 		item := VerifyEntry{File: entry.name}
 		if entry.manifest != nil {
 			item.ID = entry.manifest.ID
 		}
-		err := entry.err
-		if err == nil {
-			err = trust.Verify(entry.manifest)
-		}
-		if err == nil {
-			err = locks.Check(entry.name, entry.digest)
-		}
-		if err == nil {
-			err = CheckMinMillivolt(entry.manifest.MinMillivolt)
-		}
-		if err == nil {
-			// The shared scan owner's duplicate-id fact: a set boot refuses
-			// is never reported loadable (H1).
-			err = entry.duplicate
-		}
-		if err == nil {
-			// The same compile/export pre-flight boot applies before it
-			// instantiates, with no guest code executed (RB3).
-			err = r.checkGuest(ctx, entry.module)
-		}
-		if err != nil {
-			item.Detail = err.Error()
+		if plugin.verifyErr != nil {
+			item.Detail = plugin.verifyErr.Error()
 		} else {
 			item.OK = true
 		}

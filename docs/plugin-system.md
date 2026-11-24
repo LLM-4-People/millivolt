@@ -47,7 +47,15 @@ threat models.
 ## Runtime
 
 Core embeds [wazero](https://github.com/tetratelabs/wazero), a pure-Go,
-CGO-free WebAssembly runtime that fits the static build. Modules are verified by
+CGO-free WebAssembly runtime that fits the static build. One read-only static
+plugin-set verifier is shared by boot, Verify and Settings restore. It checks
+archive and manifest shape, trust signatures, committed pins, the version floor,
+duplicate ids, compile/export shape, pending transaction state and recovery
+eligibility without instantiating a guest.
+
+Boot reuses its compiled modules,
+then instantiates them and runs lifecycle functions; Verify and restore close
+the compiler resources without executing guest code. Modules are verified by
 digest and pre-instantiated at boot. The bounds are a hard memory ceiling
 (8 MiB of linear memory per guest) and a context-bound call deadline; there is no
 fuel meter. Host functions are named imports; there is no blanket WASI

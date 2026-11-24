@@ -218,19 +218,35 @@ func verifyStoredPackage(raw []byte, id string, rec storedArchive, trust *Trust,
 	if err != nil {
 		return nil, err
 	}
-	if pkg.Manifest.ID != id || pkg.Manifest.Version != rec.version || pkg.ArchiveSHA256 != rec.digest {
-		return nil, NewRefusal(fmt.Errorf("archive does not match install state"))
+	if err := verifyPackageIdentity(pkg, id, rec); err != nil {
+		return nil, err
 	}
 	if err := locks.Check(rec.archive, pkg.ArchiveSHA256); err != nil {
 		return nil, err
 	}
-	if err := trust.Verify(pkg.Manifest); err != nil {
-		return nil, err
-	}
-	if err := CheckMinMillivolt(pkg.Manifest.MinMillivolt); err != nil {
+	if err := verifyPackagePolicy(pkg, trust); err != nil {
 		return nil, err
 	}
 	return pkg, nil
+}
+
+// verifyPackageIdentity matches one decoded archive to its recorded role. The
+// pending-transaction preflight uses this for both committed and uncommitted
+// roles without applying the current pin to the role boot will not select.
+func verifyPackageIdentity(pkg *Package, id string, rec storedArchive) error {
+	if pkg.Manifest.ID != id || pkg.Manifest.Version != rec.version || pkg.ArchiveSHA256 != rec.digest {
+		return NewRefusal(fmt.Errorf("archive does not match install state"))
+	}
+	return nil
+}
+
+// verifyPackagePolicy is the static trust and version-floor owner shared by
+// stored-package verification, pending-transaction preflight and boot recovery.
+func verifyPackagePolicy(pkg *Package, trust *Trust) error {
+	if err := trust.Verify(pkg.Manifest); err != nil {
+		return err
+	}
+	return CheckMinMillivolt(pkg.Manifest.MinMillivolt)
 }
 
 // Locks is a filename→digest pin set plus bounded install metadata. A missing

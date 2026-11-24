@@ -198,8 +198,9 @@ install record and is refused honestly as not installed.
 
 A verified active `.mvplugin` archive with no install record - a crash between
 an install's archive write and its lock commit, or an operator boot placement -
-is adopted at boot. Adoption runs only after the same static policy every boot
-load applies (shape, trust, committed pins, version floor, duplicate id), then
+is adopted at boot. Adoption runs only after the same shared static policy every
+boot load, Verify and restore apply (shape, trust, committed pins, version floor,
+duplicate id, compile/export shape and recovery eligibility), then
 records the archive pin and an install state with source `boot` and an
 adoption-time `installed_at`, and saves the lock atomically.
 
