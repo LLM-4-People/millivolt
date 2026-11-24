@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	millivolt "github.com/LLM-4-People/millivolt"
-	"github.com/LLM-4-People/millivolt/internal/atomicfile"
 )
 
 // UpdateCandidate is a newer release discovered for an installed plugin.
@@ -223,7 +222,7 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 
 	previousName := previousArchiveName(req.ID)
 	previousPath := filepath.Join(pluginDir, previousName)
-	oldPrev, hadPrev, err := readOptionalBoundedFile(previousPath)
+	oldPrev, _, err := readOptionalBoundedFile(previousPath)
 	if err != nil {
 		return report, err
 	}
@@ -248,22 +247,17 @@ func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, 
 		return report, err
 	}
 
-	// Crash-consistent commit order: stage the rollback source (the current
-	// bytes) into the previous slot, replace the active archive, then commit
-	// the lock document. Every write is the atomicfile owner's rename-over;
-	// no live file is removed before its replacement lands (R1-13). A crash
-	// before the lock commit leaves the old pin in force: boot either loads
-	// the intact old archive or fails closed on the digest mismatch.
-	if err := atomicfile.WriteFileNoFollow(previousPath, currentRaw, 0o600); err != nil {
+	// One write-ahead protocol stages both committed and candidate role pairs
+	// before changing either canonical archive. The lock save inside it is the
+	// sole commit point, and boot can finish either direction after a stop.
+	if err := commitArchiveTransition(pluginDir, lockPath, req.ID, locks, next, archiveCommitRoles{
+		oldActive:      currentRaw,
+		oldPrevious:    oldPrev,
+		hadOldPrevious: state.Previous != nil,
+		newActive:      fetched.Raw,
+		newPrevious:    currentRaw,
+	}); err != nil {
 		return report, err
-	}
-	if err := atomicfile.WriteFileNoFollow(activePath, fetched.Raw, 0o600); err != nil {
-		return report, commitFailure(err, restoreArchive(previousPath, oldPrev, hadPrev))
-	}
-	if err := next.Save(lockPath); err != nil {
-		return report, commitFailure(err,
-			restoreArchive(activePath, currentRaw, true),
-			restoreArchive(previousPath, oldPrev, hadPrev))
 	}
 	return UpdateReport{
 		ID:                req.ID,
@@ -351,20 +345,14 @@ func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, err
 		return report, err
 	}
 
-	// Commit order: active archive, then the new previous (the rolled-from
-	// bytes), then the lock document. A failed lock commit restores both
-	// files and surfaces every restore failure. The previous archive is kept
-	// after the commit: it is the roll-forward source, not debris.
-	if err := atomicfile.WriteFileNoFollow(activePath, prevRaw, 0o600); err != nil {
+	if err := commitArchiveTransition(pluginDir, lockPath, id, locks, next, archiveCommitRoles{
+		oldActive:      currentRaw,
+		oldPrevious:    prevRaw,
+		hadOldPrevious: true,
+		newActive:      prevRaw,
+		newPrevious:    currentRaw,
+	}); err != nil {
 		return report, err
-	}
-	if err := atomicfile.WriteFileNoFollow(prevPath, currentRaw, 0o600); err != nil {
-		return report, commitFailure(err, restoreArchive(activePath, currentRaw, true))
-	}
-	if err := next.Save(lockPath); err != nil {
-		return report, commitFailure(err,
-			restoreArchive(activePath, currentRaw, true),
-			restoreArchive(prevPath, prevRaw, true))
 	}
 	return RollbackReport{
 		ID:              id,

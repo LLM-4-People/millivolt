@@ -259,7 +259,8 @@ func (r *Runtime) LoadDir(ctx context.Context, dir string) error {
 // .wasm pairs and single-file .mvplugin archives share the same policy. A
 // verified previous archive is the only permitted recovery from an invalid
 // active archive, and only while plugin_boot_recovery allows it. Before the
-// scan, boot reconciles crashed-uninstall staging, and a verified active
+// scan, boot finishes interrupted update/rollback transactions against the
+// committed lock and reconciles crashed-uninstall staging, and a verified active
 // archive without an install record is adopted into the lock after the full
 // static policy, so update/rollback/uninstall find a record (H2).
 func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trust, locks *Locks) error {
@@ -271,6 +272,11 @@ func (r *Runtime) LoadDirWithPolicy(ctx context.Context, dir string, trust *Trus
 		return nil
 	}
 	if err := ClaimDir(dir); err != nil {
+		return err
+	}
+	// Finish any interrupted update/rollback before scanning archives. The
+	// committed lock alone selects the complete role pair to restore.
+	if err := r.reconcileArchiveCommits(dir); err != nil {
 		return err
 	}
 	// Reconcile uninstall staging before the scan so a crash-restored archive

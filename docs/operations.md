@@ -307,19 +307,26 @@ archive. The recovery is logged prominently and surfaced in the status
 `recoveries` list; setting the toggle false fails boot closed so the invalid
 archive can be inspected. Recovery never bypasses trust.
 
-Boot reconciles two crash windows before loading. A verified active archive with
-no install record is adopted into the lock after the full static boot policy:
-the pin and an install state with source `boot` and an adoption-time
-`installed_at` are saved atomically, and a failed save fails boot rather than
-loading an unrecorded archive. Uninstall staging entries
+Boot reconciles three crash windows before loading. An interrupted update or
+rollback leaves a pending archive transaction. Boot restores the complete old or
+new role pair selected by the committed lock, without running guest code or
+writing the lock. Corrupt or stale pending state fails boot closed. This
+committed-state reconciliation is required even when `plugin_boot_recovery` is
+off.
+
+A verified active archive with no install record is adopted into the lock after
+the full static boot policy: the pin and an install state with source `boot` and
+an adoption-time `installed_at` are saved atomically, and a failed save fails
+boot rather than loading an unrecorded archive. Uninstall staging entries
 (`.<id>.mvplugin(.prev)?-uninstall-<n>`) are swept before the scan: a recorded
 original that is absent is restored by rename, other staging entries are
 removed, symlinks are never followed, and the sweep never writes the lock.
 
-Adoption and the sweep are lock read-modify-write steps under the same
-process-wide mutation fence as every operator mutation. Before either can
-write, an enabled boot takes an exclusive, nonblocking kernel claim on
-`plugin_dir` and holds it for the process lifetime. Linux, Darwin, DragonFly,
+Pending-commit recovery, adoption and the uninstall sweep run under the same
+process-wide mutation fence as every operator mutation. Recovery and the sweep
+never write the lock; adoption commits through the atomic lock owner. Before any
+of them can write, an enabled boot takes an exclusive, nonblocking kernel claim
+on `plugin_dir` and holds it for the process lifetime. Linux, Darwin, DragonFly,
 FreeBSD, NetBSD, OpenBSD and illumos use `flock` on a close-on-exec directory
 file descriptor. A second enabled process claiming the same directory fails
 boot before sweep, adoption or module load.

@@ -177,11 +177,15 @@ update reports added and removed capabilities and is refused without explicit
 operator confirmation when capabilities are added. Removing capabilities is
 reported but does not block.
 
-The commit order is crash-consistent: stage the current bytes into the previous
-slot, replace the active archive through the atomic rename-over owner, then
-commit the lock document. A failed commit restores the active and previous
-archives and surfaces every restore failure. At most one previous archive is
-retained.
+Update and rollback share one write-ahead archive commit protocol. Before either
+canonical archive is overwritten, core durably stages the complete old and new
+active/previous role pairs plus a pending transaction record. The lock document
+is the sole commit point. A returned commit failure restores the old pair and
+surfaces every restore failure. If the process stops instead, boot compares the
+committed lock with the two recorded states, restores the matching complete pair,
+and cleans the bounded staging entries. Recovery is idempotent, never guesses
+from unrecorded archive bytes, and fails closed on corrupt or stale pending
+state. At most one canonical previous archive is retained.
 
 ## Rollback and boot recovery
 
