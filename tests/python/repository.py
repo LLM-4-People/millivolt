@@ -1185,6 +1185,97 @@ class PublishedContracts(unittest.TestCase):
         checks = re.split(r"\n#{2,3} ", checks, maxsplit=1)[0]
         self.assertIn("scripts/check.sh demos", checks)
 
+    def test_gallery_recapture_workflow_matches_the_generated_config(self):
+        """The canonical recapture must stage both demo modules before capture.
+
+        The public example disables plugins, so the old command could not reach
+        the plugin scenes. Plugin scratch paths come from the generated capture
+        config's owner; the docs must not grow a second copy. Shell syntax and
+        ordering are part of the contract, not just the presence of a few names.
+        """
+        from scripts.gallery.capture_config import OVERLAYS
+
+        contributing = self.read("CONTRIBUTING.md")
+        parts = contributing.split("## Documentation screenshots\n", 1)
+        self.assertEqual(2, len(parts), "Documentation screenshots section is missing")
+        section = parts[1].split("\n## ", 1)[0]
+        blocks = re.findall(r"```(?:sh|bash)\n(.*?)\n```", section, re.S)
+        self.assertTrue(blocks, "the recapture workflow has no shell block")
+        block = "\n\n".join(blocks)
+
+        required = (
+            "scripts/gallery/capture.yaml", "scripts.gallery.capture_config --check",
+            "yaml.safe_load", "MILLIVOLT_OPERATOR_TOKEN", "DEV_COPY_DB=redacted",
+            'export DEV_DB="/tmp/millivolt/millivolt-dev-gallery-${DEV_PORT}.db"',
+            "ln -s /home/jadorais/millivolt/proxy.db proxy.db",
+            "git check-ignore -q proxy.db", "scripts/check.sh demos", "cmd/pluginpkg",
+            "demo-plugins/dashboard-focus", "demo-plugins/opencode-usage-limits",
+            "-save-key", "PLUGIN_DIR/dashboard-focus.mvplugin", "mkdir \"$PLUGIN_INBOX_DIR\"",
+            "scripts/dev.sh up", '{"action":"pin"}',
+            '-X POST "http://${DEV_HOST}:${DEV_PORT}/admin/plugins"',
+            '-X POST "http://${DEV_HOST}:${DEV_PORT}/admin/plugins/install"',
+            "Authorization: Bearer ${MILLIVOLT_OPERATOR_TOKEN}", '-F "file=@',
+            "--docs-history docs/images",
+            "cleanup()", "trap cleanup EXIT", "scripts/dev.sh stop", "rm -f -- proxy.db",
+            "DEV_DB-shm", "DEV_DB-wal", "DEV_DB.redaction", "PLUGIN_LOCK_FILE",
+            "PLUGIN_INBOX_DIR", "rm -rf -- \"$scratch\"",
+        )
+        for token in required:
+            with self.subTest(token=token):
+                self.assertIn(token, block)
+        self.assertIn("Do not restart before capture", section)
+        self.assertIn("if the port is occupied, change `DEV_PORT`", section)
+        self.assertNotIn("DEV_CONFIG=proxy.example.yaml", section)
+        self.assertNotRegex(section, r"\b180(?:81|82)\b")
+        self.assertNotRegex(section, r"DEV_PORT\s*=\s*8080\b")
+
+        plugin_paths = {key: value for key, value in OVERLAYS.items()
+                        if key.endswith(("_dir", "_file"))}
+        self.assertEqual({"plugin_dir", "plugin_lock_file", "plugin_inbox_dir"},
+                         set(plugin_paths))
+        for path in plugin_paths.values():
+            with self.subTest(duplicated_path=path):
+                self.assertNotIn(path, section)
+
+        logical_block = block.replace("\\\n", " ")
+        builds = re.findall(r"(?m)^[ \t]*go run [^\n]*", logical_block)
+        self.assertGreaterEqual(len(builds), 2, "both demo package builds must be documented")
+        self.assertIn("-dir demo-plugins/dashboard-focus", builds[0])
+        self.assertIn("-save-key", builds[0])
+        self.assertIsNone(re.search(r"(?:^|\s)-key(?:\s|=)", builds[0]),
+                          "the first build must generate and save the scratch key")
+        self.assertIn("-dir demo-plugins/opencode-usage-limits", builds[1])
+        self.assertRegex(builds[1], r"(?:^|\s)-key(?:\s|=)")
+        self.assertNotIn("-save-key", builds[1])
+
+        ordered = (
+            "scripts/check.sh demos", "-save-key", "PLUGIN_DIR/dashboard-focus.mvplugin",
+            "scripts/dev.sh up", '{"action":"pin"}', "/admin/plugins/install",
+            "--docs-history docs/images",
+        )
+        positions = [block.index(token) for token in ordered]
+        self.assertEqual(positions, sorted(positions),
+                         "build, boot adoption, pin, staging and capture must stay ordered")
+        self.assertLess(block.index("export MILLIVOLT_OPERATOR_TOKEN"),
+                        block.index("scripts/dev.sh up"),
+                        "the operator token must be exported before startup")
+        self.assertEqual(1, section.count("scripts/dev.sh up"),
+                         "a second up would adopt the staged module before capture")
+        self.assertNotRegex(section, r"scripts/dev\.sh\s+restart\b")
+        self.assertNotIn("/admin/restart", section)
+
+        syntax = subprocess.run(["bash", "-n"], input=block, text=True,
+                                capture_output=True, timeout=10, check=False)
+        self.assertEqual(0, syntax.returncode, syntax.stderr)
+
+        readme = re.sub(r"\s+", " ", self.read("tests/README.md"))
+        self.assertIn("Documentation-history capture additionally requires a validated "
+                      "sanitized copy and `scripts/gallery/capture.yaml`", readme)
+        self.assertIn("demo plugin preparation and staging", readme)
+        self.assertIn("[Documentation screenshots](../CONTRIBUTING.md#documentation-screenshots)",
+                      readme)
+        self.assertIn("The public example alone is not sufficient.", readme)
+
     def test_docs_history_capture_keeps_the_request_table_unclipped(self):
         from scripts.gallery import GALLERY
         from scripts.gallery.model import VIEWPORTS

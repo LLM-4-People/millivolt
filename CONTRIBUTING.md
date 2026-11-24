@@ -556,22 +556,149 @@ From a checkout with browser dependencies installed and that authorized source:
 
 ```sh
 (
-  set -e
-  export DEV_PORT=18081 DEV_HOST=127.0.0.1
-  export DEV_DB=/tmp/millivolt/millivolt-dev-docs.db
-  export DEV_CONFIG=proxy.example.yaml DEV_COPY_DB=redacted
-  trap 'scripts/dev.sh stop' EXIT
+  set -euo pipefail
+  export DEV_PORT=18084 DEV_HOST=127.0.0.1
+  export DEV_DB="/tmp/millivolt/millivolt-dev-gallery-${DEV_PORT}.db"
+  export DEV_BASE="/tmp/millivolt/millivolt-dev-${DEV_PORT}"
+  export DEV_CONFIG=scripts/gallery/capture.yaml DEV_COPY_DB=redacted
+  export MILLIVOLT_OPERATOR_TOKEN='gallery-scratch-token'
+
+  python3 -B -O - "$DEV_PORT" <<'PY'
+import socket
+import sys
+
+port = int(sys.argv[1])
+if not 1024 <= port <= 65535 or port == 8080:
+    raise SystemExit("choose a permitted non-production dev port")
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+    try:
+        sock.bind(("127.0.0.1", port))
+    except OSError as error:
+        raise SystemExit(f"port {port} is unavailable; choose another: {error}")
+PY
+  python3 -B -O -m scripts.gallery.capture_config --check
+
+  # The generated capture config owns these paths. Do not copy them into docs.
+  eval "$(python3 -B -O - "$DEV_CONFIG" <<'PY'
+from pathlib import Path
+import shlex
+import sys
+import yaml
+
+document = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if not isinstance(document, dict):
+    raise SystemExit("capture config must be a mapping")
+for name in ("plugin_dir", "plugin_lock_file", "plugin_inbox_dir"):
+    value = document.get(name)
+    if not isinstance(value, str) or not value:
+        raise SystemExit(f"capture config has no non-empty {name}")
+    print(f"{name.upper()}={shlex.quote(value)}")
+PY
+)"
+
+  # Refuse occupied scratch paths so cleanup never removes another run's state.
+  for path in "$PLUGIN_DIR" "$PLUGIN_LOCK_FILE" "$PLUGIN_INBOX_DIR" \
+              "$DEV_DB" "$DEV_DB-shm" "$DEV_DB-wal" "$DEV_DB.redaction" \
+              "$DEV_BASE.pid" "$DEV_BASE.log" "$DEV_BASE.yaml" "$DEV_BASE-bin"; do
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      echo "gallery scratch path already exists: $path" >&2
+      exit 1
+    fi
+  done
+  [ -f /home/jadorais/millivolt/proxy.db ] || {
+    echo "authorized local proxy.db source is missing" >&2
+    exit 1
+  }
+  [ ! -e proxy.db ] && [ ! -L proxy.db ] || {
+    echo "remove the existing proxy.db entry before creating the authorized symlink" >&2
+    exit 1
+  }
+
+  umask 077
+  mkdir -p /tmp/millivolt
+  scratch="$(mktemp -d /tmp/millivolt/millivolt-gallery-packages.XXXXXX)"
+  symlink_owned=0
+  plugin_dir_owned=0
+  inbox_owned=0
+  cleanup() {
+    local rc=$?
+    set +e
+    if ! scripts/dev.sh stop; then rc=1; fi
+    if [ "$plugin_dir_owned" = 1 ]; then
+      if ! rm -rf -- "$PLUGIN_DIR"; then rc=1; fi
+      if ! rm -f -- "$PLUGIN_LOCK_FILE"; then rc=1; fi
+    fi
+    if [ "$inbox_owned" = 1 ] && ! rm -rf -- "$PLUGIN_INBOX_DIR"; then rc=1; fi
+    if [ "$symlink_owned" = 1 ] && ! rm -f -- proxy.db; then rc=1; fi
+    if ! rm -f -- "$DEV_DB" "$DEV_DB-shm" "$DEV_DB-wal" "$DEV_DB.redaction"; then rc=1; fi
+    if ! rm -f -- "$DEV_BASE.pid" "$DEV_BASE.log" "$DEV_BASE.yaml" "$DEV_BASE-bin"; then rc=1; fi
+    if ! rm -rf -- "$scratch"; then rc=1; fi
+    exit "$rc"
+  }
+  trap cleanup EXIT
+
+  ln -s /home/jadorais/millivolt/proxy.db proxy.db
+  symlink_owned=1
+  git check-ignore -q proxy.db
+
+  # Warm the WASI module cache before the package producer runs.
+  scripts/check.sh demos
+  go run -mod=readonly ./cmd/pluginpkg \
+    -dir demo-plugins/dashboard-focus -out "$scratch/packages" \
+    -save-key "$scratch/key"
+  go run -mod=readonly ./cmd/pluginpkg \
+    -dir demo-plugins/opencode-usage-limits -out "$scratch/packages" \
+    -key "$scratch/key"
+
+  mkdir "$PLUGIN_DIR"
+  plugin_dir_owned=1
+  mkdir "$PLUGIN_INBOX_DIR"
+  inbox_owned=1
+  install -m 600 -- "$scratch/packages/dashboard-focus.mvplugin" \
+    "$PLUGIN_DIR/dashboard-focus.mvplugin"
+
+  # Boot adopts dashboard-focus. Pin is a trust demonstration, not adoption.
   scripts/dev.sh up
+  curl -fsS -X POST "http://${DEV_HOST}:${DEV_PORT}/admin/plugins" \
+    -H "Authorization: Bearer ${MILLIVOLT_OPERATOR_TOKEN}" \
+    -H 'Content-Type: application/json' \
+    --data '{"action":"pin"}' >"$scratch/pin.json"
+  curl -fsS -X POST "http://${DEV_HOST}:${DEV_PORT}/admin/plugins/install" \
+    -H "Authorization: Bearer ${MILLIVOLT_OPERATOR_TOKEN}" \
+    -F "file=@${scratch}/packages/opencode-usage-limits.mvplugin" \
+    >"$scratch/install.json"
+
+  # Do not restart before capture. Boot adoption would load the staged module
+  # and clear the pending state that the staged plugin plate must show.
   python3 -B -O -m tests.explorer_check \
     --target "http://${DEV_HOST}:${DEV_PORT}" --docs-history docs/images
 )
 ```
 
-Choose an unused permitted dev port. Before startup, `dev.sh` derives a new
-metrics-only database: identifiers are replaced, content/headers/debug data are
-removed, and recorded timing, token and cost values are retained. The raw online
-snapshot is temporary and never served. Treat even the derived database as
-sensitive; retained usage and timestamps can reveal activity patterns.
+The example port is only a starting point. Its loopback bind probe must succeed;
+if the port is occupied, change `DEV_PORT` and the matching database and dev-file
+names derived from it. Never reuse another session's port or the main instance
+on `:8080`. The operator token above is a disposable capture credential, not a
+production secret, and is exported before `dev.sh up`.
+
+`scripts/gallery/capture.yaml` enables plugins and owns the scratch plugin
+paths. The workflow reads those paths from that generated file instead of
+maintaining a second copy. `scripts/check.sh demos` warms the module cache before
+`pluginpkg` builds both archives with one scratch key. Placing
+`dashboard-focus.mvplugin` in `plugin_dir` before startup lets boot adopt it;
+creating an empty inbox keeps the upload route available. The authenticated pin
+and multipart `file` upload then stage `opencode-usage-limits` without a restart.
+
+Before startup, `dev.sh` derives a new metrics-only database: identifiers are
+replaced, content/headers/debug data are removed, and recorded timing, token and
+cost values are retained. The source is opened read-only by the online-backup
+helper, the raw online snapshot is temporary and never served, and the redaction
+sidecar is revalidated before and after capture. Treat even the derived database
+as sensitive; retained usage and timestamps can reveal activity patterns. The
+exit trap stops the private process and explicitly removes the symlink, scratch
+database and sidecars, plugin directory, lock, inbox, packages, key and dev
+files. Preflight refuses existing scratch paths so that cleanup cannot delete
+another session's state.
 
 The view list is a registry, not a capture script. `scripts/gallery/data.py`
 declares every plate: its published path, title, description, scene, named
@@ -607,7 +734,8 @@ Images are staged before publication, and the exit trap stops the private
 process. Review every plate before committing. SSE is deliberately disabled, so
 the images' offline indicator describes a static capture session, not current
 service health. Captures keep the same category folders under `docs/images/`:
-`overview`, `charts`, `explorer`, `requests`, `console`, `settings` and `theme`.
+`overview`, `charts`, `explorer`, `requests`, `plugins`, `console`, `settings` and
+`theme`.
 The site fails on any image under `docs/images/` without a Markdown consumer, so
 a recapture that drops a view cannot leave an orphan behind.
 

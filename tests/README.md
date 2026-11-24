@@ -126,6 +126,9 @@ instance owned by `scripts/dev.sh`; they never start or restart it. Port 8080
 is rejected. The docs-site width module is the one exception: it builds and
 serves the static site itself on an ephemeral loopback port and needs no dev
 instance. Documentation-history capture additionally requires a validated
-sanitized copy and public example configuration before opening dashboard data.
-It cannot submit inference or operator mutations. Container checks own only
+sanitized copy and `scripts/gallery/capture.yaml`, plus the demo plugin
+preparation and staging in
+[Documentation screenshots](../CONTRIBUTING.md#documentation-screenshots), before
+opening dashboard data. The public example alone is not sufficient. The capture
+itself cannot submit inference or operator mutations. Container checks own only
 their disposable local image/container/volume fixtures.
