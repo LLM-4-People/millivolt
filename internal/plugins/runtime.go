@@ -711,8 +711,12 @@ func (r *Runtime) load(ctx context.Context, manifest *PluginManifest, code []byt
 	// The start section runs inside InstantiateModule; the load deadline
 	// bounds it (and the instantiation) even on a background caller context.
 	instCtx, cancel := context.WithTimeout(ctx, pluginLoadLimit)
+	// Guests stay anonymous so wazero exposes only the explicitly named host
+	// modules (env and WASI) to imports. A manifest id is an install identity,
+	// not an import namespace: naming a guest here would let a later guest
+	// import its memory and bypass per-call capability checks (ARCH-1).
 	mod, err := r.rt.InstantiateModule(instCtx, compiled, wazero.NewModuleConfig().
-		WithName(manifest.ID).
+		WithName("").
 		WithStartFunctions())
 	cancel()
 	if err != nil {
