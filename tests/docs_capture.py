@@ -22,8 +22,10 @@ READY_TIMEOUT = 40000
 CAPTURE_SETTLE = 250
 
 
-def navigation(base: str, filters, dim: str) -> str:
+def navigation(base: str, filters, dim: str, view: str = "") -> str:
     pairs = [*filters, ("by", dim)]
+    if view:
+        pairs.append(("view", view))
     return base + "/#/" + "/".join(
         quote(str(part), safe="") for pair in pairs for part in pair)
 
@@ -335,6 +337,26 @@ async def scene_theme(page: Page, base: str, plate: Plate, count: int) -> None:
     await page.locator("#theme-menu").wait_for(state="visible")
 
 
+async def scene_plugins(page: Page, base: str, plate: Plate, count: int) -> None:
+    setup = plate.setup
+    await set_viewport(page, str(setup["viewport"]))
+    await page.goto(navigation(base, (), "model", "plugins"), wait_until="domcontentloaded")
+    await wait_ready(page, "model", count)
+    await page.wait_for_function("""staged => {
+        const modules = pluginDoc?.status?.modules;
+        const installs = pluginDoc?.installs;
+        if (!Array.isArray(modules) || !modules.length || !Array.isArray(installs)) return false;
+        if (currentDashView !== 'plugins' || document.getElementById('view-plugins')?.hidden) return false;
+        const loaded = document.querySelectorAll('#plugin-modules .plug-module:not(.plug-staged)').length;
+        const rows = document.querySelectorAll('#plugin-modules .plug-module').length;
+        if (loaded !== modules.length || rows !== loaded) return false;
+        const pending = installs.filter(entry => entry && (entry.staged === 'load' || entry.staged === 'unload'));
+        if (document.querySelectorAll('#plugin-modules .plug-staged').length !== pending.length) return false;
+        if (staged && (pluginDoc.restart_pending !== true || !pending.some(entry => entry.staged === 'load'))) return false;
+        return !_renderQueued && !_renderDirty && typeof _pluginModulesDirty === 'boolean' && !_pluginModulesDirty;
+    }""", arg=bool(setup.get("staged")), timeout=READY_TIMEOUT)
+
+
 SCENES = {
     "page": scene_page,
     "element": scene_element,
@@ -343,6 +365,7 @@ SCENES = {
     "drawer": scene_drawer,
     "console": scene_console,
     "settings": scene_settings,
+    "plugins": scene_plugins,
     "chart": scene_chart,
     "chart-menu": scene_chart_menu,
     "theme": scene_theme,
@@ -356,6 +379,7 @@ SELECTORS = {
     "drawer": "#drawer",
     "console": "#operator-console",
     "settings": "#settings-sheet",
+    "plugins": "#view-plugins",
     "chart": ".traffic-card",
     "chart-menu": None,
     "theme": "#theme-menu",

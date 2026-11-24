@@ -55,6 +55,8 @@ def route(plate: Plate) -> str:
         return "console · " + str(setup["section"])
     if plate.kind == "settings":
         return "settings · " + str(setup["category"])
+    if plate.kind == "plugins":
+        return "view · plugins" + (" · staged" if setup.get("staged") else "")
     if plate.kind == "theme":
         return "header · theme tray"
     return plate.kind

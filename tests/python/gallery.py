@@ -9,10 +9,11 @@ the run. The page is generated, so a hand edit is drift, not content.
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from html import escape
 
 from scripts import site_plates
-from scripts.gallery import GALLERY, manifest
+from scripts.gallery import GALLERY, manifest, model
 from scripts.gallery import render
 from tests.support import ROOT
 
@@ -38,7 +39,24 @@ class CaptureGalleryTests(unittest.TestCase):
 
     def test_plate_numbers_follow_registry_order(self):
         numbers = [GALLERY.number(plate) for plate in GALLERY.plates]
+        self.assertEqual(len(numbers), 40)
         self.assertEqual(numbers, list(range(1, len(GALLERY.plates) + 1)))
+
+    def test_plugin_station_declares_three_scenes_and_routes(self):
+        plates = [plate for plate in GALLERY.plates if plate.station == "plugins"]
+        self.assertEqual([plate.id for plate in plates], [
+            "plugins-overview", "plugins-mobile", "plugins-staged"])
+        self.assertTrue(all(plate.kind == "plugins" for plate in plates))
+        self.assertEqual([site_plates.route(plate) for plate in plates], [
+            "view · plugins", "view · plugins", "view · plugins · staged"])
+        self.assertIs(plates[2].setup.get("staged"), True)
+
+    def test_plugin_staged_setup_rejects_a_non_boolean(self):
+        plate = GALLERY.plate("plugins-staged")
+        invalid = replace(plate, setup={**plate.setup, "staged": "yes"})
+        stations = tuple(station for station in GALLERY.stations if station.id == "plugins")
+        with self.assertRaisesRegex(ValueError, "staged must be a boolean"):
+            model.load(stations, (invalid,))
 
     def test_every_route_is_named(self):
         for plate in GALLERY.plates:
