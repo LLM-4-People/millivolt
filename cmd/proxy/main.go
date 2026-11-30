@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -366,7 +367,9 @@ func main() {
 	// The operator gate's credential is process-bound (env only, re-read on
 	// restart or handoff, never on reload). Failing the boot on an invalid
 	// credential keeps deny-by-default honest - no silent weaker policy.
-	gate := newOperatorGate(mustOperatorToken())
+	// The trust list, unlike the credential, hot-reloads: the resolver reads
+	// the live snapshot per request (the drainTimeout precedent below).
+	gate := newOperatorGate(mustOperatorToken(), newTrustedProxiesResolver())
 
 	mux, handler := newOperatorMux(gate, cfg)
 	// Liveness and readiness are the open server routes besides inference:
@@ -712,6 +715,44 @@ func logDroppedConfigKeys(path string, skipped []string) {
 		return
 	}
 	logging.Printf("", "config: dropped unknown keys or salvaged fail-closed keys from %s: %s", path, strings.Join(skipped, ", "))
+}
+
+// newTrustedProxiesResolver builds the operator gate's live read of
+// operator_trusted_proxies: the same liveMu/liveCfg mechanism the restart
+// drainTimeout closure uses, so a reload applies the new trust list to the
+// next gated request without rebuilding the gate or restarting the process.
+// The parse cache is keyed by the live config POINTER (a reload always
+// publishes a fresh clone), so steady-state requests cost one lock and one
+// comparison, and the returned slice is shared immutable - callers read it,
+// never mutate it. Entries are validation-guaranteed parseable; a parse
+// failure is still handled fail-closed (trust NOTHING until the next reload)
+// and logged once per offending snapshot through the central logger.
+func newTrustedProxiesResolver() func() []netip.Prefix {
+	var cachedCfg *config.Config
+	var cached []netip.Prefix
+	return func() []netip.Prefix {
+		liveMu.Lock()
+		defer liveMu.Unlock()
+		if liveCfg == cachedCfg {
+			return cached
+		}
+		cachedCfg = liveCfg
+		cached = nil
+		if liveCfg == nil {
+			return nil
+		}
+		prefixes := make([]netip.Prefix, 0, len(liveCfg.OperatorTrustedProxies))
+		for _, entry := range liveCfg.OperatorTrustedProxies {
+			prefix, err := config.ParseOperatorTrustedProxy(entry)
+			if err != nil {
+				logging.Printf("", "operator gate: operator_trusted_proxies entry does not parse; trusting no proxy until the next reload: %v", err)
+				return nil
+			}
+			prefixes = append(prefixes, prefix)
+		}
+		cached = prefixes
+		return cached
+	}
 }
 
 // reloadStatus carries the outcome of the most recent configuration

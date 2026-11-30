@@ -31,9 +31,10 @@ def check_actions(workflow: dict, path: Path, errors: list[str]) -> None:
 # a write scope, and only the Pages deploy job may publish.
 JOB_PERMISSIONS = {
     "check.yml": {
-        # unit runs the code-scanning gate; the read scope is the alert list,
+        # static runs the code-scanning gate; the read scope is the alert list,
         # never a write to the security state.
-        "unit": {"contents": "read", "security-events": "read"},
+        "static": {"contents": "read", "security-events": "read"},
+        "unit": {},
         "browser": {},
         "container": {},
         "escalation-proof": {"actions": "read", "checks": "read"},
@@ -45,7 +46,7 @@ JOB_PERMISSIONS = {
                             "attestations": "write", "artifact-metadata": "write"},
     },
     "docs.yml": {"markdown": {}},
-    "escalation.yml": {"race": {}},
+    "escalation.yml": {"race": {}, "flake": {}},
     "pages.yml": {
         "build": {"contents": "read", "pages": "read"},
         "deploy": {"pages": "write", "id-token": "write"},

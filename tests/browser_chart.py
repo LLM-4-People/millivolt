@@ -541,11 +541,12 @@ async def chart_checks(page, screenshot, results, layout_checks):
                     mobileScroll: box.scrollWidth > box.clientWidth + 1,
                     pageOverflow: document.documentElement.scrollWidth > innerWidth + 1,
                 };
-                // A retry message is retained up to 512 characters.
-                // In auto layout its nowrap colspan cell must not
-                // become the table's widest content: opening the
-                // sub-row must leave every column where it was, and
-                // the message must ellipsize inside its cell.
+                // A retry message is retained up to 4096 bytes. In auto
+                // layout its wrapping colspan cell must not become the
+                // table's widest content: opening the sub-row must leave
+                // every column where it was, the collapsed preview wraps
+                // to two lines with no horizontal overflow, and the open
+                // disclosure shows the full message in place.
                 const retryRec = { ...base, id: 'retry-width-probe',
                     retries: 1,
                     attempts: [{ at: base.start, status_code: 429,
@@ -568,12 +569,27 @@ async def chart_checks(page, screenshot, results, layout_checks):
                     cols: measure().map(col => col.width),
                     messageWidth: retryText ? retryText.getBoundingClientRect().width : 0,
                     messageScrollWidth: retryText ? retryText.scrollWidth : 0,
+                    messageHeight: retryText ? retryText.clientHeight : 0,
+                    messageScrollHeight: retryText ? retryText.scrollHeight : 0,
                     title: retryMsg ? retryMsg.getAttribute('title') : '',
+                    textLength: retryText ? retryText.textContent.length : 0,
                 };
+                retrySub.classList.add('open');
+                retrySub.setAttribute('aria-expanded', 'true');
+                await frames();
+                const retryOpen = {
+                    table: table.getBoundingClientRect().width,
+                    cols: measure().map(col => col.width),
+                    messageHeight: retryText ? retryText.clientHeight : 0,
+                    messageScrollHeight: retryText ? retryText.scrollHeight : 0,
+                    expanded: retrySub.getAttribute('aria-expanded'),
+                };
+                retrySub.classList.remove('open');
+                retrySub.setAttribute('aria-expanded', 'false');
                 retrySub.hidden = true;
                 await frames();
                 result.retrySub = {
-                    before: retryBefore, after: retryAfter,
+                    before: retryBefore, after: retryAfter, open: retryOpen,
                     closedTable: table.getBoundingClientRect().width,
                 };
             } finally {
@@ -631,9 +647,20 @@ async def chart_checks(page, screenshot, results, layout_checks):
                 all(abs(after - before) <= 0.5 for after, before in
                     zip(retry['after']['cols'], retry['before']['cols'])),
                 retry)
-        require(retry['after']['messageScrollWidth'] >
+        require(retry['after']['messageScrollWidth'] <=
                 retry['after']['messageWidth'] + 1, retry)
-        require(len(retry['after']['title']) >= 512, retry)
+        require(retry['after']['messageHeight'] <
+                retry['after']['messageScrollHeight'], retry)
+        require(retry['after']['textLength'] >= 512 and
+                len(retry['after']['title']) >= 512, retry)
+        require(retry['open']['expanded'] == 'true', retry)
+        require(retry['open']['messageHeight'] >
+                retry['after']['messageHeight'] + 1, retry)
+        require(retry['open']['messageScrollHeight'] <=
+                retry['open']['messageHeight'] + 1, retry)
+        require(retry['open']['table'] <= retry['before']['table'] + 0.5 and
+                all(abs(after - before) <= 0.5 for after, before in
+                    zip(retry['open']['cols'], retry['before']['cols'])), retry)
         table_shift.append({'width': viewport['width'], **state})
     results.append({'table_shift': table_shift})
 
@@ -740,12 +767,22 @@ async def focus_checks(page, results):
         const box = document.getElementById('tbl-requests');
         const frames = () => new Promise(r =>
             requestAnimationFrame(() => requestAnimationFrame(r)));
+        // The page keeps a client scope in its hash and a dashboard tick can
+        // replace the table between the injected render and the focus query.
+        // Stop the tick for the probe; the finally restores its schedule.
+        clearInterval(_dashTickTimer);
+        _dashTickTimer = null;
         const baseStart = new Date(2026, 0, 2, 12, 0, 0);
+        // The page may be scoped by its hash; a fixture row outside that scope
+        // would be dropped by the incremental window and force a full rebuild,
+        // which is not the row-preservation path under test.
+        const scope = explorerFilters().find(f => f.dim === 'client');
+        const client = scope ? scope.id : 'c';
         const recs = Array.from({length: 60}, (_, i) => ({
             id: 'keep-' + i,
             start: new Date(baseStart.getTime() - i * 60000).toISOString(),
             end: new Date(baseStart.getTime() - i * 60000 + 500).toISOString(),
-            provider: 'p', model: 'm', client: 'c', stream: true,
+            provider: 'p', model: 'm', client, stream: true,
             status_code: 200, ttft_ms: 100, duration_ms: 500,
             usage: {input_tokens: 10, output_tokens: 5, total_tokens: 15},
             retries: 0, attempts: [],
@@ -782,6 +819,7 @@ async def focus_checks(page, results):
         } finally {
             renderRequests(derive(lastData).scopedRecs);
             await frames();
+            armDashboardTicks();
         }
     }""")
     require(focus_scroll['before']['focused'], focus_scroll)

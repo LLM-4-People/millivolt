@@ -33,18 +33,8 @@ def check_run(name: str, conclusion: str | None = "success", status: str = "comp
             "check_suite": {"id": suite}}
 
 
-GATED_RUNS = (
-    check_run("unit"),
-    check_run("browser"),
-    check_run("container (linux/amd64)"),
-    check_run("container (linux/arm64)"),
-)
-SKIPPED_GATED_RUNS = (
-    check_run("unit", "skipped"),
-    check_run("browser", "skipped"),
-    check_run("container (linux/amd64)", "skipped"),
-    check_run("container (linux/arm64)", "skipped"),
-)
+GATED_RUNS = tuple(check_run(name) for name in GATE_CHECK_NAMES)
+SKIPPED_GATED_RUNS = tuple(check_run(name, "skipped") for name in GATE_CHECK_NAMES)
 
 
 def run_record(sha: str, suite: int = 1, status: str = "completed",
@@ -101,94 +91,63 @@ def suite_outcome_errors(run: str) -> list[str]:
         if actual != expected:
             errors.append(f"workflows self-check: {label} must classify as {expected}, got {actual}")
 
-    expect("one suite with all four successful runs", {"check_runs": list(GATED_RUNS)}, "success")
+    expect("one suite with every successful gate run", {"check_runs": list(GATED_RUNS)}, "success")
     expect("a successful duplicate supersedes cancelled leftovers", {"check_runs": [
-        check_run("unit", "cancelled", suite=1),
-        check_run("unit", "success", suite=1),
-        check_run("browser", "success", suite=1),
-        check_run("container (linux/amd64)", "success", suite=1),
-        check_run("container (linux/arm64)", "success", suite=1),
+        *GATED_RUNS[1:],
+        check_run(GATE_CHECK_NAMES[0], "cancelled", suite=1),
+        check_run(GATE_CHECK_NAMES[0], "success", suite=1),
     ]}, "success")
-    expect("browser missing from a suite with the other three successes", {"check_runs": [
-        check_run("unit"),
-        check_run("container (linux/amd64)"),
-        check_run("container (linux/arm64)"),
+    expect("browser missing from a suite with the other successes", {"check_runs": [
+        run for run in GATED_RUNS if run["name"] != "browser"
     ]}, "incomplete")
     expect("two amd64 successes plus an arm64 failure", {"check_runs": [
-        check_run("unit"),
-        check_run("browser"),
-        check_run("container (linux/amd64)"),
+        run for run in GATED_RUNS if run["name"] != "container (linux/arm64)"
+    ] + [
         check_run("container (linux/amd64)"),
         check_run("container (linux/arm64)", "failure"),
     ]}, "failed")
     expect("arm64 missing from the only suite", {"check_runs": [
-        check_run("unit"),
-        check_run("browser"),
-        check_run("container (linux/amd64)"),
+        run for run in GATED_RUNS if run["name"] != "container (linux/arm64)"
     ]}, "incomplete")
     expect("arm64 still pending in the only suite", {"check_runs": [
-        check_run("unit"),
-        check_run("browser"),
-        check_run("container (linux/amd64)"),
+        run for run in GATED_RUNS if run["name"] != "container (linux/arm64)"
+    ] + [
         check_run("container (linux/arm64)", status="in_progress", conclusion=None),
     ]}, "pending")
     expect("success in one suite with cancelled and failed duplicates in another", {"check_runs": [
         *GATED_RUNS,
-        check_run("unit", "cancelled", suite=2),
-        check_run("browser", "cancelled", suite=2),
+        *[check_run(name, "cancelled", suite=2) for name in GATE_CHECK_NAMES],
         check_run("container (linux/amd64)", "failure", suite=2),
-        check_run("container (linux/arm64)", "cancelled", suite=2),
     ]}, "success")
-    expect("the four gate jobs split across four suites", {"check_runs": [
-        check_run("unit", suite=1),
-        check_run("browser", suite=2),
-        check_run("container (linux/amd64)", suite=3),
-        check_run("container (linux/arm64)", suite=4),
+    expect("the gate checks split across four suites", {"check_runs": [
+        check_run(name, suite=index + 1) for index, name in enumerate(GATE_CHECK_NAMES)
     ]}, "incomplete")
     expect("names from another suite cannot complete the canonical suite", {"check_runs": [
-        check_run("unit", suite=1),
-        check_run("browser", suite=1),
-        check_run("container (linux/amd64)", suite=1),
+        *GATED_RUNS[:4],
         *[check_run(name, suite=77) for name in GATE_CHECK_NAMES],
     ]}, "incomplete")
     expect("a successful container-extra run cannot replace a missing leg", {"check_runs": [
-        check_run("unit"),
-        check_run("browser"),
-        check_run("container (linux/amd64)"),
+        *[run for run in GATED_RUNS if run["name"] != "container (linux/arm64)"],
         check_run("container-extra"),
     ]}, "incomplete")
     expect("failure without a successful full gate", {"check_runs": [
-        check_run("unit", "failure"),
-        check_run("browser"),
-        check_run("container (linux/amd64)"),
-        check_run("container (linux/arm64)"),
+        check_run(GATE_CHECK_NAMES[0], "failure"),
+        *GATED_RUNS[1:],
     ]}, "failed")
     expect("cancelled duplicate runs without a successful full gate", {"check_runs": [
-        check_run("unit", "cancelled", suite=2),
-        check_run("browser", "cancelled", suite=2),
-        check_run("container (linux/amd64)", "cancelled", suite=2),
-        check_run("container (linux/arm64)", "cancelled", suite=2),
+        *[check_run(name, "cancelled", suite=2) for name in GATE_CHECK_NAMES],
     ]}, "failed", suite=2)
     expect("cancelled duplicate beside the current pending run", {"check_runs": [
-        check_run("unit", "cancelled", suite=2),
-        check_run("browser", "cancelled", suite=2),
-        check_run("unit", status="in_progress", conclusion=None, suite=1),
-        check_run("browser", status="in_progress", conclusion=None, suite=1),
-        check_run("container (linux/amd64)", status="in_progress", conclusion=None, suite=1),
-        check_run("container (linux/arm64)", status="in_progress", conclusion=None, suite=1),
+        *[check_run(name, "cancelled", suite=2) for name in GATE_CHECK_NAMES],
+        *[check_run(name, status="in_progress", conclusion=None, suite=1)
+          for name in GATE_CHECK_NAMES],
     ]}, "pending")
     expect("pending check runs", {"check_runs": [
-        check_run("unit", status="in_progress"),
-        check_run("browser"),
-        check_run("container (linux/amd64)"),
-        check_run("container (linux/arm64)"),
+        check_run(GATE_CHECK_NAMES[0], status="in_progress"),
+        *GATED_RUNS[1:],
     ]}, "pending")
     expect("skipped-only gate entries stay incomplete", {"check_runs": list(SKIPPED_GATED_RUNS)}, "incomplete")
-    expect("non-skipped incomplete gate entries fail", {"check_runs": [
-        check_run("unit"),
-        check_run("browser"),
-        check_run("container (linux/amd64)"),
-    ]}, "incomplete")
+    expect("non-skipped incomplete gate entries fail", {"check_runs": list(GATED_RUNS[:-1])}, "incomplete")
     expect("a run without a check suite cannot qualify", {"check_runs": [
         {"name": name, "status": "completed", "conclusion": "success"}
         for name in GATE_CHECK_NAMES
@@ -347,7 +306,7 @@ sleep() { :; }
             "runs": [run_record(head)],
             "branch_runs": [],
             "checks": {head: [
-                check_run("unit", suite=1),
+                check_run("static", suite=1),
                 check_run("browser", suite=1),
                 *[check_run(name, suite=77) for name in GATE_CHECK_NAMES],
             ]},
@@ -388,7 +347,7 @@ sleep() { :; }
             "runs": [run_record(head)],
             "branch_runs": [],
             "checks": {head: [
-                check_run("unit"),
+                check_run("static"),
                 check_run("container (linux/amd64)"),
             ]},
             "ancestors": [],
@@ -401,7 +360,10 @@ sleep() { :; }
             "runs": [run_record(head, conclusion="failure")],
             "branch_runs": [],
             "checks": {head: [
-                check_run("unit", "failure"),
+                check_run("unit (0/3)", "failure"),
+                check_run("unit (1/3)"),
+                check_run("unit (2/3)"),
+                check_run("static"),
                 check_run("browser"),
                 check_run("container (linux/amd64)"),
                 check_run("container (linux/arm64)"),
@@ -474,7 +436,7 @@ sleep() { :; }
             "runs": [],
             "branch_runs": [run_record("oldersha")],
             "checks": {"oldersha": [
-                check_run("unit"),
+                check_run("static"),
                 check_run("container (linux/amd64)"),
             ]},
             "ancestors": [("oldersha", head)],

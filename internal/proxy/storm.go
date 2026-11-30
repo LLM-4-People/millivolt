@@ -82,6 +82,7 @@ func (s *Server) waitStormGate(ctx context.Context, hooks scheduler.WaiterHooks,
 		}
 		if state != nil {
 			state.rec.Throttled = true
+			state.rec.RetryWait = false
 			s.publishUpdate(state.rec)
 		}
 	}
@@ -94,6 +95,7 @@ func (s *Server) waitStormGate(ctx context.Context, hooks scheduler.WaiterHooks,
 	}
 	if waited && state != nil {
 		state.rec.Throttled = false
+		state.rec.RetryWait = false
 		state.rec.QueueWaitMs += time.Since(start).Milliseconds()
 		s.publishUpdate(state.rec)
 	}

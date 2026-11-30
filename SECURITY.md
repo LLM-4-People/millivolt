@@ -71,11 +71,18 @@ The recorded client address is likewise a hint. `client_ip` records the first
 `X-Forwarded-For` element when that header is present and the socket peer
 otherwise; the value is diagnostic, never verified, and a directly reachable
 caller can set it. Do not treat `client_ip` as a verified source for
-rate limiting, allowlisting or attribution outside the proxy. The operator
-gate's brute-force limiter is a separate key: it reads the address the
-immediate hop appended (the last `X-Forwarded-For` element) and falls back to
-the socket address, so it distinguishes clients behind a correct ingress but a
-directly reachable caller can still pick its own bundle.
+rate limiting, allowlisting or attribution outside the proxy.
+
+The operator gate's brute-force limiter is a separate key: by default it uses
+the socket address and never reads `X-Forwarded-For`, so a directly reachable
+caller cannot pick its own bucket. Behind ingress hops listed in
+`operator_trusted_proxies` it resolves the client address from the merged
+header, walking right to left, skipping trusted addresses and stopping at an
+unparseable element. The residual is honest: trusting a hop that passes a
+client-supplied header through without appending is spoofable, so the trust
+list must match the deployment's real chain (see
+[reverse proxy](docs/reverse-proxy.md)). The diagnostic `client_ip` stays an
+unverified hint either way.
 
 The example ingress trusts exactly one loopback hop (`set_real_ip_from
 127.0.0.1`, [deploy/nginx.conf](deploy/nginx.conf)) and its `allow` lists

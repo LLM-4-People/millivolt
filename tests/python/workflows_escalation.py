@@ -31,10 +31,14 @@ ESCALATION_JOB_IF = (
 )
 
 
-ESCALATION_COMMANDS = (
-    "bash scripts/check.sh race",
-    "bash scripts/check.sh flake",
-)
+# The escalation proof requires every full-race shard and the flake sweep.
+ESCALATION_CHECK_NAMES = ("race (0/3)", "race (1/3)", "race (2/3)", "flake")
+ESCALATION_RACE_COMMAND = "bash scripts/check.sh race ${{ matrix.shard }}"
+ESCALATION_FLAKE_COMMAND = "bash scripts/check.sh flake"
+
+
+def escalation_checks() -> list[dict]:
+    return [check_run(name) for name in ESCALATION_CHECK_NAMES]
 
 
 def escalation_proof_behavior_errors(run: str) -> list[str]:
@@ -93,14 +97,15 @@ sleep() { :; }
     head = "headsha"
     good = escalation_run_record(head)
     pending_run = escalation_run_record(head, status="in_progress", conclusion=None)
-    race_pending = check_run("race", status="in_progress", conclusion=None)
+    race_pending = [check_run("race (0/3)", status="in_progress", conclusion=None),
+                    *escalation_checks()[1:]]
     scenarios = (
         {
             "label": "successful exact run",
             "runs": [good],
-            "checks": {head: [check_run("race")]},
+            "checks": {head: escalation_checks()},
             "code": 0,
-            "needle": "escalation run and its race job succeeded",
+            "needle": "escalation run and its race legs and flake job succeeded",
         },
         {
             "label": "missing run",
@@ -112,88 +117,99 @@ sleep() { :; }
         {
             "label": "pending run",
             "runs": [pending_run],
-            "checks": {head: [race_pending]},
+            "checks": {head: race_pending},
             "code": 1,
             "needle": "still pending after the bounded wait",
         },
         {
             "label": "failed run",
             "runs": [escalation_run_record(head, conclusion="failure")],
-            "checks": {head: [check_run("race", "failure")]},
+            "checks": {head: [check_run("race (0/3)", "failure"), *escalation_checks()[1:]]},
             "code": 1,
             "needle": "completed as failure",
         },
         {
             "label": "cancelled run",
             "runs": [escalation_run_record(head, conclusion="cancelled")],
-            "checks": {head: [check_run("race", "cancelled")]},
+            "checks": {head: [check_run("race (0/3)", "cancelled"), *escalation_checks()[1:]]},
             "code": 1,
             "needle": "completed as cancelled",
         },
         {
             "label": "wrong sha",
             "runs": [escalation_run_record("oldersha")],
-            "checks": {head: [check_run("race")]},
+            "checks": {head: escalation_checks()},
             "code": 1,
             "needle": "No escalation.yml pull_request run on testing exists",
         },
         {
             "label": "wrong workflow",
             "runs": [escalation_run_record(head, path=".github/workflows/check.yml")],
-            "checks": {head: [check_run("race")]},
+            "checks": {head: escalation_checks()},
             "code": 1,
             "needle": "No escalation.yml pull_request run on testing exists",
         },
         {
             "label": "wrong event",
             "runs": [escalation_run_record(head, event="workflow_dispatch")],
-            "checks": {head: [check_run("race")]},
+            "checks": {head: escalation_checks()},
             "code": 1,
             "needle": "No escalation.yml pull_request run on testing exists",
         },
         {
             "label": "wrong branch",
             "runs": [escalation_run_record(head, branch="feature")],
-            "checks": {head: [check_run("race")]},
+            "checks": {head: escalation_checks()},
             "code": 1,
             "needle": "No escalation.yml pull_request run on testing exists",
         },
         {
-            "label": "skipped race job",
+            "label": "skipped escalation checks",
             "runs": [good],
-            "checks": {head: [check_run("race", "skipped")]},
+            "checks": {head: [check_run(name, "skipped")
+                               for name in ESCALATION_CHECK_NAMES]},
             "code": 1,
-            "needle": "race job is incomplete",
+            "needle": "race legs and flake job are incomplete",
         },
         {
-            "label": "missing race job",
+            "label": "missing escalation checks",
             "runs": [good],
             "checks": {head: []},
             "code": 1,
-            "needle": "race job is incomplete",
+            "needle": "race legs and flake job are incomplete",
         },
         {
-            "label": "failed race job in a successful run",
+            "label": "failed race leg in a successful run",
             "runs": [good],
-            "checks": {head: [check_run("race", "failure")]},
+            "checks": {head: [check_run("race (0/3)", "failure"),
+                              *escalation_checks()[1:]]},
             "code": 1,
-            "needle": "race job is failed",
+            "needle": "race legs and flake job are failed",
         },
         {
-            "label": "race job in another suite",
+            "label": "failed flake job in a successful run",
             "runs": [good],
-            "checks": {head: [check_run("race", suite=77)]},
+            "checks": {head: [*escalation_checks()[:-1],
+                              check_run("flake", "failure")]},
             "code": 1,
-            "needle": "race job is incomplete",
+            "needle": "race legs and flake job are failed",
+        },
+        {
+            "label": "escalation checks in another suite",
+            "runs": [good],
+            "checks": {head: [check_run(name, suite=77)
+                              for name in ESCALATION_CHECK_NAMES]},
+            "code": 1,
+            "needle": "race legs and flake job are incomplete",
         },
         {
             "label": "pending then success",
             "runs": [pending_run],
             "runs_pages": [[pending_run], [good]],
-            "checks": {head: [race_pending]},
-            "checks_pages": {head: [[race_pending], [check_run("race")]]},
+            "checks": {head: race_pending},
+            "checks_pages": {head: [race_pending, escalation_checks()]},
             "code": 0,
-            "needle": "escalation run and its race job succeeded",
+            "needle": "escalation run and its race legs and flake job succeeded",
         },
     )
     with tempfile.TemporaryDirectory(prefix="millivolt-escalation-") as temp:
@@ -266,50 +282,76 @@ def escalation_workflow_errors(workflow: dict) -> list[str]:
         errors.append("escalation.yml: pull_request types must be exactly "
                       "opened, synchronize and reopened")
     jobs = workflow.get("jobs") or {}
-    if set(jobs) != {"race"}:
-        errors.append("escalation.yml: the only job must be race; it must not publish or release")
+    if set(jobs) != {"race", "flake"}:
+        errors.append("escalation.yml: jobs must be exactly race and flake; "
+                      "it must not publish or release")
     race = jobs.get("race") or {}
-    if race.get("name") != "race":
-        errors.append("escalation.yml: escalation job must be named race")
+    if race.get("name") != "race (${{ matrix.shard }})":
+        errors.append("escalation.yml: race legs must be named race (${{ matrix.shard }})")
     race_if = " ".join(str(race.get("if", "")).split())
     if race_if != ESCALATION_JOB_IF:
         errors.append("escalation.yml: race condition must be exactly " + ESCALATION_JOB_IF)
-    if race.get("timeout-minutes") != 90:
-        errors.append("escalation.yml: race must keep its ninety-minute budget")
+    if race.get("timeout-minutes") != 30:
+        errors.append("escalation.yml: each race leg must keep its thirty-minute budget")
     if race.get("runs-on") != "ubuntu-24.04":
         errors.append("escalation.yml: race must run on ubuntu-24.04")
-    run_text = "\n".join(str(step.get("run", "")) for step in steps(race))
-    missing = missing_commands(run_text, ESCALATION_COMMANDS)
-    if missing:
-        errors.append("escalation.yml: race is missing command lines: " + ", ".join(missing))
-    for command in ESCALATION_COMMANDS:
-        commented = comment_commands(run_text, (command,))
-        if not missing_commands(commented, (command,)):
-            errors.append(f"workflows self-check: a commented-out escalation command "
-                          f"must fail: {command}")
+    matrix = (race.get("strategy") or {}).get("matrix") or {}
+    if matrix.get("shard") != ["0/3", "1/3", "2/3"]:
+        errors.append("escalation.yml: race must run the three disjoint shards 0/3, 1/3 and 2/3")
+    if (race.get("strategy") or {}).get("fail-fast") is not False:
+        errors.append("escalation.yml: race must report every shard")
+    race_text = "\n".join(str(step.get("run", "")) for step in steps(race))
+    if missing_commands(race_text, (ESCALATION_RACE_COMMAND,)):
+        errors.append("escalation.yml: race is missing the command line "
+                      + ESCALATION_RACE_COMMAND)
+    if not missing_commands(comment_commands(race_text, (ESCALATION_RACE_COMMAND,)),
+                            (ESCALATION_RACE_COMMAND,)):
+        errors.append("workflows self-check: a commented-out escalation command "
+                      f"must fail: {ESCALATION_RACE_COMMAND}")
+
+    flake = jobs.get("flake") or {}
+    if flake.get("name") != "flake":
+        errors.append("escalation.yml: flake job must be named flake")
+    flake_if = " ".join(str(flake.get("if", "")).split())
+    if flake_if != ESCALATION_JOB_IF:
+        errors.append("escalation.yml: flake condition must be exactly " + ESCALATION_JOB_IF)
+    if flake.get("timeout-minutes") != 20:
+        errors.append("escalation.yml: flake must keep its twenty-minute budget")
+    if flake.get("runs-on") != "ubuntu-24.04":
+        errors.append("escalation.yml: flake must run on ubuntu-24.04")
+    flake_text = "\n".join(str(step.get("run", "")) for step in steps(flake))
+    if missing_commands(flake_text, (ESCALATION_FLAKE_COMMAND,)):
+        errors.append("escalation.yml: flake is missing the command line "
+                      + ESCALATION_FLAKE_COMMAND)
+
+    escalation_text = race_text + "\n" + flake_text
     for forbidden in ("docker/build-push-action", "docker/login-action", "gh release",
                       "git push", "npm ", "playwright", "check.sh browser",
                       "gh workflow run"):
-        if forbidden in run_text:
+        if forbidden in escalation_text:
             errors.append("escalation.yml: escalation must not run " + forbidden)
-    checkout = next((step for step in steps(race)
-                     if str(step.get("uses", "")).startswith("actions/checkout@")), {})
-    options = checkout.get("with") or {}
-    if options.get("ref") != "${{ github.event.pull_request.head.sha || github.sha }}":
-        errors.append("escalation.yml: checkout must pin the reviewed pull-request head")
-    if options.get("persist-credentials") is not False:
-        errors.append("escalation.yml: checkout must set persist-credentials: false")
-    verify = next((step for step in steps(race)
-                   if step.get("name") == "Verify the checked-out revision"), {})
-    verify_run = str(verify.get("run", ""))
-    if "git rev-parse HEAD" not in verify_run or '!= "$EXPECTED"' not in verify_run:
-        errors.append("escalation.yml: race must verify the checked-out revision")
-    if verify.get("env", {}).get("EXPECTED") != (
-            "${{ github.event.pull_request.head.sha || github.sha }}"):
-        errors.append("escalation.yml: revision check must compare the reviewed head")
-    if any(str(step.get("uses", "")).startswith("actions/setup-node@")
-           for step in steps(race)):
-        errors.append("escalation.yml: race must not set up Node")
+    for job_name, job in (("race", race), ("flake", flake)):
+        checkout = next((step for step in steps(job)
+                         if str(step.get("uses", "")).startswith("actions/checkout@")), {})
+        options = checkout.get("with") or {}
+        if options.get("ref") != "${{ github.event.pull_request.head.sha || github.sha }}":
+            errors.append(f"escalation.yml: {job_name} checkout must pin the reviewed "
+                          "pull-request head")
+        if options.get("persist-credentials") is not False:
+            errors.append(f"escalation.yml: {job_name} checkout must set "
+                          "persist-credentials: false")
+        verify = next((step for step in steps(job)
+                       if step.get("name") == "Verify the checked-out revision"), {})
+        verify_run = str(verify.get("run", ""))
+        if "git rev-parse HEAD" not in verify_run or '!= "$EXPECTED"' not in verify_run:
+            errors.append(f"escalation.yml: {job_name} must verify the checked-out revision")
+        if verify.get("env", {}).get("EXPECTED") != (
+                "${{ github.event.pull_request.head.sha || github.sha }}"):
+            errors.append(f"escalation.yml: {job_name} revision check must compare "
+                          "the reviewed head")
+        if any(str(step.get("uses", "")).startswith("actions/setup-node@")
+               for step in steps(job)):
+            errors.append(f"escalation.yml: {job_name} must not set up Node")
     return errors
 
 
@@ -377,16 +419,21 @@ def check_escalation_suite(errors: list[str]) -> None:
          lambda workflow: workflow["jobs"]["race"].update({"name": "escalate"})),
         ("dropping the pull-request skip",
          lambda workflow: workflow["jobs"]["race"].pop("if")),
+        ("dropping the flake pull-request skip",
+         lambda workflow: workflow["jobs"]["flake"].pop("if")),
+        ("dropping a race shard",
+         lambda workflow: workflow["jobs"]["race"]["strategy"]["matrix"].update(
+             {"shard": ["0/2", "1/2"]})),
         ("dropping the full-race command",
          lambda workflow: next(step for step in steps(workflow["jobs"]["race"])
                                if step.get("name") == "Run the forced full-race sweep")
          .update({"run": "true"})),
         ("dropping the flake command",
-         lambda workflow: next(step for step in steps(workflow["jobs"]["race"])
+         lambda workflow: next(step for step in steps(workflow["jobs"]["flake"])
                                if step.get("name") == "Run the clock-sensitive flake sweep")
          .update({"run": "true"})),
         ("dispatching itself",
-         lambda workflow: next(step for step in steps(workflow["jobs"]["race"])
+         lambda workflow: next(step for step in steps(workflow["jobs"]["flake"])
                                if step.get("name") == "Run the clock-sensitive flake sweep")
          .update({"run": "gh workflow run escalation.yml\nbash scripts/check.sh flake"})),
     ):

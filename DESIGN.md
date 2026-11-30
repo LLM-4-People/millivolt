@@ -350,15 +350,15 @@ An instrument readout cell, not a card: no radius, no shadow, no panel of its ow
 - **Band:** one hairline panel (8px radius) with auto-fit cells and 1px dividers; the first cell has no left border.
 - **Cell:** 12px 15px 14px 17px padding; a 2px leading tick at 55% opacity carries the metric voice (violet for cache, amber for cost, coral for errors, hairline for the rest).
 - **Type:** 9px/600 label at 0.12em, 21px/650 tabular value, 10px muted secondary line. Dual values step to 17px with an 11px unit.
-- **Composition rail:** the in-flight tile adds a 4px split rail (Signal Blue sending, violet throttled, amber paused, muted pending).
+- **Composition rail:** the in-flight tile adds a 4px split rail (Signal Blue sending, violet proxy queue, rate-limit orange retry wait, amber paused, muted pending).
 - **Baseline:** a 6px feathered tick strip closes the band.
 
 ### Status pill
 The request outcome in one compact token, read by color and word together.
 
 - **Shape:** 1px by 7px padding, 4px radius, 10px/600 mono.
-- **Tint:** 13% of the status hue behind its own ink; paused, throttled and debug pills strengthen to 16% and become clickable; the live pill pulses between full and 55% opacity over 1.6s.
-- **Set:** ok, err, warn, cancel (neutral ash), live, paused, throttled, debug. A bare 429 is throttling, not an error.
+- **Tint:** 13% of the status hue behind its own ink; paused, queued and debug pills strengthen to 16% and become clickable; the live pill pulses between full and 55% opacity over 1.6s.
+- **Set:** ok, err, warn, cancel (neutral ash), live, paused, queued, retrying, debug. A bare 429 is throttling, not an error. `queued` takes the violet throttle hue and opens the provider limit; `retrying` takes the rate-limit orange and is informational, because it waits on the upstream rather than on a local rule.
 
 ### Request status select
 The one deliberate native control: the operating system picker is the accessible touch affordance for a long filter vocabulary.

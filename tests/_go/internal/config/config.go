@@ -163,8 +163,19 @@ func TestExampleProfilesAreIsolated(t *testing.T) {
 		t.Fatal("OpenCode Zen example must mint the CLI's per-request id headers")
 	}
 	ua := zen.Headers["User-Agent"]
-	if !strings.HasPrefix(ua, "opencode/") || !strings.Contains(ua, " ai-sdk/provider-utils/") || !strings.Contains(ua, " runtime/bun/") {
-		t.Fatal("OpenCode Zen example must carry the CLI's three-part client identity")
+	parts := strings.Split(ua, "/")
+	if len(parts) != 4 || parts[0] != "opencode" || parts[1] == "" || parts[2] == "" || parts[3] == "" ||
+		parts[3] != zen.Headers["x-opencode-client"] || strings.Contains(ua, " ai-sdk/") {
+		t.Fatal("OpenCode Zen example must carry the CLI's v2 opencode/<channel>/<version>/<name> identity, not the v1 composite")
+	}
+	version := strings.Split(parts[2], ".")
+	if len(version) != 3 {
+		t.Fatal("OpenCode Zen example version must have three dot-separated segments")
+	}
+	for _, segment := range version {
+		if segment == "" || strings.Trim(segment, "0123456789") != "" {
+			t.Fatalf("OpenCode Zen example version segment %q must be non-empty and numeric", segment)
+		}
 	}
 	xai := example.Providers["x.ai"]
 	if xai.ModelsPath != "/language-models" || !reflect.DeepEqual(xai.ModelsKeys, map[string]string{

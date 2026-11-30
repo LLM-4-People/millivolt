@@ -61,7 +61,7 @@ func TestAuthenticatedLiveStreamPreservesNoStore(t *testing.T) {
 	b.Record(&metrics.Record{ID: "stream", StatusCode: 200, Start: time.Now()})
 
 	t.Run("bearer gate", func(t *testing.T) {
-		gate := protectOperatorRequests(http.HandlerFunc(b.HandleStream), newOperatorGate(token))
+		gate := protectOperatorRequests(http.HandlerFunc(b.HandleStream), newOperatorGate(token, nil))
 		req := httptest.NewRequest(http.MethodGet, "http://proxy.example/metrics/live/stream", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := runOperatorStream(t, gate, req)

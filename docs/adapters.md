@@ -509,8 +509,9 @@ compatibility headers. Keep authorization and current service support separate
 from a successful local fixture test.
 
 The OpenCode Zen profile supplies the opencode CLI's client identity on the
-ordinary OpenAI-compatible relay: the CLI's composite `User-Agent`,
-`x-opencode-client` and `x-opencode-project`, plus the CLI's per-conversation
+ordinary OpenAI-compatible relay: the CLI's v2 `User-Agent`
+(`opencode/<channel>/<version>/<name>`), `x-opencode-client` and
+`x-opencode-project`, plus the CLI's per-conversation
 `x-opencode-request` and `x-opencode-session` headers, which the
 `{{opencode-msg-id}}` and `{{opencode-ses-id}}` templates mint fresh per
 request in the CLI's 26-character identifier format (provider headers
@@ -523,6 +524,16 @@ free tier gated on that wire signature rather than on TLS, header order or
 credentials: with the id headers in shape and a chat `tools` array containing
 the `bash` and `read` tool names, the gated free models served even under
 the anonymous `public` bearer.
+
+Upstream later excluded v1-era clients (around 2026-10-21/23) and documents
+the free-tier chat models as requiring OpenCode
+([models documentation](https://opencode.ai/docs/console/models/),
+[maintainer statement](https://github.com/anomalyco/opencode/issues/59387)).
+A 2026-11-23 check found requests without the current v2 identity get 429
+`FreeUsageLimitError`, and for third-party clients the `Retry-After` is only
+the next daily reset: the refusal persists after it
+([issue report](https://github.com/anomalyco/opencode/issues/58995)). The
+profile now carries the current v2 CLI identity.
 
 `ensure_tools` injects missing names as inert
 stubs. When the client sent no tools of its own, an absent, null, or `auto`

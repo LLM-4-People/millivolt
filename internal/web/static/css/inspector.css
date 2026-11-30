@@ -59,7 +59,7 @@
   .d-alert-msg {
     margin-top: 8px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--err) 20%, var(--border));
     color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
-    max-height: 220px; overflow: auto; line-height: 1.45;
+    max-height: 320px; overflow: auto; line-height: 1.45;
   }
 
   /* Section cards: a compact header with copy/collapse, then the field grid. */
@@ -107,6 +107,7 @@
   .detail-kv:has(> .copy-btn) { grid-template-columns: 148px minmax(0, 1fr) 24px; }
   .detail-kv .k { color: var(--muted); font-size: 10px; line-height: 1.45; padding-top: 1px; overflow-wrap: anywhere; }
   .detail-kv .v { color: var(--text); line-height: 1.5; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+  .detail-kv .v.prewrap { white-space: pre-wrap; }
   .detail-kv .v .pill, .detail-kv .v .ent { vertical-align: middle; }
   .detail-kv > .copy-btn { width: 24px; height: 24px; margin-top: -2px; }
   .detail-kv:hover { background: color-mix(in srgb, var(--text) 2.5%, transparent); border-radius: 6px; }
@@ -133,24 +134,32 @@
   .detail-sec-hd:hover .copy-btn, .detail-sec-hd:focus-within .copy-btn,
   .d-alert:hover .copy-btn, .d-alert:focus-within .copy-btn { opacity: .85; }
 
-  /* Absorbed attempts read as a compact timeline; the whole row opens the
-     attempt view, and the provider request id stays the matching key. */
+  /* Absorbed attempts read as a compact timeline. The row is a disclosure,
+     not navigation: the provider's full message is visible immediately, and
+     the optional body adds its own request id, headers and rate facts without
+     replacing the request that owns it. */
   .attempt-link {
-    display: grid; grid-template-columns: 28px minmax(0, 1fr) 14px; gap: 2px 8px;
+    display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 2px 8px;
     align-items: start; padding: 8px 6px; margin: 0 -6px; border-radius: 8px;
     border-top: 1px solid var(--border); cursor: pointer;
   }
   .attempt-link:first-of-type { border-top: 0; }
+  .attempt-link.open { background: color-mix(in srgb, var(--panel2) 70%, transparent); }
   .attempt-ord { grid-column: 1; grid-row: 1; color: var(--muted); font-size: 10px; padding-top: 2px; text-align: right; font-variant-numeric: tabular-nums; }
-  .attempt-main { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .attempt-main { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .attempt-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
   .attempt-when { color: var(--muted); font-size: 9.5px; font-variant-numeric: tabular-nums; }
-  .attempt-detail {
-    color: var(--text); line-height: 1.45; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  .attempt-type { color: var(--warn); font-size: 10px; overflow-wrap: anywhere; }
+  .attempt-code { color: var(--muted); font-size: 10px; }
+  .attempt-open { margin-left: auto; color: var(--muted); font-size: 12px; flex: none; }
+  .attempt-msg {
+    color: var(--text); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+    word-break: break-word; max-height: 320px; overflow: auto;
   }
   .attempt-extra { color: var(--muted); font-size: 10px; display: flex; flex-wrap: wrap; gap: 2px 8px; }
-  .attempt-open { grid-column: 3; grid-row: 1; align-self: center; color: var(--muted); font-size: 14px; }
+  .attempt-body { margin: 2px 0 8px 36px; padding: 3px 10px 6px; border-left: 1px solid var(--border2); }
+  .attempt-body[hidden] { display: none; }
+  .attempt-hdrs-hd { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 9.5px; letter-spacing: .05em; }
   .attempt-link:hover { background: var(--panel2); }
   .attempt-link:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 

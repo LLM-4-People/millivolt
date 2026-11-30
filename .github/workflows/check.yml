@@ -128,10 +128,12 @@ concurrency:
   cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'closed') || github.ref == 'refs/heads/testing' }}
 
 jobs:
-  unit:
-    # Reuse the testing gate for a normal promotion. Dependabot opens its
-    # security PRs against main, so those still need the full gate. Tag pushes
-    # are included because a manually pushed release tag must be gated too.
+  static:
+    # The source/contract half of the old unit job. It owns the single-run
+    # suites (static Go checks, Python contracts and jsdom) while the unit
+    # matrix legs run disjoint Go test shards. Splitting the gate lets the Go
+    # work use more than one runner without repeating the expensive suites
+    # that must only run once.
     if: >-
       (github.event_name == 'push' &&
         (github.ref == 'refs/heads/testing' || github.ref_type == 'tag')) ||
@@ -139,18 +141,14 @@ jobs:
       (github.event_name == 'pull_request' && github.event.action != 'closed' &&
         (github.base_ref != 'main' ||
           github.event.pull_request.user.login == 'dependabot[bot]'))
-    name: unit
+    name: static
     permissions:
       contents: read
       # The security gate reads code-scanning alerts, which is a different
       # permission from the contents read the checkout needs.
       security-events: read
     runs-on: ubuntu-24.04
-    # The scheduler package's race pass is the longest shard task and has run
-    # for more than 18 minutes on a four-core runner. The 30-minute budget
-    # leaves room for setup and the rest of the shard without cancelling a
-    # healthy run; a hung test is still bounded.
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
       PYTHONDONTWRITEBYTECODE: "1"
@@ -192,14 +190,54 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
       - name: Install development dependencies
-        # The default core suite runs the jsdom checks (`npm test`) and the
-        # Python repository/site/workflow contracts. It never starts a browser,
-        # so the Chromium download stays out of this job.
+        # The static suite runs the jsdom checks (`npm test`) and the Python
+        # repository/site/workflow contracts. It never starts a browser, so the
+        # Chromium download stays out of this job.
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           python3 -m pip install --require-hashes -r requirements-dev.txt
-      - name: Check source and unit tests
-        run: bash scripts/check.sh
+      - name: Check static source and contract suites
+        run: bash scripts/check.sh static
+
+  unit:
+    # The Go test matrix. Each leg runs a disjoint shard selected by
+    # tests/shard.py; every leg re-proves the race/plain partition against
+    # `go test -list` before it builds anything, so no test can be assigned to
+    # neither leg or to two. The static job owns the single-run suites.
+    if: >-
+      (github.event_name == 'push' &&
+        (github.ref == 'refs/heads/testing' || github.ref_type == 'tag')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/testing') ||
+      (github.event_name == 'pull_request' && github.event.action != 'closed' &&
+        (github.base_ref != 'main' ||
+          github.event.pull_request.user.login == 'dependabot[bot]'))
+    name: unit (${{ matrix.shard }})
+    strategy:
+      # Every leg reports: a failing shard must never hide its siblings.
+      fail-fast: false
+      matrix:
+        shard: ["0/3", "1/3", "2/3"]
+    runs-on: ubuntu-24.04
+    # A leg builds and runs roughly a third of the test binaries. Fifteen
+    # minutes leaves room for a cold Go cache on a four-core runner while the
+    # sharder's own ten-minute per-task bound still ends a wedged test first.
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Run Go test shard
+        run: bash scripts/check.sh shard ${{ matrix.shard }}
 
   browser:
     # Same gate events as `unit`. Both jobs run the same reviewed commit; the
@@ -275,8 +313,10 @@ jobs:
           # be manual, and a regression in the audit lifecycle or the purge
           # guards would merge green; MILLIVOLT_MCP_INTEGRATION above is its
           # opt-in, and tests/python/workflows_jobs.py pins both the variable
-          # and this command so dropping either fails the contract.
-          bash scripts/check.sh go test -count=1 ./internal/mcp/...
+          # and this command so dropping either fails the contract. The shard
+          # already ran the offline MCP tests in the unit matrix; this command
+          # selects only the two live tests that need this fixture.
+          bash scripts/check.sh go test -count=1 -run '^(TestLiveDevInstanceExercisesEveryTool|TestLiveHTTPEndpointServesTheSameTools)$' ./internal/mcp/...
 
   container:
     name: container (${{ matrix.platform }})
@@ -349,12 +389,13 @@ jobs:
       github.event.action != 'closed' && github.base_ref == 'main' &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
-    # This job polls for escalation.yml's run, whose own race job is allowed
-    # 90 minutes. The wait below is 100 minutes, so this budget must exceed it:
-    # a shorter job timeout kills the loop before it can report its designed
-    # failure, and the operator sees a generic cancellation instead of
-    # "still pending". tests/python/workflows_gates.py asserts both
-    # relationships (wait >= the proved run's budget, job > wait).
+    # This job polls for escalation.yml's run, whose own race legs are allowed
+    # 30 minutes each and whose flake job is allowed 20. The wait below is 100
+    # minutes, so this budget must exceed it: a shorter job timeout kills the
+    # loop before it can report its designed failure, and the operator sees a
+    # generic cancellation instead of "still pending".
+    # tests/python/workflows_gates.py asserts both relationships (wait >= the
+    # proved run's budget, job > wait).
     timeout-minutes: 120
     permissions:
       actions: read
@@ -398,19 +439,19 @@ jobs:
               | last
               | if . == null then empty else {status, conclusion, check_suite_id} end'
           }
-          # race_outcome classifies only the named escalation job inside the
-          # selected run's suite. A successful duplicate wins over cancelled
-          # leftovers, a pending check is polled, and skipped or missing job
-          # records stay incomplete so they can never satisfy the gate.
+          # race_outcome classifies only the named escalation checks inside the
+          # selected run's suite: every full-race shard and the flake sweep. A
+          # successful duplicate wins over cancelled leftovers, a pending check
+          # is polled, and skipped or missing job records stay incomplete so
+          # they can never satisfy the gate.
           race_outcome() {
             printf '%s' "$1" | jq -r --argjson suite "$2" '
               [ (.check_runs // [])[]
                 | select(.check_suite.id == $suite)
-                | select(.name == "race")
+                | select(.name == "race (0/3)" or .name == "race (1/3)" or .name == "race (2/3)" or .name == "flake")
               ] as $entries
-              | [ $entries[] | select(.status == "completed" and .conclusion == "success") ] | length
-              | . as $success
-              | if $success != 0 then "success"
+              | [ $entries[] | select(.status == "completed" and .conclusion == "success") | .name ] | unique as $success
+              | if ($success | length) == 4 then "success"
                 elif ([ $entries[] | select(.status != "completed") ] | length) != 0 then "pending"
                 elif ([ $entries[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out" or .conclusion == "action_required" or .conclusion == "startup_failure") ] | length) != 0 then "failed"
                 else "incomplete" end'
@@ -434,12 +475,12 @@ jobs:
             echo "::error::No escalation.yml pull_request run on testing exists for $HEAD_SHA."
             exit 1
           fi
-          # The forced full-race sweep plus the flake sweep can take tens of
-          # minutes on a four-core runner. This wait must cover escalation.yml's
-          # own race budget (90m) and still fit inside this job's budget: a
-          # shorter wait failed healthy runs that were merely slow, and a wait
-          # longer than the job could never report its own failure. Declared
-          # once so the loop bound and the progress line cannot disagree.
+          # The forced full-race sweep and the flake sweep run in parallel, so
+          # the proved run's budget is the slower race leg's 30 minutes. This
+          # wait must cover it and still fit inside this job's budget: a shorter
+          # wait failed healthy runs that were merely slow, and a wait longer
+          # than the job could never report its own failure. Declared once so
+          # the loop bound and the progress line cannot disagree.
           wait_attempts=200
           for attempt in $(seq 1 "$wait_attempts"); do
             run_status="$(printf '%s' "$run" | jq -r '.status')"
@@ -468,17 +509,17 @@ jobs:
             exit 1
           fi
           if [ "$outcome" != "success" ]; then
-            echo "::error::The escalation run for $HEAD_SHA succeeded but its race job is $outcome."
+            echo "::error::The escalation run for $HEAD_SHA succeeded but its race legs and flake job are $outcome."
             observed "$payload"
             exit 1
           fi
-          echo "The escalation run and its race job succeeded for $HEAD_SHA."
+          echo "The escalation run and its race legs and flake job succeeded for $HEAD_SHA."
 
   required:
     name: required
     # One stable check for branch protection. A skipped gate job must fail the
     # gate rather than silently satisfy it. The only permitted skip is the
-    # deliberate main-promotion reuse path, where all three gate jobs are
+    # deliberate main-promotion reuse path, where all four gate jobs are
     # skipped together. The escalation job is required exactly on the
     # non-Dependabot main promotion path that runs it, so its own skip fails
     # the gate there. The ten-minute budget leaves room for the docs-only
@@ -491,7 +532,7 @@ jobs:
       (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/testing') &&
       (github.event_name != 'pull_request' || github.event.action != 'closed' ||
        (github.event.pull_request.merged == true && github.base_ref == 'main'))
-    needs: [unit, browser, container, escalation-proof]
+    needs: [static, unit, browser, container, escalation-proof]
     outputs:
       merged_docs_only: ${{ steps.merged.outputs.docs_only }}
       merged_release: ${{ steps.merged.outputs.release_needed }}
@@ -517,19 +558,21 @@ jobs:
     steps:
       - name: Require every gate
         # A skipped gate job must fail the gate except for the deliberate
-        # main-promotion reuse path, where unit, browser and container are all
-        # skipped together. A skipped escalation run fails the non-Dependabot
-        # main promotion path that requires it. Any failure or cancellation
-        # still fails, and a Dependabot main PR is never allowed to skip the
-        # gate.
+        # main-promotion reuse path, where static, unit, browser and container
+        # are all skipped together. A skipped escalation run fails the
+        # non-Dependabot main promotion path that requires it. Any failure or
+        # cancellation still fails, and a Dependabot main PR is never allowed
+        # to skip the gate.
         if: >-
           always() &&
           (contains(needs.*.result, 'failure') ||
            contains(needs.*.result, 'cancelled') ||
-           ((needs.unit.result == 'skipped' ||
+           ((needs.static.result == 'skipped' ||
+             needs.unit.result == 'skipped' ||
              needs.browser.result == 'skipped' ||
              needs.container.result == 'skipped') &&
-            !(needs.unit.result == 'skipped' &&
+            !(needs.static.result == 'skipped' &&
+              needs.unit.result == 'skipped' &&
               needs.browser.result == 'skipped' &&
               needs.container.result == 'skipped' &&
               ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
@@ -968,10 +1011,10 @@ jobs:
             printf '%s' "$1" | jq -r --argjson suite "$2" '
               [ (.check_runs // [])[]
                 | select(.check_suite.id == $suite)
-                | select(.name == "unit" or .name == "browser" or .name == "container (linux/amd64)" or .name == "container (linux/arm64)")
+                | select(.name == "static" or .name == "unit (0/3)" or .name == "unit (1/3)" or .name == "unit (2/3)" or .name == "browser" or .name == "container (linux/amd64)" or .name == "container (linux/arm64)")
               ] as $entries
               | [ $entries[] | select(.status == "completed" and .conclusion == "success") | .name ] | unique as $success
-              | if ($success | length) == 4 then "success"
+              | if ($success | length) == 7 then "success"
                 elif ([ $entries[] | select(.status != "completed") ] | length) != 0 then "pending"
                 elif ([ $entries[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out" or .conclusion == "action_required" or .conclusion == "startup_failure") ] | length) != 0 then "failed"
                 else "incomplete" end'
@@ -1674,12 +1717,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish-testing:
-    needs: [unit, browser, container]
+    needs: [static, unit, browser, container]
     # A moving development alias, not a release: every push that changes a
-    # shipped artifact republishes one tag after the same unit, browser and
-    # native container gates as main. It waits for those jobs directly because
-    # a testing push has no promotion proof to wait for. No version is cut and
-    # no release is created.
+    # shipped artifact republishes one tag after the same static, unit, browser
+    # and native container gates as main. It waits for those jobs directly
+    # because a testing push has no promotion proof to wait for. No version is
+    # cut and no release is created.
     if: github.event_name == 'push' && github.repository == 'LLM-4-People/millivolt' && github.ref == 'refs/heads/testing'
     runs-on: ubuntu-24.04
     timeout-minutes: 20

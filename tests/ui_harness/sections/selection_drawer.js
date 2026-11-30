@@ -131,14 +131,11 @@ module.exports = async function selectionDrawer(H) {
     w.closeDrawer();
   }
 
-  // ---- test 7f: the attempt-detail drawer mode ----
-  // Clicking an absorbed attempt (a drawer attempt link or a log retry-sub
-  // row) must open THAT attempt in the drawer, not the final record: the
-  // attempt view carries only the retained per-attempt truth (Go's
-  // RetryAttempt parity) plus parent context - never the record-level
-  // usage/cost/TTFT/preview sections that have no attempt twin. drawerId
-  // stays the parent record id throughout, so the row highlight and the
-  // debug download-status guard keep their record identity.
+  // ---- test 7f: absorbed attempts are inline disclosures ----
+  // Clicking an absorbed attempt (in the drawer or a log retry-sub row)
+  // expands THAT attempt in place. It never replaces the request drawer and
+  // never opens a second view: the full provider message and the per-attempt
+  // facts belong to the request already on screen.
   {
     const atts = [
       { status_code: 502, error_type: 'bad_gateway', error_code: 'overloaded',
@@ -157,64 +154,48 @@ module.exports = async function selectionDrawer(H) {
     w.openDrawer('att-open');
     const title = () => d.getElementById('drawer-title').textContent;
     const bodyText = () => d.getElementById('drawer-body').textContent;
-    // typeof guard: pre-fix trees have no drawerAttempt at all, and every row
-    // must stay a clean red, never an uncaught ReferenceError.
-    const attemptSel = () => w.eval('typeof drawerAttempt === "undefined" ? "absent" : drawerAttempt');
-    const links = () => [...d.querySelectorAll('.attempt-link[data-open-req]')];
+    const links = () => [...d.querySelectorAll('.attempt-link[data-attempt-toggle]')];
     const back = () => d.getElementById('drawer-back');
-    check('the drawer attempt links carry their attempt index',
-      links().length === 2 && links()[0].dataset.attempt === '0' && links()[1].dataset.attempt === '1');
+    const attemptBody = link => d.getElementById(link.getAttribute('aria-controls'));
+    check('absorbed attempts are disclosures in the request, never a second drawer view',
+      links().length === 2 && !back() && !title().includes('attempt'));
+    check('every absorbed attempt shows its full provider message immediately',
+      links()[0].querySelector('.attempt-msg')?.textContent === 'upstream overloaded' &&
+      links()[1].querySelector('.attempt-msg')?.textContent === 'slow down' &&
+      links()[0].querySelector('.attempt-head')?.textContent.includes('bad_gateway') &&
+      links()[0].querySelector('.attempt-head')?.textContent.includes('code overloaded'));
+    check('the attempt disclosure starts collapsed',
+      links().every(l => l.getAttribute('aria-expanded') === 'false' &&
+        attemptBody(l)?.hidden === true));
     links()[0].click();
-    check('clicking an attempt link opens THAT attempt in the drawer',
-      d.getElementById('drawer').classList.contains('open') &&
-        title().includes('attempt 1 of 2') && title().includes('502') &&
-        title().includes('req_meta_1') && !!back());
-    check('the attempt view seats focus on its back affordance', d.activeElement === back());
-    const attRow = k => [...d.querySelectorAll('#drawer-body .detail-kv .k')]
-      .find(el => el.textContent === k)?.closest('.detail-kv');
-    check('the attempt view renders the retained attempt truth',
-      attRow('request')?.querySelector('.v')?.textContent === 'att-open' &&
-        attRow('attempt')?.querySelector('.v')?.textContent === '1 of 2' &&
-        attRow('status')?.querySelector('.v')?.textContent === '502' &&
-        !!attRow('when') &&
-        attRow('type')?.querySelector('.v')?.textContent === 'bad_gateway' &&
-        attRow('code')?.querySelector('.v')?.textContent === 'overloaded' &&
-        attRow('message')?.querySelector('.v')?.textContent === 'upstream overloaded' &&
-        attRow('retry-after')?.querySelector('.v')?.textContent === '1.26s' &&
-        attRow('request id')?.querySelector('.v')?.textContent === 'req_meta_1' &&
-        attRow('server')?.querySelector('.v')?.textContent === 'srv-a.example' &&
-        attRow('model (upstream)')?.querySelector('.v')?.textContent === 'm-upstream' &&
-        attRow('processing')?.querySelector('.v')?.textContent === '45 ms' &&
-        attRow('remaining')?.querySelector('.v')?.textContent === '12' &&
-        attRow('limit')?.querySelector('.v')?.textContent === '100');
-    check('the attempt view renders exactly its own sections',
-      JSON.stringify([...d.querySelectorAll('#drawer-body h4')].map(h => h.textContent)) ===
-        JSON.stringify(['Attempt', 'Provider', 'Rate limit', 'Response headers']));
-    check('the attempt response headers render sorted with the shared row pattern', (() => {
-      const sec = [...d.querySelectorAll('#drawer-body .detail-section')]
-        .find(s => s.querySelector('h4')?.textContent === 'Response headers');
-      return !!sec && [...sec.querySelectorAll('.detail-kv .k')].map(k => k.textContent).join() ===
-        'retry-after,x-request-id';
-    })());
-    check('the record-level sections and previews have no attempt twin and never render',
-      !bodyText().includes('PROMPT-PREVIEW-7F') && !bodyText().includes('RESPONSE-PREVIEW-7F') &&
-        !bodyText().includes('ttft') && !bodyText().includes('cost') &&
-        !bodyText().includes('Tokens'));
-    check('the attempt view carries no debug status slot for a stale download to paint',
-      !d.getElementById('drawer-debug-status'));
-    w.eval("debugDownloadStatus('att-open', 'stale download message')");
-    check('a download result cannot paint a stale status into the attempt view',
-      !bodyText().includes('stale download message') && attemptSel() === 0);
-    // Drivers are guarded so a pre-fix tree stays red row by row, never an
-    // uncaught TypeError; each row keeps its own red conjunct.
-    const backBtn = back();
-    if (backBtn) backBtn.click();
-    check('the back affordance returns to the request view with focus on the drawer\'s first control',
-      !!backBtn && !back() && !title().includes('attempt') && bodyText().includes('PROMPT-PREVIEW-7F') &&
-        // Focus lands on the first ENABLED control: the newer arrow disables on
-        // the newest row, so the older one is the first stop there.
-        d.activeElement === d.querySelector('#drawer .nav-btns button:not(:disabled)') &&
-        d.activeElement === d.getElementById('drawer-next'));
+    const attRow = (root, k) => [...root.querySelectorAll('.detail-kv')]
+      .find(el => el.querySelector('.k')?.textContent === k)?.closest('.detail-kv');
+    check('opening an attempt shows its retained facts inline',
+      links()[0].getAttribute('aria-expanded') === 'true' &&
+      attemptBody(links()[0])?.hidden === false &&
+      attRow(attemptBody(links()[0]), 'status')?.querySelector('.v')?.textContent === '502' &&
+      attRow(attemptBody(links()[0]), 'type')?.querySelector('.v')?.textContent === 'bad_gateway' &&
+      attRow(attemptBody(links()[0]), 'code')?.querySelector('.v')?.textContent === 'overloaded' &&
+      attRow(attemptBody(links()[0]), 'retry-after')?.querySelector('.v')?.textContent === '1.26s' &&
+      attRow(attemptBody(links()[0]), 'provider request id')?.querySelector('.v')?.textContent === 'req_meta_1' &&
+      attRow(attemptBody(links()[0]), 'server')?.querySelector('.v')?.textContent === 'srv-a.example' &&
+      attRow(attemptBody(links()[0]), 'model (upstream)')?.querySelector('.v')?.textContent === 'm-upstream' &&
+      attRow(attemptBody(links()[0]), 'processing')?.querySelector('.v')?.textContent === '45 ms' &&
+      attRow(attemptBody(links()[0]), 'rate remaining')?.querySelector('.v')?.textContent === '12' &&
+      attRow(attemptBody(links()[0]), 'rate limit')?.querySelector('.v')?.textContent === '100');
+    check('the attempt body carries its own sorted response headers',
+      (() => {
+        const root = attemptBody(links()[0]);
+        const keys = [...root.querySelectorAll('.detail-kv .k')].map(k => k.textContent);
+        return keys.includes('retry-after') && keys.includes('x-request-id') &&
+          keys.indexOf('retry-after') < keys.indexOf('x-request-id');
+      })());
+    check('the request context and previews stay visible while an attempt is open',
+      bodyText().includes('PROMPT-PREVIEW-7F') && bodyText().includes('RESPONSE-PREVIEW-7F'));
+    links()[0].click();
+    check('closing the attempt restores the compact retry timeline',
+      links()[0].getAttribute('aria-expanded') === 'false' &&
+      attemptBody(links()[0])?.hidden === true);
     // The arrows disable at the ends of the visible window instead of dying
     // silently, and a scope change that hides the open record says so and
     // offers the way back.
@@ -241,48 +222,41 @@ module.exports = async function selectionDrawer(H) {
       w.closeDrawer();
     }
 
-    // The log retry-sub rows open the same attempt mode (their index rides
-    // data-attempt).
+    // The log retry-sub rows are inline disclosures too: clicking one expands
+    // its full message and attempt facts without opening the drawer.
     await clickWait('.retry-toggle[data-retry-for="att-open"]');
-    const sub = () => d.querySelector('tr.retry-sub[data-retry-of="att-open"][data-attempt="1"]');
-    check('the retry-sub rows carry their attempt index', !!sub() && !sub().hidden);
-    const subRow = sub();
-    check('a retry-sub row is announced as a pressable control naming its attempt, time, status and message',
+    const subRows = () => [...d.querySelectorAll('tr.retry-sub[data-retry-of="att-open"]')];
+    check('the retry-sub rows carry their own attempt key', subRows().length === 2 &&
+      subRows().every(row => row.dataset.attemptKey && !row.hidden));
+    const subRow = subRows()[1];
+    check('a retry-sub row is announced as a disclosure naming its attempt, time, status and message',
       !!subRow && subRow.getAttribute('role') === 'button' && subRow.tabIndex === 0 &&
-      /^open attempt 2 of rate_limit at \d[^ ]* [AP]M - /.test(subRow.getAttribute('aria-label') || ''));
+      subRow.getAttribute('aria-expanded') === 'false' &&
+      /^show attempt 2 details for rate_limit at \d[^ ]* [AP]M - /.test(subRow.getAttribute('aria-label') || ''));
     check('a retry sub-row spans the full request column count',
       !!subRow && [...subRow.cells].reduce((sum, cell) => sum + cell.colSpan, 0) === w.eval('REQ_COLS'));
-    if (subRow) subRow.click();
-    check('clicking a retry-sub row opens that attempt in the drawer',
-      title().includes('attempt 2 of 2') && title().includes('429') && attemptSel() === 1);
-    if (subRow) { subRow.setAttribute('data-attempt', 'not-a-number'); subRow.click(); }
-    check('a malformed attempt index fails closed to the request view',
-      attemptSel() === null && !title().includes('attempt') &&
-        bodyText().includes('PROMPT-PREVIEW-7F'));
-    // The empty-string spelling: Number('') coerces to 0, which opened
-    // attempt mode instead of failing closed - the index must pass the
-    // digit-spelling gate first.
-    if (subRow) { subRow.setAttribute('data-attempt', ''); subRow.click(); }
-    check('an empty-string attempt index fails closed to the request view',
-      attemptSel() === null && !title().includes('attempt') &&
-        bodyText().includes('PROMPT-PREVIEW-7F'));
-    // The remaining spellings the drawer's digit gate names: Number coerces
-    // '0x1' and ' 1 ' to 1, so each must fail closed through the same gate.
-    if (subRow) { subRow.setAttribute('data-attempt', '0x1'); subRow.click(); }
-    check('a 0x1 attempt index fails closed to the request view',
-      attemptSel() === null && !title().includes('attempt') &&
-        bodyText().includes('PROMPT-PREVIEW-7F'));
-    if (subRow) { subRow.setAttribute('data-attempt', ' 1 '); subRow.click(); }
-    check('a space-padded attempt index fails closed to the request view',
-      attemptSel() === null && !title().includes('attempt') &&
-        bodyText().includes('PROMPT-PREVIEW-7F'));
+    subRow.click();
+    check('clicking a retry-sub row expands it in place and leaves the drawer closed',
+      subRow.classList.contains('open') && subRow.getAttribute('aria-expanded') === 'true' &&
+      d.getElementById('drawer').hidden === true);
+    check('the expanded sub-row reveals the full message',
+      subRow.querySelector('.retry-sub-text')?.textContent === 'slow down');
+    subRows()[0].click();
+    check('a second sub-row opens with its provider facts and full message',
+      subRows()[0].classList.contains('open') &&
+      subRows()[0].querySelector('.retry-sub-text')?.textContent === 'upstream overloaded' &&
+      subRows()[0].querySelector('.retry-sub-extra')?.textContent.includes('req_meta_1') &&
+      subRows()[0].querySelector('.retry-sub-extra')?.textContent.includes('retry-after 1.26s'));
+    subRows()[0].click();
+    check('a second click closes the inline attempt',
+      !subRows()[0].classList.contains('open') &&
+      subRows()[0].getAttribute('aria-expanded') === 'false');
     d.querySelector('#tbl-requests tr.exp-row[data-id="att-open"]:not(.retry-sub)').click();
     check('clicking the parent row still opens the parent detail',
-      !back() && !title().includes('attempt') && bodyText().includes('PROMPT-PREVIEW-7F'));
-    // The selection must survive a wholesale record replacement through the
-    // full-resync render: the (id, index) key re-resolves from the fresh
-    // record - attempts are append-only, so the grown array must show in the
-    // title (a captured attempt object would still say 2).
+      d.getElementById('drawer').classList.contains('open') && !back() &&
+      !title().includes('attempt') && bodyText().includes('PROMPT-PREVIEW-7F'));
+    // An open attempt survives a wholesale record replacement: the state is
+    // keyed by (request id, attempt index), and attempts are append-only.
     links()[0].click();
     fire('snapshot', { feed_id: 'feedB', seq: 6, incremental: false,
       records: [mkRec('fresh1', 200, 1700000100000), mkRec('fresh2', 200, 1700000101000),
@@ -293,32 +267,25 @@ module.exports = async function selectionDrawer(H) {
             { status_code: 500, error_type: 'server_error', at: new Date(1700000105100).toISOString() }],
           prompt_preview: 'PROMPT-PREVIEW-7F', response_preview: 'RESPONSE-PREVIEW-7F' }],
       counters: { in_flight: 0, total_requests: 6, total_errors: 0 } });
-    check('the attempt selection re-resolves through a wholesale record replacement',
-      await settleUntil(() => title().includes('attempt 1 of 3') && title().includes('502') &&
-        bodyText().includes('req_meta_1') && attemptSel() === 0 &&
-        d.getElementById('drawer').classList.contains('open')));
-    w.eval('drawerAttempt = 99');
-    w.renderDrawer();
-    check('a dangling attempt key fails closed to the parent view',
-      !back() && !title().includes('attempt') && bodyText().includes('PROMPT-PREVIEW-7F') &&
-        attemptSel() === null);
-    links()[0].click();
-    check('back in attempt mode for the lifecycle rows', title().includes('attempt 1 of 3'));
+    check('an open attempt survives a wholesale record replacement',
+      await settleUntil(() => links().length === 3 &&
+        links()[0].getAttribute('aria-expanded') === 'true' &&
+        attemptBody(links()[0])?.hidden === false &&
+        bodyText().includes('req_meta_1') && !title().includes('attempt')));
     d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
-    check('Escape closes the drawer and clears the attempt mode',
-      d.getElementById('drawer').hidden && w.eval('drawerId') === null && attemptSel() === null);
-    await clickWait('.retry-toggle[data-retry-for="att-open"]');
-    const sub0 = d.querySelector('tr.retry-sub[data-retry-of="att-open"][data-attempt="0"]');
-    if (sub0) sub0.click();
-    check('a fresh open from a sub-row click lands in attempt mode',
-      d.getElementById('drawer').classList.contains('open') && title().includes('attempt 1 of 3'));
+    check('Escape closes the drawer and clears every inline attempt',
+      d.getElementById('drawer').hidden && w.eval('drawerId') === null &&
+      w.eval('detailAttemptOpen.size') === 0);
+    w.openDrawer('att-open');
+    links()[0].click();
     d.getElementById('drawer-next').click();
-    check('drawerNav clears the attempt mode',
-      !title().includes('attempt') && attemptSel() === null &&
-        bodyText().includes('sel-live') && bodyText().includes('999ms'));
+    check('drawer navigation starts the next request with its attempts collapsed',
+      !title().includes('attempt') && bodyText().includes('sel-live') &&
+      bodyText().includes('999ms') && !bodyText().includes('req_meta_1'));
     w.closeDrawer();
-    check('closing the drawer clears the attempt mode',
-      d.getElementById('drawer').hidden && w.eval('drawerId') === null && attemptSel() === null);
+    check('closing the drawer releases the inline attempt state',
+      d.getElementById('drawer').hidden && w.eval('drawerId') === null &&
+      w.eval('detailAttemptOpen.size') === 0);
   }
 
   // ---- test 7g: the attempt pill class unification ----
@@ -370,9 +337,9 @@ module.exports = async function selectionDrawer(H) {
     check('an in-band entry does not inflate the retry badge',
       !!toggle && toggle.textContent.includes('1') && !toggle.textContent.includes('2'));
     w.openDrawer('att-inband');
-    const links = [...d.querySelectorAll('.attempt-link[data-open-req]')];
-    check('the drawer retry list has one link at the original index',
-      links.length === 1 && links[0].dataset.attempt === '0');
+    const links = [...d.querySelectorAll('.attempt-link[data-attempt-toggle]')];
+    check('the drawer retry list has one disclosure at the original index',
+      links.length === 1 && links[0].dataset.attemptToggle === '0');
     const retrySection = [...d.querySelectorAll('#drawer-body .detail-section')]
       .find(s => s.querySelector('h4')?.textContent.startsWith('Retry attempts'));
     check('the drawer retry section lists only the real retry',
@@ -381,7 +348,7 @@ module.exports = async function selectionDrawer(H) {
     const toggleAgain = d.querySelector('#tbl-requests tr.exp-row[data-id="att-inband"]:not(.retry-sub) .retry-toggle');
     if (toggleAgain) toggleAgain.click();
     const subs = [...d.querySelectorAll('tr.retry-sub[data-retry-of="att-inband"]')];
-    check('the log expands one retry sub-row with its original attempt index',
-      subs.length === 1 && subs[0].dataset.attempt === '0' && subs[0].hidden === false);
+    check('the log expands one retry sub-row with its original attempt key',
+      subs.length === 1 && subs[0].dataset.attemptKey.endsWith(':0') && subs[0].hidden === false);
   }
 };

@@ -73,7 +73,7 @@ func recordingMCPDispatch(mu *sync.Mutex, records *[]dispatchRecord) http.Handle
 // request Host, and a cookie-only or credential-less request can never create
 // an internal call.
 func TestMCPHTTPEndpointAuthAndInProcessDispatch(t *testing.T) {
-	gate := newOperatorGate(mcpEndpointToken)
+	gate := newOperatorGate(mcpEndpointToken, nil)
 	var mu sync.Mutex
 	var records []dispatchRecord
 	endpoint := httptest.NewServer(newMCPHandler(gate, recordingMCPDispatch(&mu, &records), mcp.LimitsFromConfig(config.Default())))
@@ -196,7 +196,7 @@ func TestMCPHTTPEndpointAuthAndInProcessDispatch(t *testing.T) {
 // did not weaken the client: the in-process answer is a redirect, and it is
 // refused rather than replayed.
 func TestMCPHTTPEndpointRefusesRedirectsInProcess(t *testing.T) {
-	gate := newOperatorGate(mcpEndpointToken)
+	gate := newOperatorGate(mcpEndpointToken, nil)
 	redirect := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", "http://elsewhere.example/credential")
 		w.WriteHeader(http.StatusTemporaryRedirect)
@@ -220,7 +220,7 @@ func TestMCPHTTPEndpointRefusesRedirectsInProcess(t *testing.T) {
 // delete), so a method regression on the transport is caught locally instead
 // of only in the docs.
 func TestMCPHTTPEndpointWrongMethodIs405Post(t *testing.T) {
-	gate := newOperatorGate(mcpEndpointToken)
+	gate := newOperatorGate(mcpEndpointToken, nil)
 	// The dispatch never runs: both wrong methods are answered by the
 	// transport's method gate before any tool could execute.
 	endpoint := httptest.NewServer(newMCPHandler(gate, http.NotFoundHandler(), mcp.LimitsFromConfig(config.Default())))

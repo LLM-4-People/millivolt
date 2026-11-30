@@ -484,6 +484,21 @@ type Config struct {
 	MCPQueryTimeout    time.Duration `yaml:"mcp_query_timeout" json:"mcp_query_timeout"`
 	MCPTimeout         time.Duration `yaml:"mcp_timeout" json:"mcp_timeout"`
 
+	// ---- operator gate ----
+	// OperatorTrustedProxies lists the ingress hops whose appended
+	// X-Forwarded-For the operator gate's brute-force throttle may trust.
+	// Empty (default) trusts no hop: the throttle keys on the socket peer and
+	// never reads the header, so a directly exposed instance is secure without
+	// configuration. Each entry is an IP address or CIDR prefix (validated on
+	// load); a bare address becomes its host prefix (/32 or /128). With a
+	// trusted socket peer the gate merges every X-Forwarded-For line, walks
+	// right to left skipping trusted addresses, and keys on the first
+	// untrusted one; an unparseable element stops the walk and an all-trusted
+	// chain keys on the socket peer. Trust must match reality: a listed hop
+	// that forwards a client-supplied header without appending is spoofable.
+	// Hot-reloads.
+	OperatorTrustedProxies []string `yaml:"operator_trusted_proxies" json:"operator_trusted_proxies"`
+
 	// ---- HTTP server timeouts ----
 	// ReadHeaderTimeout guards against slowloris; IdleTimeout bounds keep-alive
 	// idle connections. There is deliberately no WriteTimeout: it would kill

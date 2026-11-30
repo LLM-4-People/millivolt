@@ -191,6 +191,13 @@
   /* Operator hold: parked, not in flight. Muted, no pulse. Click opens the hold editor. */
   .pill.paused { background: color-mix(in srgb, var(--warn) var(--pill-tint-strong), transparent); color: var(--warn); cursor: pointer; }
   .pill.throttled { background: color-mix(in srgb, var(--accent2) var(--pill-tint-strong), transparent); color: var(--accent2); cursor: pointer; }
+  /* The throttled family splits by cause: a proxy admission wait keeps the
+     violet throttle hue and the limits shortcut, while a retry wait speaks in
+     the upstream rate-limit orange and is informational. */
+  .pill.retry-wait {
+    background: color-mix(in srgb, var(--rl) var(--pill-tint-strong), transparent);
+    color: var(--rl); cursor: default;
+  }
   .pill.debug { background: color-mix(in srgb, var(--cyan) var(--pill-tint-strong), transparent); color: var(--cyan); cursor: pointer; }
   @keyframes livepulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
   @media (prefers-reduced-motion: reduce) { .pill.live { animation: none; } }
@@ -212,14 +219,26 @@
   tr.retry-sub:hover td .pill.err { color: var(--err-text); }
   .retry-tick { color: var(--warn); margin-right: 4px; }
   .retry-sub-label { font-size: 10.5px; }
-  .retry-sub-msg { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .retry-caret { display: inline-block; margin-left: 2px; color: var(--muted); }
+  /* A collapsed sub-row keeps the table dense with a two-line preview. The
+     row is a disclosure: opening it shows the full retained message and the
+     attempt's secondary facts in place, with no drawer navigation. */
+  .retry-sub-msg { font-size: 10.5px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+  .retry-sub-extra { display: none; margin-top: 3px; color: var(--muted); font-size: 10px; }
+  .retry-sub.open .retry-sub-extra { display: block; }
   /* A retry message is retained up to 512 characters. In the table's auto
      layout a nowrap colspan cell would make the whole table as wide as that
      message, then collapse it again when the sub-row closes. Cap the inner
      text below the narrowest learned table (the 14 header cells alone) so
      the sub-row ellipsizes inside the current width; the full message stays
      in the cell title and the request drawer. */
-  .retry-sub-text { display: inline-block; max-width: 72ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .retry-sub-text {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    max-width: 90ch; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .retry-sub.open .retry-sub-text {
+    display: block; -webkit-line-clamp: unset; max-height: 320px; overflow: auto;
+  }
 
   /* The terminal row closes the list: the log states its own end, or that the
      older page failed, instead of simply stopping. */

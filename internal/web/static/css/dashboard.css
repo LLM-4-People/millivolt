@@ -486,11 +486,13 @@
      track, and the composition rail carries the exact per-state split. The
      rail is absolute inside the tile's bottom padding, so it adds no height
      and the first payload cannot push the band. Segment colors reuse the log
-     status pills: accent sending, accent2 throttled, warn paused, muted
-     pending. */
+     status pills: accent sending, accent2 proxy queueing, rate-limit orange
+     upstream retry pacing, warn paused, muted pending. */
   .kpi .flight-sub { display: flex; justify-content: space-between; gap: 8px; }
   .kpi .flight-sub > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .kpi .flight-sub .q-throttled { color: var(--accent2); }
+  .kpi .flight-sub .flight-parked { white-space: nowrap; }
+  .kpi .flight-sub .q-queued { color: var(--accent2); }
+  .kpi .flight-sub .q-retrying { color: var(--rl); }
   .kpi .flight-sub .q-paused { color: var(--warn); }
   .kpi .flight-mix {
     position: absolute; left: 17px; right: 15px; bottom: 8px; height: 4px;
@@ -499,7 +501,8 @@
   }
   .kpi .flight-mix .fm-seg { display: block; min-width: 2px; }
   .kpi .flight-mix .fm-streaming { background: var(--accent); }
-  .kpi .flight-mix .fm-throttled { background: var(--accent2); }
+  .kpi .flight-mix .fm-queued { background: var(--accent2); }
+  .kpi .flight-mix .fm-retrying { background: var(--rl); }
   .kpi .flight-mix .fm-paused { background: var(--warn); }
   .kpi .flight-mix .fm-pending { background: var(--muted); }
 
