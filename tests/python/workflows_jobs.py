@@ -7,12 +7,14 @@ import re
 
 from .workflows_support import missing_commands, non_comment_lines, steps, trigger
 
-# Every full-gate job, in required's `needs` order. `unit` and `browser` run
-# the two halves of the old single `checks` job; both native container legs
-# stay separate named checks.
-GATE_JOB_NAMES = ("unit", "browser", "container")
+# Every full-gate job, in required's `needs` order. `static` owns the
+# single-run source/contract suites, the three `unit` matrix legs run disjoint
+# Go shards, `browser` runs the browser fixtures, and both native container
+# legs stay separate named checks.
+GATE_JOB_NAMES = ("static", "unit", "browser", "container")
+UNIT_CHECK_NAMES = tuple(f"unit ({index}/3)" for index in range(3))
 CONTAINER_PLATFORMS = ("linux/amd64", "linux/arm64")
-GATE_CHECK_NAMES = ("unit", "browser") + tuple(
+GATE_CHECK_NAMES = ("static",) + UNIT_CHECK_NAMES + ("browser",) + tuple(
     f"container ({platform})" for platform in CONTAINER_PLATFORMS)
 
 
@@ -128,10 +130,13 @@ def container_matrix_mutation(job: dict, platform: str, field: str | None = None
 BROWSER_STEP = "Check isolated browser fixtures"
 MCP_GATE_ENV = "MILLIVOLT_MCP_INTEGRATION"
 GATE_STEP_COMMANDS = (
-    ("unit", "Check source and unit tests", ("bash scripts/check.sh",)),
+    ("static", "Check static source and contract suites", ("bash scripts/check.sh static",)),
+    ("unit", "Run Go test shard", ("bash scripts/check.sh shard ${{ matrix.shard }}",)),
     ("browser", BROWSER_STEP, (
         'bash scripts/check.sh browser --target "http://${DEV_HOST}:${DEV_PORT}"',
-        "bash scripts/check.sh go test -count=1 ./internal/mcp/...",
+        "bash scripts/check.sh go test -count=1 -run "
+        "'^(TestLiveDevInstanceExercisesEveryTool|TestLiveHTTPEndpointServesTheSameTools)$' "
+        "./internal/mcp/...",
     )),
 )
 CONTAINER_CHECK_COMMAND = 'bash scripts/check.sh container --image "$IMAGE_ID"'
@@ -193,15 +198,16 @@ def check_job_graph(checks: dict, errors: list[str]) -> None:
     on = trigger(checks) or {}
     jobs = checks.get("jobs") or {}
     if set(jobs) != {
-            "unit", "browser", "container", "escalation-proof",
+            "static", "unit", "browser", "container", "escalation-proof",
             "required", "publish", "publish-testing"}:
-        errors.append("check.yml: job graph must be exactly unit, browser, container, "
+        errors.append("check.yml: job graph must be exactly static, unit, browser, container, "
                       "escalation-proof, required, publish and publish-testing")
     required_job = jobs.get("required") or {}
     if required_job.get("name") != "required":
         errors.append("check.yml: branch-protection gate must be named required")
-    if required_job.get("needs") != ["unit", "browser", "container", "escalation-proof"]:
-        errors.append("check.yml: required gate must wait for unit, browser, container "
+    if required_job.get("needs") != ["static", "unit", "browser", "container",
+                                     "escalation-proof"]:
+        errors.append("check.yml: required gate must wait for static, unit, browser, container "
                       "and escalation-proof")
     required_if = " ".join(str(required_job.get("if", "")).split())
     if required_if != REQUIRED_JOB_IF:
@@ -227,7 +233,7 @@ def check_job_graph(checks: dict, errors: list[str]) -> None:
         errors.append("check.yml: required gate permissions must be exactly contents: read, "
                       "checks: read and actions: read")
 
-    # The three full-gate jobs run the same event set and must never inherit a
+    # The four full-gate jobs run the same event set and must never inherit a
     # skip from another job. Only the deliberate main-promotion reuse path may
     # skip them, and required's predicate proves they are skipped together.
     for job_name in GATE_JOB_NAMES:
@@ -260,16 +266,22 @@ def check_job_graph(checks: dict, errors: list[str]) -> None:
         errors.append("check.yml: container job name must be exactly container (${{ matrix.platform }})")
 
     # The browser job owns the Playwright download and starts no Node tooling;
-    # the unit job owns Node and never downloads a browser. A swap would either
-    # waste a download or hide a missing dependency behind a shared install.
+    # the static job owns Node and never downloads a browser. The unit matrix
+    # legs need Python for the sharder but run no Node tooling. A swap would
+    # either waste a download or hide a missing dependency behind a shared
+    # install.
+    static_steps = steps(jobs.get("static") or {})
     unit_steps = steps(jobs.get("unit") or {})
     browser_steps = steps(jobs.get("browser") or {})
+    static_text = "\n".join(str(step.get("run", "")) for step in static_steps)
     unit_text = "\n".join(str(step.get("run", "")) for step in unit_steps)
     browser_text = "\n".join(str(step.get("run", "")) for step in browser_steps)
-    if "npm ci" not in unit_text:
-        errors.append("check.yml: unit must install the Node development dependencies")
-    if "playwright install" in unit_text:
-        errors.append("check.yml: unit must not download a Playwright browser")
+    if "npm ci" not in static_text:
+        errors.append("check.yml: static must install the Node development dependencies")
+    if "playwright install" in static_text:
+        errors.append("check.yml: static must not download a Playwright browser")
+    if "npm" in unit_text:
+        errors.append("check.yml: unit must not run npm; its legs run Go shards")
     if "playwright install --with-deps chromium" not in browser_text:
         errors.append("check.yml: browser must install Playwright Chromium")
     if "npm" in browser_text:
@@ -277,12 +289,18 @@ def check_job_graph(checks: dict, errors: list[str]) -> None:
     if any(str(step.get("uses", "")).startswith("actions/setup-node@")
            for step in browser_steps):
         errors.append("check.yml: browser must not set up Node")
+    if any(str(step.get("uses", "")).startswith("actions/setup-node@")
+           for step in unit_steps):
+        errors.append("check.yml: unit must not set up Node; it runs no npm tooling")
     if not any(str(step.get("uses", "")).startswith("actions/setup-node@")
-               for step in unit_steps):
-        errors.append("check.yml: unit must set up Node for npm test")
+               for step in static_steps):
+        errors.append("check.yml: static must set up Node for npm test")
+    if not any(str(step.get("uses", "")).startswith("actions/setup-python@")
+               for step in static_steps):
+        errors.append("check.yml: static must set up Python for the Python suites")
     if not any(str(step.get("uses", "")).startswith("actions/setup-python@")
                for step in unit_steps):
-        errors.append("check.yml: unit must set up Python for the Python suites")
+        errors.append("check.yml: unit must set up Python for the sharder")
     if not any(str(step.get("uses", "")).startswith("actions/setup-python@")
                for step in browser_steps):
         errors.append("check.yml: browser must set up Python for Playwright")
@@ -320,11 +338,11 @@ def check_job_graph(checks: dict, errors: list[str]) -> None:
         ("moving the core suite into the browser job",
          lambda workflow: named_step_in(workflow, "browser", "Check isolated browser fixtures")
          .update({"run": "bash scripts/check.sh"})),
-        ("masking the core gate with || true",
-         lambda workflow: named_step_in(workflow, "unit", "Check source and unit tests")
-         .update({"run": "bash scripts/check.sh || true"})),
-        ("letting the core gate continue on error",
-         lambda workflow: named_step_in(workflow, "unit", "Check source and unit tests")
+        ("masking the Go shard gate with || true",
+         lambda workflow: named_step_in(workflow, "unit", "Run Go test shard")
+         .update({"run": "bash scripts/check.sh shard ${{ matrix.shard }} || true"})),
+        ("letting the Go shard gate continue on error",
+         lambda workflow: named_step_in(workflow, "unit", "Run Go test shard")
          .update({"continue-on-error": True})),
         ("dropping the live MCP command",
          lambda workflow: named_step_in(workflow, "browser", "Check isolated browser fixtures")
@@ -420,7 +438,7 @@ def promotion_suite_errors(run: str) -> list[str]:
 def check_promotion(checks: dict, errors: list[str]) -> None:
     jobs = checks.get("jobs") or {}
     required_job = jobs.get("required") or {}
-    identity = next((step for step in steps(jobs.get("unit") or {})
+    identity = next((step for step in steps(jobs.get("static") or {})
                      if step.get("name") == "Validate clean source identity"), {})
     if "git rev-parse HEAD" not in str(identity.get("run", "")):
         errors.append("check.yml: tag identity must use the checked-out commit")

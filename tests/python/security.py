@@ -124,11 +124,11 @@ class WorkflowWiringTests(unittest.TestCase):
         return "\n".join(step.get("run", "") for step in self.workflow["jobs"][job]["steps"])
 
     def test_the_gate_runs_where_a_release_can_start(self):
-        self.assertIn("scripts/security_gate.py", self.job_commands("unit"))
+        self.assertIn("scripts/security_gate.py", self.job_commands("static"))
         self.assertIn("scripts/security_gate.py", self.job_commands("publish"))
 
     def test_the_gate_only_reads_the_security_state(self):
-        for job in ("unit", "publish"):
+        for job in ("static", "publish"):
             self.assertEqual("read", self.workflow["jobs"][job]["permissions"]["security-events"])
 
     def test_the_publish_gate_is_skipped_only_when_no_release_is_due(self):

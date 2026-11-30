@@ -75,14 +75,16 @@ An ordinary promotion pull request to `main` runs only `check.yml`'s lightweight
 `required` promotion gate. It verifies the head is the current `testing` tip,
 `main` is already merged back into `testing`, and the full gate already
 succeeded for that commit: the canonical `check.yml` push run's own check
-suite, with `unit`, `browser` and both native container legs.
+suite, with `static`, the three `unit` shards, `browser` and both native
+container legs.
 
 A final docs-only commit after the closest gated `testing` commit reuses that
 gate when every path since it is docs/site-only. Every non-Dependabot promotion
 also starts [`escalation.yml`](.github/workflows/escalation.yml) on its head and
-must carry a successful `race` job for that exact commit. The proof waits under
-a bounded budget and fails closed. The fallback selects the closest gated
-testing commit from canonical `testing` push runs, with no commit-count bound.
+must carry successful `race` legs and a successful `flake` job for that exact
+commit. The proof waits under a bounded budget and fails closed. The fallback
+selects the closest gated testing commit from canonical `testing` push runs,
+with no commit-count bound.
 
 For a head that changes any non-docs path, including tests, workflows and site
 tooling, let the `testing` `check.yml` push gate finish before opening or
@@ -382,7 +384,8 @@ Never push `main` directly: open a promotion pull request and merge it with a
 merge commit. Do not push `testing` until the exact commit you will push has
 passed the same CI gate jobs. A request to push is not a waiver.
 Package-scoped `go test` and `npm test` during development are not sufficient.
-CI's source-and-unit step is the default core suite:
+CI's gate runs the static suite and the Go shard matrix as separate jobs; both
+are the same entry points as the local default core suite:
 
 ```sh
 scripts/check.sh
@@ -390,7 +393,7 @@ scripts/check.sh
 
 A run may not start while a code-scanning finding is unresolved.
 `scripts/security_gate.py` reads `code-scanning/alerts?state=open` from the
-repository API in the `unit` job and again in `publish` before the version tag
+repository API in the `static` job and again in `publish` before the version tag
 is created. Fix the finding, or record a dismissal with a reason that explains
 why the code is correct; a dismissed alert is not open, and the security page
 keeps that reason beside the location. An API the gate cannot read fails
@@ -714,8 +717,8 @@ event carries the exact merge commit; a delivered `main` push is an idempotent
 fallback, so a dropped push event cannot leave the release untagged. A
 Dependabot security PR targets `main` and runs the full gate itself rather than
 reusing a `testing` result. The release `publish` job waits for `required`.
-The `publish-testing` job waits for `unit`, `browser` and `container` instead,
-because a testing push has no promotion proof to wait for:
+The `publish-testing` job waits for `static`, `unit`, `browser` and `container`
+instead, because a testing push has no promotion proof to wait for:
 
 1. A promotion PR that changes a shipped artifact owns the version bump.
    `required` compares VERSION against every existing `v*` tag with SemVer
