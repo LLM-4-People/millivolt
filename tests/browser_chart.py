@@ -767,12 +767,22 @@ async def focus_checks(page, results):
         const box = document.getElementById('tbl-requests');
         const frames = () => new Promise(r =>
             requestAnimationFrame(() => requestAnimationFrame(r)));
+        // The page keeps a client scope in its hash and a dashboard tick can
+        // replace the table between the injected render and the focus query.
+        // Stop the tick for the probe; the finally restores its schedule.
+        clearInterval(_dashTickTimer);
+        _dashTickTimer = null;
         const baseStart = new Date(2026, 0, 2, 12, 0, 0);
+        // The page may be scoped by its hash; a fixture row outside that scope
+        // would be dropped by the incremental window and force a full rebuild,
+        // which is not the row-preservation path under test.
+        const scope = explorerFilters().find(f => f.dim === 'client');
+        const client = scope ? scope.id : 'c';
         const recs = Array.from({length: 60}, (_, i) => ({
             id: 'keep-' + i,
             start: new Date(baseStart.getTime() - i * 60000).toISOString(),
             end: new Date(baseStart.getTime() - i * 60000 + 500).toISOString(),
-            provider: 'p', model: 'm', client: 'c', stream: true,
+            provider: 'p', model: 'm', client, stream: true,
             status_code: 200, ttft_ms: 100, duration_ms: 500,
             usage: {input_tokens: 10, output_tokens: 5, total_tokens: 15},
             retries: 0, attempts: [],
@@ -809,6 +819,7 @@ async def focus_checks(page, results):
         } finally {
             renderRequests(derive(lastData).scopedRecs);
             await frames();
+            armDashboardTicks();
         }
     }""")
     require(focus_scroll['before']['focused'], focus_scroll)
