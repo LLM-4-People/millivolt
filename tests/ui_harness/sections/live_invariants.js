@@ -252,6 +252,16 @@ module.exports = async function liveInvariants(H) {
       await settleUntil(() => flightSegs().join(',') === 'fm-retrying'));
     check('the In-flight rail label names the retry wait',
       flightTitle() === '1 retrying');
+    check('the In-flight summary names the retry wait instead of calling it queued',
+      await settleUntil(() => flightSub() === '1 retrying'));
+
+    fire('update', { record: { ...mkRec('flightq1', 0, 1700000600000), paused: true, attempts: [] }, in_flight: 1 });
+    check('an operator hold is a distinct segment from the proxy queue',
+      await settleUntil(() => flightSegs().join(',') === 'fm-paused'));
+    check('the In-flight rail label names the operator hold',
+      flightTitle() === '1 paused');
+    check('the In-flight summary names the operator hold instead of calling it queued',
+      await settleUntil(() => flightSub() === '1 paused'));
 
     fire('update', { record: { ...mkRec('flightq1', 0, 1700000600000), throttled: false, attempts: [] }, in_flight: 1 });
     check('the queued segment clears when the request starts sending',

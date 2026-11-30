@@ -838,16 +838,19 @@ Chart preset, timeframe, percentile and series visibility persist in browser sto
 These saved views are local browser state, not shared server settings.
 
 The In-flight tile separates work that is sending from work the scheduler is
-parking. Its summary names the two totals that fit the narrowest tile - active
-and queued - and the composition rail under the value splits every live state
-(sending, pending, operator-paused, proxy-queued, retrying) by color; hovering
-the rail, or focusing it with assistive technology, reads the exact per-state
-counts.
+parking. Its summary names the active total and the largest parked cause, and
+when nothing is active it names the two largest parked causes, each in its own
+color, so the narrowest tile never calls a paused or retrying request queued.
+The composition rail under the value splits every live state (sending, pending,
+operator-paused, proxy-queued, retrying) by color. Hovering the rail, or
+focusing it with assistive technology, reads the exact per-state counts,
+including a parked state the summary had no room to name.
 
 A queued request is one the proxy has not sent upstream yet. The live pill
 splits that family by cause: `queued` means the proxy's own admission or
-protection gate is parking it (per-key concurrency, a provider cap, an operator
-hold or an error-storm gate), while `retrying` means the retry send gate is
+protection gate is parking it (per-key concurrency, a provider cap or an
+error-storm gate), `paused` is an operator hold, and `retrying` means the retry
+send gate is
 waiting on an upstream 429/5xx pacing window or the shared probe turn such a
 failure armed. The status selector still treats both as `throttled`, and the
 admission queue and retry gate remain distinct scheduler populations.
@@ -933,6 +936,7 @@ rate-limit card instead of the error alert; a rate limit carried by a non-429
 status is a final failure and renders the alert like any other. The card names
 the provider's retry hint, the request's own queue wait and its retry count; a
 scheduler wait is not presented as an upstream rate limit.
+
 An in-band upstream response that arrived after a committed success is disclosed
 in Diagnostics rather than counted as a retry. Live pause and wait state appear
 as explicit rows while a request is in flight, split into operator pause, proxy

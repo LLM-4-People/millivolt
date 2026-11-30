@@ -229,11 +229,15 @@ async def log_checks(page, results):
             const tile = [...host.querySelectorAll('.kpi')]
                 .find(k => (k.querySelector('h2') || {}).textContent === 'In-flight');
             const sub = tile.querySelector('.flight-sub');
-            const spans = [...sub.querySelectorAll('span')].filter(s => s.textContent);
+            const left = sub.querySelector('.flight-active');
+            const parked = sub.querySelector('.flight-parked');
+            const parts = [...sub.querySelectorAll('.flight-parked > span')];
             const rail = tile.querySelector('.flight-mix');
             return {
-                texts: spans.map(s => s.textContent),
-                clipped: spans.filter(s => s.scrollWidth > s.clientWidth + 1)
+                left: left ? left.textContent : '',
+                texts: parts.map(s => s.textContent),
+                parked: parked ? parked.textContent : '',
+                clipped: [left, parked].filter(s => s && s.scrollWidth > s.clientWidth + 1)
                     .map(s => s.textContent),
                 segments: [...rail.querySelectorAll('.fm-seg')].map(e => e.className),
                 title: rail.getAttribute('title'),
@@ -246,7 +250,9 @@ async def log_checks(page, results):
             _kpiHtmlKey = savedKey;
         }
     }""")
-    require(flight_mix['texts'] == ['2 active', '3 queued'], flight_mix)
+    require(flight_mix['left'] == '2 active', flight_mix)
+    require(flight_mix['texts'] == ['1 paused'], flight_mix)
+    require(flight_mix['parked'] == '1 paused', flight_mix)
     require(not flight_mix['clipped'], flight_mix)
     require(flight_mix['segments'] == ['fm-seg fm-streaming', 'fm-seg fm-paused',
                                        'fm-seg fm-queued', 'fm-seg fm-retrying'], flight_mix)

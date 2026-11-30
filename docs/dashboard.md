@@ -75,10 +75,13 @@ reads the window and `stale, retrying`, so old buckets are never presented as
 a current reading. Either way the next successful request clears it.
 
 The **In-flight** KPI tile separates sending work from parked work. Its
-summary names two totals that fit the narrowest tile - active and queued - and
-the composition rail under the value splits every live state by color:
-sending, pending, operator-paused, proxy-queued and retrying. Hover the rail, or
-focus it with assistive technology, for the exact per-state counts.
+summary names the active total and the largest parked cause, and when nothing
+is active it names the two largest parked causes, each in its own color, so the
+narrowest tile never calls a paused or retrying request queued. The composition
+rail under the value splits every live state by color: sending, pending,
+operator-paused, proxy-queued and retrying. Hover the rail, or focus it with
+assistive technology, for the exact per-state counts, including a parked state
+the summary had no room to name.
 
 The parked family is split by cause. `queued` is the proxy's own admission or
 protection gate: per-key concurrency, provider caps, pacing or an error-storm

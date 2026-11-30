@@ -346,7 +346,8 @@ function parkedCounts() {
 // owner with the same word twice rather than through a second formatter. This
 // is what stops the same population printing "1K in flight" on a rule's budget
 // line and "1000 in flight" in the live column beside it: both read fmt now.
-const OC_POPULATIONS = { inFlight: 'in flight', queued: 'queued', gated: 'gated' };
+const OC_POPULATIONS = { inFlight: 'in flight', queued: 'queued', retrying: 'retrying',
+  paused: 'paused', gated: 'gated' };
 // ocPopulation states a count with its word: "3 in flight", "1K queued".
 const ocPopulation = (n, word) => countPhrase(n, word, word);
 // ocPopulationLead states it word-first, the order a status line uses: "queued 3".
