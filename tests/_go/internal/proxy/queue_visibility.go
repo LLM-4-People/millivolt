@@ -20,11 +20,15 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
-// queueEdgeSpy records which request models published a live queued edge.
+// queueEdgeSpy records which request models published a live queued edge and
+// whether it was an admission wait or a retry wait. The two are different facts
+// for the operator: admission is the proxy's own limit, retry is an upstream
+// 429/5xx pacing window.
 type queueEdgeSpy struct {
 	metrics.Noop
 	mu        sync.Mutex
-	throttled map[string]bool
+	admission map[string]bool
+	retry     map[string]bool
 }
 
 func (s *queueEdgeSpy) PublishLive(_ string, r *metrics.Record) {
@@ -32,17 +36,28 @@ func (s *queueEdgeSpy) PublishLive(_ string, r *metrics.Record) {
 		return
 	}
 	s.mu.Lock()
-	if s.throttled == nil {
-		s.throttled = make(map[string]bool)
+	if s.admission == nil {
+		s.admission = make(map[string]bool)
+		s.retry = make(map[string]bool)
 	}
-	s.throttled[r.Model] = true
+	if r.RetryWait {
+		s.retry[r.Model] = true
+	} else {
+		s.admission[r.Model] = true
+	}
 	s.mu.Unlock()
 }
 
-func (s *queueEdgeSpy) saw(model string) bool {
+func (s *queueEdgeSpy) sawAdmission(model string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.throttled[model]
+	return s.admission[model]
+}
+
+func (s *queueEdgeSpy) sawRetry(model string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retry[model]
 }
 
 func TestPacingWindowPublishesQueuedSiblings(t *testing.T) {
@@ -60,7 +75,9 @@ func TestPacingWindowPublishesQueuedSiblings(t *testing.T) {
 	defer upstream.Close()
 
 	spy := &queueEdgeSpy{}
-	p := New(config.Default(), spy)
+	cfg := config.Default()
+	cfg.MaxConcurrent = 1 // force the sibling into the admission queue first
+	p := New(cfg, spy)
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -87,27 +104,30 @@ func TestPacingWindowPublishesQueuedSiblings(t *testing.T) {
 		done <- resp.StatusCode
 	}
 
-	waitSaw := func(model, what string) {
+	waitSaw := func(seen func(string) bool, model, what string) {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
-			if spy.saw(model) {
+			if seen(model) {
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		t.Fatalf("no live queued edge for %s (%s)", model, what)
+		t.Fatalf("no live %s edge for %s", what, model)
 	}
 
 	owner := make(chan int, 1)
 	go send("owner", owner)
-	// The owner parks on its own Retry-After window: that edge proves the
+	// The owner parks on its own Retry-After window: a retry edge proves the
 	// pacing window is armed before the sibling starts.
-	waitSaw("owner", "retrying owner waiting out its 429 window")
+	waitSaw(spy.sawRetry, "owner", "retry wait")
 
 	sibling := make(chan int, 1)
 	go send("sibling", sibling)
-	waitSaw("sibling", "request queued behind the same 429 window")
+	// The sibling first waits for the proxy's own admission slot, which must
+	// never be labeled as a retry wait, then may join the same 429 pacing
+	// window after admission.
+	waitSaw(spy.sawAdmission, "sibling", "admission wait")
 
 	for name, ch := range map[string]chan int{"owner": owner, "sibling": sibling} {
 		select {

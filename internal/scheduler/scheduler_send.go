@@ -110,7 +110,7 @@ func (g *group) parkSendLocked(parked bool) bool {
 // receives on a retried stream. Called outside every scheduler lock.
 func announceSendWait(hooks WaiterHooks) {
 	if hooks.OnThrottle != nil {
-		hooks.OnThrottle()
+		hooks.OnThrottle(true)
 	}
 }
 

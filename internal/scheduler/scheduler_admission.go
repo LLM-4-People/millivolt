@@ -110,9 +110,11 @@ type waiter struct {
 // headers; it never fires for a fast Acquire or an already-full queue.
 // OnHold/OnUnhold are lifecycle-only: non-blocking, no I/O or scheduler re-entry.
 // OnThrottle / OnUnthrottle bookend every queued wait - admission queue or send
-// gate - so a parked request never reads as actively sending. They are
-// lifecycle-only too: non-blocking, no I/O or scheduler re-entry. Release owns
-// usage.
+// gate - so a parked request never reads as actively sending. The OnThrottle
+// argument is true only for the send gate: that wait is retry pacing after an
+// upstream 429/5xx (or the shared probe turn), never the proxy's own admission
+// limits. They are lifecycle-only too: non-blocking, no I/O or scheduler
+// re-entry. Release owns usage.
 type WaiterHooks struct {
 	Client       string
 	Provider     string
@@ -123,7 +125,7 @@ type WaiterHooks struct {
 	OnWait       func()
 	OnHold       func()
 	OnUnhold     func()
-	OnThrottle   func()
+	OnThrottle   func(retryWait bool)
 	OnUnthrottle func()
 }
 
@@ -254,7 +256,7 @@ func (g *group) acquire(ctx context.Context, opts Options, hooks WaiterHooks) (R
 		}
 	}()
 	if hooks.OnThrottle != nil {
-		hooks.OnThrottle()
+		hooks.OnThrottle(false)
 	}
 	// Re-check after OnWait: a stale enqueue-time snapshot can fire OnHold
 	// after the operator already lifted the hold during the SSE write.

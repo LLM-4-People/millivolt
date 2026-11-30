@@ -539,8 +539,13 @@ func TestWaitSendParkPublishesQueuedEdge(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.WaitSend(ctx, "k", WaiterHooks{
-			OnWait:       func() { waits.Add(1) },
-			OnThrottle:   func() { queued.Add(1) },
+			OnWait: func() { waits.Add(1) },
+			OnThrottle: func(retryWait bool) {
+				if !retryWait {
+					t.Errorf("send-gate OnThrottle reported an admission wait")
+				}
+				queued.Add(1)
+			},
 			OnUnthrottle: func() { unqueued.Add(1) },
 		}, false, false)
 		done <- err
@@ -584,7 +589,12 @@ func TestAcquireQueuePublishesQueuedEdge(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		second, err := s.AcquireWith(ctx, "k", 1, WaiterHooks{
-			OnThrottle:   func() { queued <- struct{}{} },
+			OnThrottle: func(retryWait bool) {
+				if retryWait {
+					t.Errorf("admission OnThrottle reported a retry wait")
+				}
+				queued <- struct{}{}
+			},
 			OnUnthrottle: func() { unqueued <- struct{}{} },
 		})
 		if err == nil {

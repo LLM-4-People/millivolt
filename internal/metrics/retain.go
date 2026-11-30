@@ -31,8 +31,11 @@ const (
 	// RetainedErrorMsgMax bounds a stored provider error message. It is
 	// exported because the SSE analyzer pins the same bound while a stream is
 	// running; an operator must be able to read a quota or tier explanation
-	// rather than a preview-sized stub.
-	RetainedErrorMsgMax          = 512
+	// rather than a preview-sized stub. Provider errors routinely explain a
+	// fallback or quota in more than a kilobyte, so the bound is deliberately
+	// four times the shared provider-text bound while staying far below the
+	// 64 KiB body peek.
+	RetainedErrorMsgMax          = 4096
 	retainedRecordRequestMetaMax = 512
 	// retainedRecordConversationMax is the proxy's 512-byte declared-session
 	// bound plus the two-byte s:/k: namespace prefix.

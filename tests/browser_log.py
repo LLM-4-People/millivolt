@@ -220,9 +220,10 @@ async def log_checks(page, results):
             { id: 'kpi-flight-2', live: true, stream: true },
             { id: 'kpi-flight-3', live: true, stream: true, paused: true },
             { id: 'kpi-flight-4', live: true, throttled: true },
+            { id: 'kpi-flight-5', live: true, throttled: true, retry_wait: true },
         ];
         try {
-            host.innerHTML = derive({ records: live, counters: { in_flight: 4 },
+            host.innerHTML = derive({ records: live, counters: { in_flight: 5 },
                 _rev: 424242 }).kpiHtml;
             await frames();
             const tile = [...host.querySelectorAll('.kpi')]
@@ -245,10 +246,11 @@ async def log_checks(page, results):
             _kpiHtmlKey = savedKey;
         }
     }""")
-    require(flight_mix['texts'] == ['2 active', '2 queued'], flight_mix)
+    require(flight_mix['texts'] == ['2 active', '3 queued'], flight_mix)
     require(not flight_mix['clipped'], flight_mix)
     require(flight_mix['segments'] == ['fm-seg fm-streaming', 'fm-seg fm-paused',
-                                       'fm-seg fm-throttled'], flight_mix)
-    require(flight_mix['title'] == '2 streaming · 1 paused · 1 throttled', flight_mix)
+                                       'fm-seg fm-queued', 'fm-seg fm-retrying'], flight_mix)
+    require(flight_mix['title'] == '2 streaming · 1 paused · 1 queued · 1 retrying',
+            flight_mix)
     require(abs(flight_mix['railWidth'] - flight_mix['subWidth']) <= 1, flight_mix)
     results.append({'flight_mix': flight_mix})

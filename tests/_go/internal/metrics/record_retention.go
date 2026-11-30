@@ -19,7 +19,7 @@ const (
 	retentionContractPathMax          = 1024
 	retentionContractMethodMax        = 32
 	retentionContractProviderTextMax  = 512
-	retentionContractErrorMsgMax      = 512
+	retentionContractErrorMsgMax      = 4096
 	retentionContractRequestMetaMax   = 512
 	retentionContractConversationMax  = 514
 	retentionContractClientMax        = 256

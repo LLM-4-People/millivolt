@@ -73,9 +73,13 @@ module.exports = async function drawerRedesign(H) {
     ![...liveHeroRoot.querySelectorAll('.k')].some(k => k.textContent === 'duration'));
 
   const pausedDetail = w.formatDetail({...mkRec('paused-live'), live: true, paused: true, throttled: true});
-  check('live pause and throttle flags are explicit rows',
-    pausedDetail.includes('<span class="k">paused</span><span class="v">true</span>') &&
-    pausedDetail.includes('<span class="k">throttled</span><span class="v">true</span>'));
+  const queuedDetail = w.formatDetail({...mkRec('queued-live'), live: true, throttled: true, retry_wait: false});
+  const retryWaitDetail = w.formatDetail({...mkRec('retry-live'), live: true, throttled: true, retry_wait: true});
+  check('live wait states distinguish operator pause, proxy queue and retry wait',
+    pausedDetail.includes('<span class="k">wait state</span>') &&
+    pausedDetail.includes('paused by operator') &&
+    queuedDetail.includes('queued by the proxy') &&
+    retryWaitDetail.includes('retrying after an upstream error'));
   check('the drawer paints the live pill as a button too', (() => {
     const root = d.createElement('div');
     root.innerHTML = pausedDetail;
@@ -322,6 +326,36 @@ module.exports = async function drawerRedesign(H) {
     copied.includes('#1') && copied.includes('502') && copied.includes('retry-after 1.26s') &&
     copied.includes('req req_att'));
 
+  // An absorbed attempt is a disclosure inside the request, not a second
+  // drawer view: its message is visible immediately, and opening it adds the
+  // per-attempt facts in place.
+  {
+    const retrySection = section('Retry attempts (absorbed, transparent to client)');
+    const link = retrySection?.querySelector('.attempt-link[data-attempt-toggle]');
+    const attemptBody = link ? d.getElementById(link.getAttribute('aria-controls')) : null;
+    check('an absorbed attempt shows the full provider message without navigation',
+      !!link && link.querySelector('.attempt-msg')?.textContent === 'upstream overloaded' &&
+      link.querySelector('.attempt-head')?.textContent.includes('bad_gateway') &&
+      link.querySelector('.attempt-head')?.textContent.includes('code overloaded') &&
+      d.getElementById('drawer-title').textContent.includes('client-long/1.2.3') &&
+      !d.getElementById('drawer-title').textContent.includes('attempt'));
+    check('the attempt disclosure starts collapsed with its metadata hidden',
+      !!attemptBody && attemptBody.hidden &&
+      link.getAttribute('aria-expanded') === 'false');
+    link?.click();
+    check('opening an attempt expands its facts inline and keeps the request title',
+      !!attemptBody && !attemptBody.hidden &&
+      link.getAttribute('aria-expanded') === 'true' &&
+      attemptBody.textContent.includes('provider request id') &&
+      attemptBody.textContent.includes('req_att') &&
+      attemptBody.textContent.includes('retry-after') &&
+      d.getElementById('drawer-title').textContent.includes('client-long/1.2.3'));
+    link?.click();
+    check('closing the attempt restores the compact retry timeline',
+      !!attemptBody && attemptBody.hidden &&
+      link.getAttribute('aria-expanded') === 'false');
+  }
+
   const errorCopy = body.querySelector('.d-alert .copy-btn');
   if (errorCopy) errorCopy.click();
   await settleUntil(() => copied.includes('type: upstream_unreachable'));
@@ -365,17 +399,16 @@ module.exports = async function drawerRedesign(H) {
   await settleUntil(() => { try { return JSON.parse(copied).id === 'redesign'; } catch (e) { return false; } });
   check('copy request JSON carries the live record', JSON.parse(copied).id === 'redesign');
 
-  w.openDrawerAttempt('redesign', 0);
-  const attemptCopy = d.querySelector('#drawer [data-focus-key="copy-record"]');
-  check('attempt mode labels its JSON copy as the attempt',
-    attemptCopy?.getAttribute('aria-label') === 'copy attempt JSON');
-  attemptCopy?.click();
-  await settleUntil(() => { try { return JSON.parse(copied).attempt_index === 0; } catch (e) { return false; } });
-  await settleUntil(() => d.getElementById('toast').textContent === 'copied attempt JSON');
-  check('attempt JSON copy carries the attempt wrapper and reports it',
-    JSON.parse(copied).request_id === 'redesign' &&
-    d.getElementById('toast').textContent === 'copied attempt JSON');
   w.openDrawer('redesign');
+  const attemptCopy = d.querySelector('#drawer [data-focus-key="copy-record"]');
+  check('the request JSON copy stays the one copy action',
+    attemptCopy?.getAttribute('aria-label') === 'copy request JSON');
+  attemptCopy?.click();
+  await settleUntil(() => { try { return JSON.parse(copied).id === 'redesign'; } catch (e) { return false; } });
+  await settleUntil(() => d.getElementById('toast').textContent === 'copied request JSON');
+  check('request JSON copy carries the absorbed attempts with the record',
+    JSON.parse(copied).attempts?.[0]?.provider_request_id === 'req_att' &&
+    d.getElementById('toast').textContent === 'copied request JSON');
 
   const focusHost = body.querySelector('[data-focus-key="hero-path"]');
   if (focusHost) focusHost.focus();

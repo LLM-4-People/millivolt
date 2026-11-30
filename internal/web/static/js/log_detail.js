@@ -102,8 +102,9 @@ function detailRowHTML(row) {
   const vStyle = row.tone ? ` style="color:${row.tone}"` : '';
   const payload = row.copy === true ? row.text : row.copy;
   const copy = payload ? copyButton(payload, row.copyLabel || row.k, row.focus) : '';
+  const vClass = row.prewrap ? 'v prewrap' : 'v';
   return `<div class="detail-kv"><span class="k"${kStyle}>${escapeHtml(row.k)}</span>` +
-    `<span class="v"${vStyle}>${row.v}</span>${copy}</div>`;
+    `<span class="${vClass}"${vStyle}>${row.v}</span>${copy}</div>`;
 }
 
 // detailCollapsed is the shared collapsed-section state for the open drawer.
@@ -153,8 +154,9 @@ function detailSection(title, rows, opts = {}) {
 // detailHeaderRows turns a captured header map (one value per key in the wire
 // model) into sorted copies of the shared row descriptor. Multi-value headers
 // get one row per value and a unique focus key per row.
-function detailHeaderRows(headers) {
+function detailHeaderRows(headers, focusPrefix) {
   if (!headers || typeof headers !== 'object') return [];
+  const prefix = focusPrefix || 'hdr:';
   const rows = [];
   Object.keys(headers).sort().forEach(name => {
     const values = Array.isArray(headers[name]) ? headers[name] : [headers[name]];
@@ -162,7 +164,7 @@ function detailHeaderRows(headers) {
       keyTone: 'var(--accent2)',
       copy: true,
       copyLabel: name,
-      focus: 'hdr:' + detailSlug(name) + ':' + i,
+      focus: prefix + detailSlug(name) + ':' + i,
     })));
   });
   return rows.filter(Boolean);

@@ -1,8 +1,9 @@
 // Request-log detail drawer: the record and absorbed-attempt composition, the
-// hero summary, the error banner, the drawer lifecycle and the retry-attempt
-// navigation. log_detail.js owns the row/section/code primitives; log_debug.js
-// owns the capture section; log.js owns the log rows and state pills that open
-// the drawer.
+// hero summary, the error banner and the drawer lifecycle. Absorbed attempts
+// expand in place inside Diagnostics; the drawer never navigates to a second
+// view. log_detail.js owns the row/section/code primitives; log_debug.js owns
+// the capture section; log.js owns the log rows and state pills that open the
+// drawer.
 
 // Move the .expanding highlight in place (the class itself is owned by
 // renderRequests; this avoids a full table re-render on drawer nav).
@@ -124,8 +125,12 @@ function formatDetail(r) {
     // observation, so the row waits while the hero already omits it.
     r.live ? null : detailDurRow('duration', r.duration_ms),
     r.debug_session_id ? detailTextRow('debug session', r.debug_session_id, {copy: true}) : null,
-    r.paused ? detailBoolRow('paused', true) : null,
-    r.throttled ? detailBoolRow('throttled', true) : null,
+    r.live && liveWaitKind(r)
+      ? detailTextRow('wait state', liveWaitKind(r) === 'retrying'
+        ? 'retrying after an upstream error'
+        : (liveWaitKind(r) === 'paused' ? 'paused by operator' : 'queued by the proxy'),
+        {tone: liveWaitKind(r) === 'retrying' ? 'var(--rl)' : 'var(--warn)'})
+      : null,
     detailBytesRow('request bytes', r.request_bytes),
     detailBytesRow('response bytes', r.response_bytes),
   ], {key: 'request', group: 'request'}));
@@ -268,16 +273,15 @@ function formatDetail(r) {
   // control, not the error banner, but its type/code/message must stay visible
   // and copyable when the proxy recorded one.
   const limited = r.status_code === 429;
-  S.push(detailSection('Rate limit / queue', [
+  S.push(detailSection('Queue and rate limits', [
     detailNum('remaining', r.rate_limit_remaining),
     detailNum('limit', r.rate_limit_limit),
     detailDurRow('retry-after', r.retry_after_ms, {tone: 'var(--warn)'}),
     detailDurRow('queue wait', r.queue_wait_ms, {tone: 'var(--warn)'}),
     limited ? detailTextRow('reason', r.error_type, {copy: true, tone: 'var(--warn)'}) : null,
     limited ? detailTextRow('code', r.error_code, {copy: true}) : null,
-    limited ? detailTextRow('message', r.error_msg, {copy: true, tone: 'var(--warn)'}) : null,
+    limited ? detailTextRow('message', r.error_msg, {copy: true, tone: 'var(--warn)', prewrap: true}) : null,
     detailNum('retries', r.retries, {tone: r.retries ? 'var(--warn)' : ''}),
-    detailBoolRow('rate limited', r.rate_limited),
   ], {key: 'rate-limit', group: 'diagnostics'}));
 
   // Absorbed retry attempts: the upstream errors the client never saw. Show
@@ -292,18 +296,16 @@ function formatDetail(r) {
       const isTransport = !a.status_code;
       const pill = attemptPill(a);
       const when = fmtStamp(a.at);
-      // Type, code and message are distinct fields - show each on its own so a
-      // code is never conflated with a message (a 502 is not always the same).
-      // Skip the type text when it merely repeats the transport pill (a transport
-      // failure's error_type is "transport" - showing it again reads as
-      // "transport · transport").
-      const parts = [];
-      if (a.error_type && !(isTransport && a.error_type === 'transport')) {
-        parts.push(`<span style="color:var(--warn)">${escapeHtml(a.error_type)}</span>`);
-      }
-      if (a.error_code) parts.push(`<span style="color:var(--muted)">code ${escapeHtml(a.error_code)}</span>`);
-      if (a.error_msg) parts.push(escapeHtml(a.error_msg));
-      const detail = parts.length ? parts.join(' · ') : '<span class="d-muted">no error body</span>';
+      const key = detailAttemptKey(r.id, i);
+      const open = detailAttemptOpen.has(key);
+      const bodyId = 'attempt-body-' + detailSlug(r.id) + '-' + i;
+      // The full retained message is always visible: the drawer is the place
+      // to read the provider's own words, not a preview that hides the rest
+      // behind another panel. Only the secondary metadata and headers toggle.
+      const message = a.error_msg ? escapeHtml(a.error_msg) : '';
+      const msg = message
+        ? `<div class="attempt-msg">${message}</div>`
+        : `<div class="attempt-msg d-muted">no error body</div>`;
       const plainParts = [];
       if (a.error_type && !(isTransport && a.error_type === 'transport')) plainParts.push(a.error_type);
       if (a.error_code) plainParts.push('code ' + a.error_code);
@@ -332,17 +334,40 @@ function formatDetail(r) {
         `${a.processing_ms ? ' · processed ' + a.processing_ms + ' ms' : ''}` +
         `${a.rate_limit_remaining || a.rate_limit_limit ? ' · rate ' + a.rate_limit_remaining + '/' + a.rate_limit_limit : ''}` +
         `${headerCount ? ' · ' + headerCount + ' headers' : ''}`);
-      // Each attempt belongs to this same request id; data-attempt names its
-      // index, so clicking opens THAT attempt in the drawer (the parent
-      // request stays selected and highlighted).
-      return `<div class="attempt-link" data-open-req="${escapeHtml(r.id)}" data-attempt="${i}" role="button" tabindex="0" data-focus-key="attempt:${i}" title="open attempt ${pos + 1}">` +
+      const bodyRows = [
+        detailHtmlRow('status', attemptPill(a), a.status_code ? String(a.status_code) : 'transport'),
+        detailStampRow('when', a.at),
+        a.error_type && !(isTransport && a.error_type === 'transport')
+          ? detailTextRow('type', a.error_type, {copy: true, tone: 'var(--warn)'}) : null,
+        a.error_code ? detailTextRow('code', a.error_code, {copy: true}) : null,
+        detailDurRow('retry-after', a.retry_after_ms, {tone: 'var(--warn)'}),
+        a.provider_request_id ? detailTextRow('provider request id', a.provider_request_id, {copy: true}) : null,
+        a.provider_server ? detailTextRow('server', a.provider_server, {copy: true}) : null,
+        a.provider_model ? detailTextRow('model (upstream)', a.provider_model, {copy: true}) : null,
+        detailMsRow('processing', a.processing_ms),
+        detailNum('rate remaining', a.rate_limit_remaining),
+        detailNum('rate limit', a.rate_limit_limit),
+      ].filter(Boolean).map((row, rowIndex) =>
+        detailRowHTML({...row, focus: `attempt:${i}:${rowIndex}`})).join('');
+      const headers = detailHeaderRows(a.response_headers, 'attempt:' + i + ':hdr:');
+      const headersHTML = headers.length
+        ? `<div class="attempt-hdrs-hd">response headers</div>` + headers.map(detailRowHTML).join('')
+        : '';
+      // The row is a disclosure, not navigation: it belongs to the request
+      // already on screen, so opening it never replaces the drawer's context.
+      return `<div class="attempt-link${open ? ' open' : ''}" data-attempt-toggle="${i}" data-attempt-key="${escapeHtml(key)}" data-focus-key="attempt:${i}" role="button" tabindex="0" aria-expanded="${open ? 'true' : 'false'}" aria-controls="${bodyId}" title="${open ? 'hide' : 'show'} attempt ${pos + 1} details">` +
         `<span class="attempt-ord">#${pos + 1}</span>` +
         `<span class="attempt-main">` +
-        `<span class="attempt-head">${pill}${when ? `<span class="attempt-when">${escapeHtml(when)}</span>` : ''}</span>` +
-        `<span class="attempt-detail">${detail}</span>` +
+        `<span class="attempt-head">${pill}${when ? `<span class="attempt-when">${escapeHtml(when)}</span>` : ''}` +
+        (a.error_type && !(isTransport && a.error_type === 'transport')
+          ? `<span class="attempt-type">${escapeHtml(a.error_type)}</span>` : '') +
+        (a.error_code ? `<span class="attempt-code">code ${escapeHtml(a.error_code)}</span>` : '') +
+        `<span class="attempt-open" aria-hidden="true">${open ? '▾' : '▸'}</span></span>` +
+        msg +
         (extras.length ? `<span class="attempt-extra">${extras.join(' · ')}</span>` : '') +
         `</span>` +
-        `<span class="attempt-open" aria-hidden="true">›</span></div>`;
+        `</div>` +
+        `<div class="attempt-body" id="${bodyId}"${open ? '' : ' hidden'}>${bodyRows}${headersHTML}</div>`;
     }).join('');
     S.push(detailSection('Retry attempts (absorbed, transparent to client)', [], {
       key: 'retries', body: items, copyText: copyLines.join('\n'), group: 'diagnostics',
@@ -359,7 +384,7 @@ function formatDetail(r) {
       detailStampRow('when', inBand.at),
       inBand.error_type ? detailTextRow('type', inBand.error_type, {tone: 'var(--warn)'}) : null,
       inBand.error_code ? detailTextRow('code', inBand.error_code) : null,
-      inBand.error_msg ? detailTextRow('message', inBand.error_msg, {tone: 'var(--warn)'}) : null,
+      inBand.error_msg ? detailTextRow('message', inBand.error_msg, {tone: 'var(--warn)', prewrap: true}) : null,
     ], {key: 'in-band', group: 'diagnostics'}));
   }
 
@@ -377,59 +402,43 @@ function formatDetail(r) {
   return S.filter(Boolean).join('');
 }
 
-// formatAttemptDetail renders ONE absorbed attempt in the drawer: the
-// per-attempt truth Go retains (RetryAttempt parity - status, timing, error
-// detail, retry-after, upstream response metadata, rate-limit pair, its own
-// response headers) plus the parent identity that keeps the view oriented.
-// Record-level outcomes (usage, cost, TTFT, previews, the debug capture) have
-// no attempt twin and must never appear here; the parent request owns them.
-function formatAttemptDetail(r, i) {
-  const a = r.attempts[i];
-  const isTransport = !a.status_code;
-  const S = [];
-  S.push(detailSection('Attempt', [
-    detailTextRow('request', r.id, {tone: 'var(--muted)', copy: true, copyLabel: 'request id'}),
-    detailTextRow('attempt', retryOrdinal(r, i) + ' of ' + retryAttempts(r).length),
-    detailHtmlRow('status', attemptPill(a), a.status_code ? String(a.status_code) : 'transport'),
-    detailStampRow('when', a.at),
-    // Type, code and message are distinct fields - one row each, like the
-    // record's error banner. Skip the type text when it merely repeats the
-    // transport pill (the retry-list convention).
-    a.error_type && !(isTransport && a.error_type === 'transport')
-      ? detailTextRow('type', a.error_type, {tone: 'var(--err)'}) : null,
-    a.error_code ? detailTextRow('code', a.error_code, {tone: 'var(--err)'}) : null,
-    a.error_msg ? detailTextRow('message', a.error_msg, {tone: 'var(--err)'}) : null,
-    detailDurRow('retry-after', a.retry_after_ms, {tone: 'var(--warn)'}),
-  ], {key: 'attempt', group: 'request'}));
-  S.push(detailSection('Provider', [
-    detailTextRow('request id', a.provider_request_id, {copy: true}),
-    detailTextRow('server', a.provider_server, {copy: true}),
-    detailTextRow('model (upstream)', a.provider_model, {copy: true}),
-    detailMsRow('processing', a.processing_ms),
-  ], {key: 'attempt-provider', group: 'request'}));
-  S.push(detailSection('Rate limit', [
-    detailNum('remaining', a.rate_limit_remaining),
-    detailNum('limit', a.rate_limit_limit),
-  ], {key: 'attempt-rate-limit', group: 'diagnostics'}));
-  const headerRows = detailHeaderRows(a.response_headers);
-  if (headerRows.length) S.push(detailSection('Response headers', headerRows, {key: 'attempt-headers', group: 'diagnostics'}));
-  return S.filter(Boolean).join('');
+// detailAttemptOpen is the drawer's inline disclosure state, keyed by request
+// id and attempts-array index. It survives live repaints so an attempt an
+// operator opened does not close under them, and it is cleared with the
+// drawer. Attempt details never replace the request view; one drawer, one
+// context.
+const detailAttemptOpen = new Set();
+const detailAttemptKey = (id, index) => String(id) + ':' + String(index);
+
+// detailToggleAttempt expands or collapses one absorbed attempt in place.
+// The full retained message is already visible in the summary; the disclosure
+// adds the per-attempt provider facts and its own response headers.
+function detailToggleAttempt(el) {
+  if (!el) return;
+  const key = el.dataset.attemptKey;
+  const body = el.getAttribute('aria-controls') ? $(el.getAttribute('aria-controls')) : null;
+  if (!key || !body) return;
+  const open = el.getAttribute('aria-expanded') !== 'true';
+  el.setAttribute('aria-expanded', String(open));
+  el.classList.toggle('open', open);
+  el.title = (open ? 'hide' : 'show') + ' attempt details';
+  body.hidden = !open;
+  const chev = el.querySelector('.attempt-open');
+  if (chev) chev.textContent = open ? '▾' : '▸';
+  if (open) detailAttemptOpen.add(key); else detailAttemptOpen.delete(key);
 }
 
 // ---------- detail drawer ----------
 // drawerShow owns the drawer's open tail: selection state, render, modal
-// lifecycle and the parent row highlight. openDrawer shows the request's own
-// detail; openDrawerAttempt shows one absorbed attempt (drawerId stays the
-// parent record id, so the parent row keeps its highlight and the debug
-// download-status guard stays keyed to the same record).
-function drawerShow(id, attempt) {
+// lifecycle and the parent row highlight. There is one request view; absorbed
+// attempt details expand inside it rather than replacing it.
+function drawerShow(id) {
   if (settingsIsOpen()) { closeSettings(); if (settingsIsOpen()) return; }
   // The initiating row control can be replaced by a live update while the
   // drawer is open; keep its stable selector so close can find the equivalent
   // control rather than falling back to BODY.
   const returnSelector = rowFocusKey(document.activeElement);
   drawerId = id;
-  drawerAttempt = attempt;
   renderDrawer();
   if (!drawerId) return;
   openModal($('drawer'), {returnSelector, onPreempt: closeDrawer});
@@ -445,44 +454,17 @@ function drawerShow(id, attempt) {
   document.documentElement.classList.add('drawer-open');
   highlightRow();
 }
-function openDrawer(id) { drawerShow(id, null); }
+function openDrawer(id) { drawerShow(id); }
 
-// openDrawerAttempt opens one absorbed attempt of request id. The index
-// arrives from a DOM dataset, so it is validated here: only the
-// canonical digit spelling passes, then the integer and bound checks -
-// bare Number coercion alone would let '' (0), '0x1' (1) and ' 1 ' (1)
-// open an attempt. A malformed index fails closed to the request view.
-// The re-render replaces the clicked control, so the attempt view's first
-// control - the back affordance - takes focus, the same seat openModal
-// gives a fresh open.
-function openDrawerAttempt(id, index) {
-  if (!/^\d+$/.test(String(index))) { openDrawer(id); return; }
-  const i = Number(index);
-  if (!Number.isInteger(i) || i < 0) { openDrawer(id); return; }
-  drawerShow(id, i);
-  const back = $('drawer-back');
-  if (back) back.focus();
-}
-
-// drawerBackToRequest is the attempt view's title affordance: back to the
-// request's own detail. The re-render removes the button, so the drawer's
-// first control takes focus, the same seat a fresh open lands on.
-function drawerBackToRequest() {
-  if (drawerId == null) return;
-  openDrawer(drawerId);
-  const first = modalFocusables($('drawer'))[0];
-  if (first) first.focus();
-}
 // _drawerRecord is the record object the drawer was last painted from;
 // renderLive compares it to repaint only on a real live change. _drawerRenderKey
-// is the (id, attempt) identity: scroll is preserved across a record change
-// with the same identity and reset when the drawer navigates elsewhere.
+// is the record identity: scroll is preserved across a live update with the
+// same identity and reset when the drawer navigates elsewhere.
 let _drawerRecord = null;
 let _drawerRenderKey = null;
 
 function closeDrawer() {
   drawerId = null;
-  drawerAttempt = null;
   _drawerRecord = null;
   _drawerRenderKey = null;
   if ($('drawer')) { $('drawer').classList.remove('open'); closeModal($('drawer')); }
@@ -491,6 +473,7 @@ function closeDrawer() {
   document.documentElement.style.removeProperty('--drawer-gutter');
   detailCollapsed.clear();
   detailCodeState.clear();
+  detailAttemptOpen.clear();
   drawerGroup = 'request';
   _debugPendingFocus = null;
   _debugFillToken++;
@@ -511,34 +494,26 @@ function drawerSyncNav(at, total) {
 
 function drawerNav(dir) {
   // Same set + order as the request log: explorer scope + the grown window.
-  // prev/next navigates requests; the attempt mode does not travel with it.
+  // prev/next navigates requests.
   const recs = logVisible();
   const i = recs.findIndex(r => r.id === drawerId);
   if (i < 0) return;
   const j = i + dir;
   if (j < 0 || j >= recs.length) return;
   drawerId = recs[j].id;
-  drawerAttempt = null;
   renderDrawer();
   highlightRow();
 }
 function renderDrawer() {
   const r = recordById(drawerId);
   if (!r) { closeDrawer(); return; }
-  // The attempt key re-resolves on every render from the live record: upserts
-  // replace record objects wholesale and attempts are append-only, so a
-  // captured attempt object would go stale as the array grows. A dangling key
-  // (record left the window, or the index outran the array) fails closed to
-  // the request view, never a throw.
-  const a = drawerAttempt != null && Array.isArray(r.attempts) ? r.attempts[drawerAttempt] : null;
-  if (drawerAttempt != null && !a) drawerAttempt = null;
   const body = $('drawer-body');
   const root = $('drawer');
-  const renderKey = String(drawerId) + '\u0000' + String(drawerAttempt);
+  const renderKey = String(drawerId);
   const scroll = body && _drawerRenderKey === renderKey ? body.scrollTop : 0;
   const copyBtn = root && root.querySelector('[data-focus-key="copy-record"]');
   if (copyBtn) {
-    const label = a ? 'copy attempt JSON' : 'copy request JSON';
+    const label = 'copy request JSON';
     copyBtn.setAttribute('aria-label', label);
     copyBtn.title = label;
   }
@@ -561,57 +536,31 @@ function renderDrawer() {
   const scopeNote = outside
     ? `<div class="oc-banner" role="status"><strong>Not in the current scope.</strong> The active filters hide this request from the log. <button type="button" class="oc-link" data-drawer-scope>show all traffic</button></div>`
     : '';
-  if (a) {
-    // The title carries the attempt identity: index, real status (transport
-    // for status-less failures) and the provider request id that matches a
-    // provider-side failure report to this exact attempt.
-    const status = a.status_code ? String(a.status_code) : 'transport';
-    const ident = ` · attempt ${retryOrdinal(r, drawerAttempt)} of ${retryAttempts(r).length} · ${status}`
-      + (a.provider_request_id ? ` · ${a.provider_request_id}` : '');
-    $('drawer-title').innerHTML = `<button type="button" class="btn drawer-back" id="drawer-back" data-drawer-back title="back to request" data-focus-key="drawer-back">‹ request</button>` +
-      `<span class="d-title-text" title="${escapeHtml(base + ident)}">${escapeHtml(base + ident)}</span>`;
-    body.innerHTML = scopeNote + formatAttemptDetail(r, drawerAttempt);
-  } else {
-    $('drawer-title').innerHTML = `<span class="d-title-text" title="${escapeHtml(base)}">${escapeHtml(base)}</span>`;
-    body.innerHTML = scopeNote + formatDetail(r);
-  }
+  $('drawer-title').innerHTML = `<span class="d-title-text" title="${escapeHtml(base)}">${escapeHtml(base)}</span>`;
+  body.innerHTML = scopeNote + formatDetail(r);
   detailWireGroups();
   body.scrollTop = scroll;
   if (focusToken && !focusInDebug) restoreFocus(focusToken);
   _debugPendingFocus = focusInDebug ? focusToken : null;
   _drawerRecord = r;
   _drawerRenderKey = renderKey;
-  if (!a && r.debug) fillDrawerDebug(r.id);
+  if (r.debug) fillDrawerDebug(r.id);
 }
 
-// drawerCopyRecord copies the selected record (or the selected absorbed
-// attempt) as indented JSON. It reads the live record, never a captured one.
+// drawerCopyRecord copies the open record as indented JSON. It reads the live
+// record, never a captured one; absorbed attempts are already part of it.
 function drawerCopyRecord() {
   const r = recordById(drawerId);
   if (!r) return;
-  const a = drawerAttempt != null && Array.isArray(r.attempts) ? r.attempts[drawerAttempt] : null;
-  const payload = a ? {request_id: r.id, attempt_index: drawerAttempt, attempt: a} : r;
   let text = '';
-  try { text = JSON.stringify(payload, null, 2); } catch (e) { text = ''; }
+  try { text = JSON.stringify(r, null, 2); } catch (e) { text = ''; }
   if (!text) { toast('copy failed', 'err'); return; }
-  const label = a ? 'copied attempt JSON' : 'copied request JSON';
-  copyText(text).then(ok => toast(ok ? label : 'copy failed', ok ? '' : 'err'));
+  copyText(text).then(ok => toast(ok ? 'copied request JSON' : 'copy failed', ok ? '' : 'err'));
 }
 
-// Absorbed retry attempts in the drawer are clickable: a link carrying an
-// attempt index opens that attempt in the request's drawer; one without an
-// index (deny by default) opens the request itself. Delegated on the drawer
-// body so re-renders never drop the handler; keyboard-activatable too.
-// The back affordance is rebuilt with every title render, so it is not in the
-// shell's id table: one delegated listener on the drawer owns it.
-$('drawer').addEventListener('click', e => {
-  if (e.target.closest('[data-drawer-back]')) drawerBackToRequest();
-});
-
-function openAttemptLink(el) {
-  if (el.dataset.attempt !== undefined) openDrawerAttempt(el.dataset.openReq, el.dataset.attempt);
-  else openDrawer(el.dataset.openReq);
-}
+// Absorbed retry attempts are disclosures inside the request that owns them.
+// A press on a copy control stays a copy; anything else toggles the attempt's
+// inline details. Nothing here navigates, so the drawer never loses context.
 $('drawer-body').addEventListener('click', e => {
   // A drawer operator action seeds a console draft. The drawer is modal and
   // marks every other body child inert, so it must close first: opening the
@@ -632,11 +581,12 @@ $('drawer-body').addEventListener('click', e => {
     }
     return;
   }
-  const el = e.target.closest('.attempt-link[data-open-req]');
-  if (el) openAttemptLink(el);
+  if (e.target.closest('button[data-copy]')) return;
+  const el = e.target.closest('[data-attempt-toggle]');
+  if (el) detailToggleAttempt(el);
 });
 $('drawer-body').addEventListener('keydown', e => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
-  const el = e.target.closest('.attempt-link[data-open-req]');
-  if (el) { e.preventDefault(); openAttemptLink(el); }
+  const el = e.target.closest('[data-attempt-toggle]');
+  if (el) { e.preventDefault(); detailToggleAttempt(el); }
 });

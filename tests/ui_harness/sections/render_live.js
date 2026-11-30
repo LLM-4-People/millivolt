@@ -66,13 +66,18 @@ module.exports = async function renderLive(H) {
         paused: true, throttled: false, stream: true, debug: true};
       const host = d.createElement('div');
       host.innerHTML = w.liveStatusCell(rec);
-      const throttled = d.createElement('div');
-      throttled.innerHTML = w.liveStatusCell({...rec, paused: false, throttled: true});
+      const queued = d.createElement('div');
+      queued.innerHTML = w.liveStatusCell({...rec, paused: false, throttled: true, retry_wait: false});
+      const retrying = d.createElement('div');
+      retrying.innerHTML = w.liveStatusCell({...rec, paused: false, throttled: true, retry_wait: true});
       const debugOnly = d.createElement('div');
       debugOnly.innerHTML = w.debugBadge({debug: true});
-      const all = [host, throttled, debugOnly].flatMap(box => [...box.querySelectorAll('button')]);
+      const all = [host, queued, debugOnly].flatMap(box => [...box.querySelectorAll('button')]);
       return host.querySelector('.pill.paused')?.tagName === 'BUTTON' &&
-        throttled.querySelector('.pill.throttled')?.tagName === 'BUTTON' &&
+        queued.querySelector('.pill.throttled.queue-wait')?.tagName === 'BUTTON' &&
+        queued.querySelector('.pill.throttled')?.textContent === 'queued' &&
+        retrying.querySelector('.pill.throttled.retry-wait')?.tagName === 'SPAN' &&
+        retrying.querySelector('.pill.throttled')?.textContent === 'retrying' &&
         debugOnly.querySelector('.pill.debug')?.tagName === 'BUTTON' &&
         all.length === 5 && all.every(b => b.type === 'button');
     })());
@@ -100,6 +105,7 @@ module.exports = async function renderLive(H) {
       const cases = [
         ['pause release', {...live, paused: false}, true],
         ['throttle on', {...live, paused: false, throttled: true}, true],
+        ['retry wait starts', {...live, paused: false, throttled: true, retry_wait: true}, true],
         ['stream stop', {...live, stream: false}, true],
         ['debug on', {...live, debug: true}, true],
         ['token churn alone', {...live, usage: {input_tokens: 1}}, false],

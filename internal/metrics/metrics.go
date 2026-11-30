@@ -144,6 +144,13 @@ type Record struct {
 	// (retry pacing, probe serialization). Never persisted.
 	Throttled bool `json:"throttled,omitempty"`
 
+	// RetryWait refines Throttled for the dashboard: true only while the
+	// request is parked in the retry send gate after an upstream 429/5xx (or
+	// waiting for the shared probe turn that a failure armed). False means the
+	// proxy's own admission limits or protection gates are parking it. Live-only,
+	// never persisted.
+	RetryWait bool `json:"retry_wait,omitempty"`
+
 	// UsageInvalid is a live-only accounting flag: the provider reported usage
 	// that cannot be represented, so the record has no trustworthy token
 	// count. It is independent of ErrorCode because a provider error already

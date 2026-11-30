@@ -339,13 +339,16 @@ let _statusHtml = '';
 let _statusHtmlKey = '';
 // FLIGHT_RAIL_ORDER is the in-flight composition rail's display order and
 // segment class: sending states first, parked states last, so a queued tail
-// reads as one contiguous block. The vocabulary itself stays
-// LIVE_STATUS_FILTERS; this is presentation order only.
+// reads as one contiguous block. The status filter vocabulary stays
+// LIVE_STATUS_FILTERS with one throttled class; the rail splits that class by
+// wait cause (proxy admission vs upstream retry pacing) because the operator
+// needs to know which limit is holding the work. This is presentation only.
 const FLIGHT_RAIL_ORDER = [
   { name: 'streaming', cls: 'fm-streaming' },
   { name: 'pending', cls: 'fm-pending' },
   { name: 'paused', cls: 'fm-paused' },
-  { name: 'throttled', cls: 'fm-throttled' },
+  { name: 'queued', cls: 'fm-queued' },
+  { name: 'retrying', cls: 'fm-retrying' },
 ];
 
 function derive(data) {
@@ -357,6 +360,7 @@ function derive(data) {
   const ctr = data.counters || {};
   const liveBuckets = {};
   for (const name of Object.keys(LIVE_STATUS_FILTERS)) liveBuckets[name] = 0;
+  let retryingLive = 0;
   const liveSeen = new Set();
   const codeSeen = new Set();
   // The unfiltered case is the common one: hand back the ring array itself
@@ -377,6 +381,7 @@ function derive(data) {
     if (r.live) {
       const k = statusClass(r);
       if (k in liveBuckets) liveBuckets[k]++;
+      if (k === 'throttled' && r.retry_wait) retryingLive++;
       liveSeen.add(k);
     }
     if (Number(r.status_code) > 0) codeSeen.add(r.status_code);
@@ -399,11 +404,12 @@ function derive(data) {
   // per-state split with its hover/aria label.
   const activeLive = liveBuckets.streaming + liveBuckets.pending;
   const queuedLive = liveBuckets.throttled + liveBuckets.paused;
+  const queuedOnly = liveBuckets.throttled - retryingLive;
   let flightLeft = '', flightRight = '', flightRightCls = '';
   if (queuedLive) {
     if (activeLive) flightLeft = fmt(activeLive) + ' active';
     flightRight = ocPopulation(queuedLive, OC_POPULATIONS.queued);
-    flightRightCls = liveBuckets.throttled ? 'q-throttled' : 'q-paused';
+    flightRightCls = liveBuckets.paused && !liveBuckets.throttled ? 'q-paused' : 'q-queued';
   } else if (activeLive) {
     flightLeft = fmt(activeLive) + ' ' +
       (liveBuckets.streaming && liveBuckets.pending ? 'active'
@@ -411,21 +417,28 @@ function derive(data) {
   } else {
     flightLeft = 'active streams';
   }
+  const railCounts = {
+    streaming: liveBuckets.streaming,
+    pending: liveBuckets.pending,
+    paused: liveBuckets.paused,
+    queued: queuedOnly,
+    retrying: retryingLive,
+  };
   const flightParts = [];
-  for (const name of Object.keys(LIVE_STATUS_FILTERS)) {
-    if (liveBuckets[name]) flightParts.push(liveBuckets[name] + ' ' + name);
+  for (const seg of FLIGHT_RAIL_ORDER) {
+    if (railCounts[seg.name]) flightParts.push(railCounts[seg.name] + ' ' + seg.name);
   }
   const flightTitle = flightParts.length ? flightParts.join(' · ') : 'no in-flight requests';
   // One segment per non-zero state; flex shares keep it proportional while
   // min-width keeps a single parked request visible in a busy stream.
   let flightSegs = '';
   for (const seg of FLIGHT_RAIL_ORDER) {
-    if (liveBuckets[seg.name]) {
-      flightSegs += `<i class="fm-seg ${seg.cls}" style="flex:${liveBuckets[seg.name]}"></i>`;
+    if (railCounts[seg.name]) {
+      flightSegs += `<i class="fm-seg ${seg.cls}" style="flex:${railCounts[seg.name]}"></i>`;
     }
   }
   const flightMix = `<div class="flight-mix" role="img" aria-label="${escapeHtml(flightTitle)}" title="${escapeHtml(flightTitle)}">${flightSegs}</div>`;
-  const flightKey = FLIGHT_RAIL_ORDER.map(s => liveBuckets[s.name]).join(',');
+  const flightKey = FLIGHT_RAIL_ORDER.map(s => railCounts[s.name]).join(',');
   const totalCost = a.cost || 0;
   const cacheTotal = a.cache_read_tokens || 0;
   const inTotal = a.input_tokens || 0;

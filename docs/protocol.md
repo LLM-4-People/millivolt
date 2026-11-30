@@ -142,17 +142,20 @@ before it enters the live ring, pending view or durable store:
 
 - path 1024 bytes, method 32 bytes;
 - provider label, model, provider model, provider request id,
-  provider server, finish reason, error type, error code, error message, request
-  tool choice, response format, service tier and last turn role 512 bytes each;
+  provider server, finish reason, error type, error code, request tool choice,
+  response format, service tier and last turn role 512 bytes each;
+- error message 4096 bytes, because provider failures routinely explain a
+  fallback or quota in more than a kilobyte;
 - each tool name 128 bytes with at most 64 retained in order;
 - debug session id 128 bytes;
 - conversation identifiers 512 bytes before the namespace prefix
   (retained identifier 514 bytes).
 
 Absorbed-attempt provider model, provider
-request id, provider server, error type, error code and error message use the
-same 512-byte bound; provider labels and attempt error messages are bounded at
-the same record boundary. Longer values are cut on a UTF-8 boundary and end
+request id, provider server, error type and error code use the same 512-byte
+bound, and an absorbed attempt's error message uses the same 4096-byte bound;
+provider labels and attempt error messages are bounded at the same record
+boundary. Longer values are cut on a UTF-8 boundary and end
 with `…`; normal values are unchanged. These record bounds do not alter debug
 capture bodies, retained headers, content previews or request-parameter JSON.
 

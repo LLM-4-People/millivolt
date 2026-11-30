@@ -202,7 +202,11 @@ tests.
 
 Queue visibility has one owner across both park points: the bounded admission
 FIFO and `WaitSend`'s send gate. Every parked request publishes the live
-queued edge (`Throttled`) for the whole wait and clears it on the grant.
+queued edge (`Throttled`) for the whole wait and clears it on the grant. The
+edge carries `RetryWait` when the send gate is the park point, which is retry
+pacing after an upstream 429/5xx rather than the proxy's own admission limit;
+the dashboard presents that as `retrying` and every admission or protection
+wait as `queued`. The status filter keeps one `throttled` class over both.
 
 `Stats` reports send-gate waiters separately (`SendWaiters`) and the operator
 snapshots add them to the global and per-provider queue totals, so a 429
