@@ -914,6 +914,46 @@ ARTIFACT_GZIP_CALL = 'NewArtifactGzipWriter('
 _GZIP_WRITER_CONSTRUCTION = re.compile(r'\bgzip\.NewWriter(?:Level)?\s*\(')
 
 
+def go_without_comments(text):
+    """Return Go source with // and /* */ comments removed, so a call counted
+    in source is a call the compiler sees. Interpreted, raw and rune literals
+    are copied verbatim, so a comment marker inside a literal neither hides a
+    real call nor strips a literal; a backtick literal cannot contain a
+    backtick and a quoted literal cannot span a line, so the walk always
+    resynchronizes. Detectors consuming the output fail closed: a call that
+    only a comment mentioned is reported as gone, which is the direction the
+    gate wants."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '/' and i + 1 < n and text[i + 1] == '/':
+            end = text.find('\n', i)
+            i = n if end < 0 else end
+            continue
+        if ch == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        if ch in '"\'`':
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                if text[i] == '\\' and quote != '`':
+                    i += 2
+                    continue
+                if text[i] == quote or (quote != '`' and text[i] == '\n'):
+                    i += 1
+                    break
+                i += 1
+            out.append(text[start:i])
+            continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
 def artifact_gzip_choke_point_errors(pairs):
     """cmd/proxy/log.go and internal/proxy/debug.go are the two compression
     gates every saved gzip artifact crosses: the logs export route and the
@@ -946,7 +986,7 @@ def artifact_gzip_choke_point_errors(pairs):
         if text is None:
             errors.append(owner + ': artifact source is not in the checked corpus')
             continue
-        wraps = text.count(ARTIFACT_GZIP_CALL)
+        wraps = go_without_comments(text).count(ARTIFACT_GZIP_CALL)
         if wraps == 0:
             errors.append(owner + ': the NewArtifactGzipWriter artifact choke point is '
                             'gone - every artifact download must cross the one shared gzip artifact writer')
@@ -978,7 +1018,7 @@ def artifact_gzip_choke_point_errors(pairs):
 # Every capture must cross logtest.Capture so the sink is mutex-guarded and
 # the restore reinstates the true previous writer and flags.
 LOG_CAPTURE_OWNER = 'internal/logging/logtest'
-_LOG_SET_OUTPUT = re.compile(r'\blog\.SetOutput\(')
+_LOG_SET_OUTPUT = re.compile(r'\blog\s*\.\s*SetOutput\s*\(')
 
 
 def log_capture_corpus(root, names):
@@ -1040,9 +1080,11 @@ def _maxsplit_receivers(tree):
     of those spellings. A relative from-import (level > 0) names a different
     module, never the stdlib re, and is not collected. A star import from re
     binds split, sub and subn under their own names; later shadowing is not
-    resolved (deny by default). gh-56166 deprecates only the module-level
-    functions; the compiled Pattern methods are not deprecated, so no
-    pattern-receiver proof is collected."""
+    resolved (deny by default). One level of plain Name rebinding
+    (import re; re2 = re) is resolved; importlib.import_module("re") is not
+    resolved. gh-56166 deprecates only the module-level functions; the
+    compiled Pattern methods are not deprecated, so no pattern-receiver proof
+    is collected."""
     re_aliases = set()
     from_funcs = {}
     for node in ast.walk(tree):
@@ -1058,6 +1100,15 @@ def _maxsplit_receivers(tree):
                             from_funcs[func] = func
                     elif alias.name in _MAXSPLIT_FUNCS:
                         from_funcs[alias.asname or alias.name] = alias.name
+    # One level of plain Name rebinding (import re; re2 = re): a module alias
+    # assigned to another plain name carries the alias with it. Anything
+    # deeper (attribute targets, subscripts, calls, importlib.import_module)
+    # is not resolved.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+            if isinstance(target, ast.Name) and isinstance(value, ast.Name) and value.id in re_aliases:
+                re_aliases.add(target.id)
     return re_aliases, from_funcs
 
 

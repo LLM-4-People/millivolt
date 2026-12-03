@@ -13,7 +13,8 @@ import unittest
 from unittest.mock import patch
 
 from .. import repository_check as check
-from ..support import (PALETTE_OWNER, RETIRED_TOKENS, SITE_STYLESHEET, _template_comment_spans,
+from ..support import (ARTIFACT_GZIP_OWNER, PALETTE_OWNER, RETIRED_TOKENS, SITE_STYLESHEET,
+                       _maxsplit_receivers, _template_comment_spans,
                        css_names_control, root_custom_properties, site_palette_errors,
                        token_drift_errors)
 from .workflows_docs import DOCS_SURFACE_CLASSIFICATION, DOCS_VALIDATION_COMMANDS
@@ -618,6 +619,10 @@ class RepositoryChecks(unittest.TestCase):
              "from re import *\nx = sub(pattern, repl, text, " + "2)\n", 2, "re.sub"),
             ("tests/python/example_star_subn.py",
              "from re import *\nx = subn(pattern, repl, text, " + "3)\n", 2, "re.subn"),
+            # R6-C12: one level of plain Name rebinding of the module alias
+            # is resolved; the old receiver scan missed it.
+            ("tests/python/example_rebound.py",
+             "import re\nre2 = re\nx = re2.split(pattern, text, " + "1)\n", 3, "re.split"),
         ]
         for name, text, line, func in missed:
             flagged.append((name, text))
@@ -674,6 +679,14 @@ class RepositoryChecks(unittest.TestCase):
                   "import re\np = re.compile(pattern)\nx = p.split(text, " + "1, re.I)\n"
                   "y = text.split(',', 1)\n")]
         self.assertEqual(check.python_positional_maxsplit_errors(clean), [])
+        # importlib.import_module("re") is outside what the receiver scan
+        # resolves, and the docstring must say so rather than promise more
+        # than it proves (R6-C12).
+        self.assertIn('importlib.import_module("re") is not resolved',
+                      " ".join(_maxsplit_receivers.__doc__.split()))
+        self.assertEqual(check.python_positional_maxsplit_errors([
+            ("tests/python/example_importlib.py",
+             "import importlib\nre2 = importlib.import_module('re')\nx = re2.split(p, t, " + "1)\n")]), [])
 
     def test_python_hygiene_corpus_scope(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -938,6 +951,22 @@ class RepositoryChecks(unittest.TestCase):
             ("internal/proxy/debug.go", '\tzw := NewArtifactGzipWriter(&compressed)\n'),
         ]
         self.assertEqual(check.artifact_gzip_choke_point_errors(good), [])
+        # R6-C11: a call that only a // or /* */ comment mentions is not a
+        # wrap; the old substring count reported the owner clean.
+        for comment in ('// zw := proxy.NewArtifactGzipWriter(ew)\n',
+                        '/* zw := proxy.NewArtifactGzipWriter(ew) */\n',
+                        'zw := proxy.OldWriter(ew) // NewArtifactGzipWriter(ew)\n'):
+            with self.subTest(comment=comment):
+                self.assertEqual(check.artifact_gzip_choke_point_errors(
+                    [(ARTIFACT_GZIP_OWNER, comment), good[1]]), [
+                    "cmd/proxy/log.go: the NewArtifactGzipWriter artifact choke point is gone - "
+                    "every artifact download must cross the one shared gzip artifact writer"])
+        # A comment marker inside a string literal is literal text, not a
+        # comment: the real wrap before it still counts.
+        self.assertEqual(check.artifact_gzip_choke_point_errors([
+            (ARTIFACT_GZIP_OWNER,
+             'zw := proxy.NewArtifactGzipWriter(ew)\n_ = "// not a comment"\n'),
+            good[1]]), [])
         # The capture gate hand-wraps instead of crossing the choke point: the
         # wrap is gone AND the direct construction is banned - one row proves
         # both new failure modes.
@@ -1021,6 +1050,12 @@ class RepositoryChecks(unittest.TestCase):
         clean = [("tests/_go/internal/proxy/x.go",
                   "logs, restore := logtest.Capture()\nt.Cleanup(restore)\n")]
         self.assertEqual(check.raw_log_capture_errors(clean), [])
+        # R6-C13: a call broken across lines by gofmt's multiline selector
+        # form is still a raw installation.
+        self.assertEqual(check.raw_log_capture_errors(
+            [("tests/_go/cmd/proxy/audit.go", "log.\n\tSetOutput(io.Discard)\n")]),
+            [f"tests/_go/cmd/proxy/audit.go:1: raw log.SetOutput - test log "
+             f"capture must cross {owner}.Capture, the one synchronized sink owner"])
         # Both raw sink shapes the audit found flag with their line: the
         # strings.Builder audit/restart pattern and the bytes.Buffer pattern.
         for text, line in (
