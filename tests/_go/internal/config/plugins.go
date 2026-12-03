@@ -1334,6 +1334,30 @@ func TestPluginLockPlacementGate(t *testing.T) {
 		err := placement(t, "plugin_dir", dir+sep, filepath.Join(dir, "plugins.lock.json")+sep)
 		requireRefused(t, err, "plugin_dir")
 	})
+	t.Run("lock ending in a separator on an existing file outside plugin_dir refused", func(t *testing.T) {
+		// R6-C5: before the kernel-faithful resolver rule this spelling passed
+		// the gate, booted once with empty lock state, and the next boot died
+		// because the reader cannot open a trailing separator on a file.
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		lock := filepath.Join(root, "config", "plugins.lock.json")
+		if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(lock, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := placement(t, "plugin_dir", dir, lock+string(filepath.Separator))
+		if err == nil {
+			t.Fatal("lock ending in a separator on an existing file accepted, want a refusal")
+		}
+		if !strings.Contains(err.Error(), "plugin_lock_file:") {
+			t.Fatalf("refusal must name plugin_lock_file: %v", err)
+		}
+	})
 	t.Run("deep non-existent parent inside plugin_dir refused", func(t *testing.T) {
 		dir := t.TempDir()
 		err := placement(t, "plugin_dir", dir, filepath.Join(dir, "a", "b", "c", "plugins.lock.json"))

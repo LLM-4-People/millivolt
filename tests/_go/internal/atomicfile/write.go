@@ -122,42 +122,38 @@ func TestWriteFileFollowsSymlinkChain(t *testing.T) {
 	}
 }
 
-// TestWriteFileTrailingSeparatorNormalization pins the accepted trailing-
-// separator contract: the shared resolver drops the empty final component, so
-// WriteFile("f/") writes f, matching the placement gate's normalization rather
-// than kernel-exact ENOTDIR semantics. Both spellings name one regular file,
-// and a write through either replaces the same entry.
-func TestWriteFileTrailingSeparatorNormalization(t *testing.T) {
+// TestWriteFileTrailingSeparatorRefused pins the kernel-faithful trailing-
+// separator refusal: a separator after an existing regular file answers
+// ENOTDIR through the shared resolver, so a writer never commits to a spelling
+// the readers cannot open (before R6-C5 the empty final component was dropped
+// and WriteFile("f/") silently wrote f). A directory with a trailing separator
+// and a missing leaf with one stay writable, so a first commit still succeeds.
+func TestWriteFileTrailingSeparatorRefused(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "document.yaml")
-	if err := WriteFile(path+"/", []byte("first\n"), 0o600); err != nil {
-		t.Fatalf("trailing-separator write refused: %v", err)
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
+	if err := WriteFile(path, []byte("first\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !info.Mode().IsRegular() {
-		t.Fatalf("landing mode = %v, want a regular file at the clean spelling", info.Mode())
+	err := WriteFile(path+"/", []byte("second\n"), 0o600)
+	if !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("trailing-separator write error = %v, want ENOTDIR", err)
 	}
 	if got := readFile(t, path); got != "first\n" {
-		t.Fatalf("clean-spelling content = %q, want the trailing-separator write", got)
+		t.Fatalf("refused write changed the content to %q", got)
 	}
-	if err := WriteFile(path, []byte("second\n"), 0o600); err != nil {
-		t.Fatal(err)
+	missing := filepath.Join(dir, "new.yaml")
+	if err := WriteFile(missing+"/", []byte("created\n"), 0o600); err != nil {
+		t.Fatalf("trailing separator on a missing leaf refused: %v", err)
 	}
-	if err := WriteFile(path+"/", []byte("third\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, path); got != "third\n" {
-		t.Fatalf("replaced content = %q, want both spellings to name one entry", got)
+	if got := readFile(t, missing); got != "created\n" {
+		t.Fatalf("missing-leaf content = %q", got)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "document.yaml" {
-		t.Fatalf("directory entries = %v, want only the clean spelling", entries)
+	if len(entries) != 2 {
+		t.Fatalf("directory entries = %v, want only the two separator-free spellings", entries)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // MaxSymlinkHops is the one symlink budget every resolution shares. It mirrors
@@ -43,6 +44,16 @@ type Resolution struct {
 // link, a real directory or an absent name the attacker can create, so the
 // spelling being operator-configured does not make the entry operator-trusted.
 // A resolution error other than absence is returned so callers fail closed.
+//
+// A raw spelling ending in a separator is refused with ENOTDIR exactly when the
+// kernel refuses it: the leaf's final resolved component exists and is not a
+// directory. A directory keeps its trailing separator, and a missing leaf with
+// one stays accepted as absence, so a first commit can still create it.
+//
+// An absent non-final component followed by ".." is deliberate: the kernel
+// answers ENOENT at the absent component, while this walk applies ".." to the
+// literally appended prefix and resolves the spelling to the collapsed
+// physical location, where a writer then commits.
 func Resolve(path string) (Resolution, error) {
 	if path == "" {
 		return Resolution{}, errors.New("empty path")
@@ -69,6 +80,11 @@ func Resolve(path string) (Resolution, error) {
 	resolved, err := w.walk(comps[len(comps)-1:], parent)
 	if err != nil {
 		return Resolution{}, err
+	}
+	if strings.HasSuffix(path, string(filepath.Separator)) {
+		if fi, err := os.Stat(resolved); err == nil && !fi.IsDir() {
+			return Resolution{}, &os.PathError{Op: "stat", Path: path, Err: syscall.ENOTDIR}
+		}
 	}
 	return Resolution{Literal: literal, Resolved: resolved, Traversed: w.traversed}, nil
 }

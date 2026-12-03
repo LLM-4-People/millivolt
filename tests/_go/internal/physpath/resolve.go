@@ -268,6 +268,98 @@ func TestResolveMissingComponentsAndDanglingLeaf(t *testing.T) {
 			t.Fatalf("dangling leaf resolved to %q, want its destination %q", got, want)
 		}
 	})
+	// R6-C14: an absent component followed by ".." is the literal-append
+	// policy applied to a non-final component. The kernel fails ENOENT at
+	// the absent component; the resolver instead applies ".." to the literal
+	// prefix, so the spelling collapses to the physical parent. This is
+	// deliberate: the writer commits at the collapsed location.
+	t.Run("missing component followed by dot-dot", func(t *testing.T) {
+		sep := string(filepath.Separator)
+		data := filepath.Join(root, "data")
+		present := filepath.Join(data, "lock.json")
+		writeSentinel(t, present)
+		raw := data + sep + "missing" + sep + ".." + sep + "lock.json"
+		got, err := ResolveTarget(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != present {
+			t.Fatalf("ResolveTarget(%q) = %q, want the collapsed target %q", raw, got, present)
+		}
+		if _, err := os.Stat(raw); !errors.Is(err, syscall.ENOENT) {
+			t.Fatalf("os.Stat(%q) error = %v, want ENOENT like the kernel", raw, err)
+		}
+	})
+}
+
+// TestResolveTrailingSeparatorMatchesKernel pins the trailing-separator rule
+// shared with the kernel: a separator after an existing non-directory is
+// ENOTDIR, after an existing directory it is accepted, and after a missing
+// leaf it is accepted as absence (ENOENT for the kernel). Before R6-C5 the
+// resolver dropped the empty final component, so a lock path ending in a
+// separator passed the placement gate, could not be opened by the reader, and
+// the next boot failed late. Each row asserts Resolve and os.Stat agree on
+// success or on the ENOTDIR versus ENOENT class.
+func TestResolveTrailingSeparatorMatchesKernel(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "lock.json")
+	writeSentinel(t, file)
+	dir := filepath.Join(root, "state")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link.json")
+	if err := os.Symlink(file, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	sep := string(filepath.Separator)
+	for _, tc := range []struct {
+		name    string
+		raw     string
+		wantErr error // nil: accepted
+	}{
+		{"regular file", file + sep, syscall.ENOTDIR},
+		{"symlink to a regular file", link + sep, syscall.ENOTDIR},
+		{"directory", dir + sep, nil},
+		{"missing leaf", filepath.Join(root, "missing.json") + sep, nil},
+		{"doubled separator on a regular file", file + sep + sep, syscall.ENOTDIR},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := Resolve(tc.raw)
+			_, statErr := os.Stat(tc.raw)
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("Resolve(%q) refused: %v", tc.raw, err)
+				}
+				want := strings.TrimRight(tc.raw, sep)
+				if res.Resolved != want {
+					t.Fatalf("Resolve(%q) = %q, want the separator-free spelling %q", tc.raw, res.Resolved, want)
+				}
+				return
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Resolve(%q) error = %v, want %v", tc.raw, err, tc.wantErr)
+			}
+			if !errors.Is(statErr, tc.wantErr) {
+				t.Fatalf("kernel disagrees: os.Stat(%q) error = %v, want %v", tc.raw, statErr, tc.wantErr)
+			}
+			var pathErr *os.PathError
+			if !errors.As(err, &pathErr) || pathErr.Path != tc.raw {
+				t.Fatalf("Resolve(%q) error = %v, want an *os.PathError naming the raw spelling", tc.raw, err)
+			}
+		})
+	}
+	// Improper usage: a spelling that is only separators names the root and
+	// stays accepted, like the kernel.
+	t.Run("only separators", func(t *testing.T) {
+		res, err := Resolve(sep + sep)
+		if err != nil {
+			t.Fatalf("Resolve(%q) refused: %v", sep+sep, err)
+		}
+		if res.Resolved != sep {
+			t.Fatalf("Resolve(%q) = %q, want the root", sep+sep, res.Resolved)
+		}
+	})
 }
 
 // TestResolveRejectsEmptyAndLoops pins the fail-closed edges: an empty path is

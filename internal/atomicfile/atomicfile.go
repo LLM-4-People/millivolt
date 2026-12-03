@@ -18,13 +18,12 @@ import (
 // replaced by a regular file and leaving a stale target behind. Resolution is
 // the same kernel-mirroring walk the placement gates use, so a policy that
 // validated a physical location and this commit can never disagree about where
-// the bytes land. A trailing separator normalizes to the clean spelling (the
-// resolver drops the empty final component), so WriteFile("f/") writes f; this
-// matches the placement gate's trailing-separator normalization and is
-// accepted, not kernel-exact ENOTDIR semantics. The temporary file is created
-// beside the resolved target, so the publish rename stays within one directory
-// and one mount; the target's existing permission bits are preserved and a new
-// target gets perm.
+// the bytes land. A trailing separator is refused like the kernel refuses it:
+// WriteFile("f/") fails with ENOTDIR when f exists and is not a directory, so
+// a writer can never commit to a spelling the readers cannot open. The
+// temporary file is created beside the resolved target, so the publish rename
+// stays within one directory and one mount; the target's existing permission
+// bits are preserved and a new target gets perm.
 //
 // The diagnostic names both the requested path and the resolved target when a
 // symlink led elsewhere, so a write that lands in an unexpected place is
