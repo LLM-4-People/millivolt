@@ -124,6 +124,11 @@ Digest pins (`plugin_lock_file`) bind the active archive bytes at rest and at
 boot. A bad manifest, signature, pin, digest, export or version floor fails the
 whole boot rather than loading a partial set.
 
+The `github:` installer checks its allow-list by hostname and does not refuse
+private addresses or pin DNS. It relies on the host's resolver and on the
+transport's certificate checks, so use egress controls when the host's resolver
+is not trusted.
+
 ### Fetch boundary
 
 The generic `http:fetch` capability is deny by default. The host enforces HTTPS
