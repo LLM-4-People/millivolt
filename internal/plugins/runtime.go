@@ -243,6 +243,9 @@ func NewRuntime(ctx context.Context) (*Runtime, error) {
 	out := &Runtime{rt: r, httpAllowHosts: map[string]struct{}{}}
 	// The boot-unique revision seed: crypto/rand never fails on the supported
 	// platforms (Go 1.24+), the same read the ring's feedID owner makes.
+	// crypto/rand.Read documents that it never returns an error and always
+	// fills b, so discarding both results here is deliberate, not an
+	// unchecked read.
 	var seed [8]byte
 	_, _ = rand.Read(seed[:])
 	out.slowRev.Store(binary.LittleEndian.Uint64(seed[:]))
