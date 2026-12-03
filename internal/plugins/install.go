@@ -14,9 +14,13 @@ import (
 )
 
 // mutationMu serializes every plugin mutation's check-and-commit and the
-// process-lifetime plugin_dir claim registry across the process: InstallFile,
-// InstallSource, Uninstall, Update, Rollback, Pin, boot recovery and handoff
-// release/re-acquire. The lock document is a read-modify-write of one file;
+// process-lifetime plugin_dir claim registry across the process. Its holders
+// fall in four categories: the install path (InstallFile and InstallSource,
+// the Uninstall, staging-sweep and boot-adoption helpers), the committed-state
+// transitions (Update, Rollback and Pin), the archive recovery and
+// pending-transaction reconciliation (recoverArchive and
+// reconcileArchiveCommits), and the claim registry (ClaimDir and ReleaseDir).
+// The lock document is a read-modify-write of one file;
 // without this fence two concurrent same-id installs both pass the existence
 // check, the second rename silently replaces the first and both report success
 // (R1-13). Every holder re-reads the committed lock document inside the fence
