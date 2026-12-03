@@ -15,6 +15,7 @@ import (
 
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
+	"golang.org/x/net/http2"
 )
 
 // doWithRetry executes the upstream request, transparently absorbing transient
@@ -368,8 +369,10 @@ func outcomeClass(resp *http.Response, typ, code string) metrics.ErrorClass {
 // HTTP response received) is a transient failure worth retrying. The caller
 // must have already ruled out caller-abort via ctx.Err() - this only classifies
 // genuine upstream/network failures. Retryable: header/i/o timeouts, connection
-// reset/refused, unexpected EOF, DNS timeout/temporary. Not retryable: DNS
-// NXDOMAIN (host doesn't exist), TLS/cert errors, and other permanent failures.
+// reset/refused, unexpected EOF, DNS timeout/temporary, and an HTTP/2 peer
+// stream reset. Not retryable: DNS NXDOMAIN (host doesn't exist), TLS/cert
+// errors, an HTTP/2 peer demanding an incompatible ALPN (HTTP/1.1 required or
+// inadequate security), and other permanent failures.
 func isRetryableTransportErr(err error) bool {
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
@@ -385,6 +388,22 @@ func isRetryableTransportErr(err error) bool {
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
 		return true
+	}
+	// An HTTP/2 peer reset ("stream error: stream ID N; PROTOCOL_ERROR;
+	// received from peer") arrives from client.Do when the peer aborts the
+	// request stream before any response header, so nothing reached the
+	// client and a fresh stream or connection can clear a transient peer
+	// condition. net/http returns its internal StreamError, whose As method
+	// converts into the x/net type the cursor transport returns directly; the
+	// VALUE target is required because that As fills a struct (a pointer
+	// target makes it decline). Two codes are permanent ALPN mismatches a
+	// re-send cannot satisfy, so they stay final; every other code
+	// (PROTOCOL_ERROR, INTERNAL_ERROR, REFUSED_STREAM, CANCEL, ...) is
+	// transient.
+	var streamErr http2.StreamError
+	if errors.As(err, &streamErr) {
+		return streamErr.Code != http2.ErrCodeInadequateSecurity &&
+			streamErr.Code != http2.ErrCodeHTTP11Required
 	}
 	// Connection dropped mid-handshake.
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)

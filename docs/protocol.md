@@ -332,6 +332,16 @@ The proxy can retry transient transport failures, 429 and 5xx before
 returning the final response, and retryable in-band error events on an open
 stream before any generation content was relayed.
 
+A transport failure is transient when it is a header or body timeout, a
+connection reset or refusal, an unexpected EOF, a temporary DNS failure, or an
+HTTP/2 stream reset the peer sent before any response header (for example
+`PROTOCOL_ERROR`, `INTERNAL_ERROR`, `REFUSED_STREAM` or `CANCEL`). A re-send
+opens a fresh stream and, when the transport marks the connection unusable (a
+protocol error, for example), a fresh connection. A permanent transport
+failure is surfaced without retrying: DNS NXDOMAIN, a TLS or certificate
+rejection, or a peer that requires HTTP/1.1 or security parameters this
+connection cannot negotiate.
+
 Durable quota/billing 429s follow `quota_pause_mode` instead of the transient retry ladder:
 `off` (default) surfaces them immediately; `retry` parks the triggering request
 and every new request to the same OpenAI-wire provider behind a recovery
