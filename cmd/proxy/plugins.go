@@ -178,8 +178,9 @@ type pluginStatusDoc struct {
 }
 
 // pluginDeliveryStatus surfaces the async fan-out's bounded queue and its
-// exact drop total, so queue-full loss is visible to the operator instead of
-// silent (R1-4).
+// counted drop total. A send landing after the final shutdown sweep is neither
+// delivered nor counted; within that counted window, queue-full loss is visible
+// to the operator instead of silent (R1-4).
 type pluginDeliveryStatus struct {
 	QueueCapacity int    `json:"queue_capacity"`
 	Dropped       uint64 `json:"dropped"`

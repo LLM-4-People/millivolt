@@ -1537,6 +1537,49 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("`conversation_id` labels", mcp)
         self.assertIn("not `client_ip`", mcp)
 
+    @staticmethod
+    def _prose_without_comment_markers(text):
+        """Lowercase text with //, /* */ and <!-- --> markers removed and
+        whitespace collapsed, so a sentence wrapped across comment lines reads
+        as one sentence."""
+        text = re.sub(r"//[^\n]*", lambda m: " " + m.group(0)[2:], text)
+        text = re.sub(r"/\*|\*/|<!--|-->", " ", text)
+        return re.sub(r"\s+", " ", text).lower()
+
+    def test_delivery_drop_total_is_counted_with_shutdown_residual(self):
+        """The status field is a counted total, not an exact total for every
+        lost event: a send after the final shutdown sweep is neither delivered
+        nor counted (M3, FE-3, PROD-7)."""
+        caveat = "a send landing after the final shutdown sweep is neither delivered nor counted"
+        for path in (
+            "docs/routes.md",
+            "skills/millivolt-plugin/references/operator-flow.md",
+            "cmd/proxy/plugins.go",
+            "internal/web/static/js/plugins.js",
+        ):
+            text = self._prose_without_comment_markers(self.read(path))
+            self.assertIn("counted drop total", text, path)
+            self.assertIn(caveat, text, path)
+            self.assertNotRegex(text, r"\bexact drop total\b", path)
+        # The delivery owner states the same residual in its own words.
+        implementation = self._prose_without_comment_markers(
+            self.read("cmd/proxy/plugin_delivery.go"))
+        self.assertIn("neither delivered nor counted", implementation)
+        self.assertIn("after that sweep", implementation)
+        self.assertNotRegex(implementation, r"\bexact drop total\b")
+
+    def test_delivery_prose_normaliser_strips_comment_markers(self):
+        """A Go comment wrapped across two // lines matches the sentence, and
+        the banned overstated phrase stays banned in every marker style."""
+        wrapped = ("// The queue reports its counted drop total. A send landing\n"
+                   "// after the final shutdown sweep is neither delivered nor counted.\n")
+        text = self._prose_without_comment_markers(wrapped)
+        self.assertIn("a send landing after the final shutdown sweep is neither delivered nor counted", text)
+        self.assertNotRegex(text, r"//", "comment markers must not survive normalisation")
+        overstated = ("<!-- the exact drop total --> /* exact drop total */ "
+                      "// exact drop total\n")
+        self.assertRegex(self._prose_without_comment_markers(overstated), r"\bexact drop total\b")
+
     def test_authoring_guide_documents_the_plugin_source_declaration(self):
         """The producer's optional verify_provider declaration field is
         discoverable in the authoring guide's source section, with its

@@ -324,8 +324,10 @@ function plugStagedInstallHTML(entry) {
     `</div>`;
 }
 
-// plugDeliveryHTML surfaces the async fan-out's bounded queue and its exact drop
-// total, so queue-full loss is visible instead of silent.
+// plugDeliveryHTML surfaces the async fan-out's bounded queue and its counted
+// drop total. A send landing after the final shutdown sweep is neither delivered
+// nor counted; within that counted window, queue-full loss is visible instead of
+// silent.
 function plugDeliveryHTML(delivery) {
   if (!delivery || typeof delivery !== 'object') return '';
   const cap = isCount(delivery.queue_capacity) ? delivery.queue_capacity : 0;
