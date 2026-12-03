@@ -332,7 +332,7 @@ function plugDeliveryHTML(delivery) {
   if (!delivery || typeof delivery !== 'object') return '';
   const cap = isCount(delivery.queue_capacity) ? delivery.queue_capacity : 0;
   const dropped = isCount(delivery.dropped) ? delivery.dropped : 0;
-  return `<div class="plug-delivery"><span class="plug-delivery-label">Delivery queue</span>` +
+  return `<div class="plug-delivery" role="group" aria-label="Delivery queue"><span class="plug-delivery-label">Delivery queue</span>` +
     `<span>capacity ${fmt(cap)}</span>` +
     `<span class="${dropped ? 'plug-warn' : ''}">${vt(fmt(dropped), fmtFull(dropped))} dropped</span></div>`;
 }
@@ -341,7 +341,7 @@ function plugRecoveriesHTML(recoveries) {
   if (!Array.isArray(recoveries) || !recoveries.length) return '';
   const rows = recoveries.map(r => `<li><span class="plug-id">${escapeHtml(String(r.id))}</span> ` +
     `<span class="plug-ver">v${escapeHtml(String(r.version))}</span> recovered from ${vt(String(r.archive))}</li>`).join('');
-  return `<div class="plug-recoveries"><span class="plug-recoveries-label">Boot recoveries</span><ul>${rows}</ul></div>`;
+  return `<div class="plug-recoveries" role="group" aria-label="Boot recoveries"><span class="plug-recoveries-label">Boot recoveries</span><ul>${rows}</ul></div>`;
 }
 
 function renderPluginModules() {
@@ -361,10 +361,14 @@ function renderPluginModules() {
   const errorHTML = installError
     ? `<p class="plug-empty plug-bad" role="alert">Committed install state is unknown: ${escapeHtml(installError)}</p>`
     : '';
-  const list = (modules.length ? modules.map(plugModuleHTML).join('')
+  const list = (modules.length ? modules.map(m => plugModuleHTML(plugStripFormatControls(m))).join('')
     : '<p class="plug-empty">No plugin modules are loaded.</p>') +
     staged.map(plugStagedInstallHTML).join('');
-  box.innerHTML = errorHTML + list + plugDeliveryHTML(pluginDoc.delivery) + plugRecoveriesHTML(st.recoveries);
+  // Metric names and the license are guest-controlled free text, so the
+  // module region passes through the same format-control cleaner as the
+  // descriptors; escapeHtml and vt do not remove Unicode Cf (R6-C6).
+  box.innerHTML = errorHTML + list + plugDeliveryHTML(pluginDoc.delivery) +
+    plugRecoveriesHTML(Array.isArray(st.recoveries) ? st.recoveries.map(plugStripFormatControls) : st.recoveries);
 }
 
 // plugToolHTML renders one declared tool: name, capability and description.
@@ -811,8 +815,9 @@ async function pluginInstallSource() {
 // like every plugin mutation that stages code. The count is not known without
 // a dry run; the directory and the server's inbox_cap fact (the same
 // maxInboxEntries owner the scan gate enforces, V-FN2) are the honest
-// pre-action facts. An absent or malformed cap omits the count clause instead
-// of inventing a number.
+// pre-action facts: the dialog states the gate the scan enforces, a refusal
+// above the cap, never a package count. An absent or malformed cap omits the
+// clause instead of inventing a number.
 async function pluginInbox() {
   const cfg = (pluginDoc && pluginDoc.config) || {};
   const inboxDir = String(cfg.inbox_dir || '');
@@ -820,7 +825,7 @@ async function pluginInbox() {
   const ok = await ocConfirm({
     title: 'Install from inbox',
     body: 'Install the .mvplugin packages in ' + (inboxDir || 'the configured inbox directory') +
-      '? ' + (cap ? 'Up to ' + fmt(cap) + ' packages can be staged at once, and they load' : 'They load') +
+      '? ' + (cap ? 'The inbox is refused when it holds more than ' + fmt(cap) + ' entries, so nothing is staged; they load' : 'They load') +
       ' after a process restart.',
     confirm: 'Install',
     home: '#view-plugins',
