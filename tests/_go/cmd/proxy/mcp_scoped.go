@@ -305,3 +305,39 @@ func TestMCPHTTPEndpointScopedToolExecution(t *testing.T) {
 		t.Fatal("a scoped internal call escaped to the inference catch-all")
 	}
 }
+
+// TestMCPScopedTokenMinimumLengthAdmission is the R6-C22 regression for the
+// documented scoped-token length band (mcp.OperatorTokenMinLen bytes when
+// presented). The credential store compares digests only, so a token shorter
+// than the band whose digest is in the file must still be refused at the
+// admission read; the full operator token is length-checked at boot.
+func TestMCPScopedTokenMinimumLengthAdmission(t *testing.T) {
+	entry := func(id, token string) string {
+		sum := sha256.Sum256([]byte(token))
+		return fmt.Sprintf(`{"id":%q,"hash":%q,"scopes":["read:metrics"]}`, id, hex.EncodeToString(sum[:]))
+	}
+	one := "x"
+	short := strings.Repeat("s", mcp.OperatorTokenMinLen-1)
+	band := strings.Repeat("b", mcp.OperatorTokenMinLen)
+	store := scopeTestStoreFromJSON(t, `{"credentials":[`+
+		entry("one", one)+`,`+entry("short", short)+`,`+entry("band", band)+`]}`)
+	gate := newOperatorGateWithCredentials(mcpEndpointToken, store, nil)
+	for _, tc := range []struct {
+		name     string
+		token    string
+		admitted bool
+	}{
+		{"one byte", one, false},
+		{"one below the band", short, false},
+		{"at the band", band, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			request.Header.Set("Authorization", "Bearer "+tc.token)
+			_, _, ok := gate.authorizeMCP(request)
+			if ok != tc.admitted {
+				t.Fatalf("token of %d bytes admitted = %t, want %t", len(tc.token), ok, tc.admitted)
+			}
+		})
+	}
+}
