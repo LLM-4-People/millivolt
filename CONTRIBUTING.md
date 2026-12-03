@@ -445,6 +445,8 @@ work on top of a failing run.
 
 For changes to configuration, update the Config/default/validation/schema owners
 and regenerate the example as described in [configuration](docs/configuration.md).
+The example has one derived file: regenerate `scripts/gallery/capture.yaml` in
+the same change with `python3 -B -O -m scripts.gallery.capture_config --write`.
 Do not edit `proxy.yaml`: it may be a running operator's configuration.
 
 ## Isolated development
