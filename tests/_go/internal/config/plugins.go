@@ -28,6 +28,64 @@ var pluginPathFields = []struct {
 	{"plugin_inbox_dir", func(c *Config, v string) { c.PluginInboxDir = v }},
 }
 
+// TestPluginPathWhitespaceAndControlBytesRefused is the R6-C10 regression:
+// the length-only gate admitted a whitespace-only or control-byte path, which
+// one owner trimmed to "off" (rule packs) while another claimed it as a
+// directory named with spaces. Every path key refuses the spelling at
+// Validate, naming itself, and the plain spellings stay accepted.
+func TestPluginPathWhitespaceAndControlBytesRefused(t *testing.T) {
+	refused := []struct {
+		name  string
+		value string
+	}{
+		{"whitespace only", "   "},
+		{"leading space", " /srv/plugins"},
+		{"trailing space", "/srv/plugins "},
+		{"NUL byte", "/srv/plu\x00gins"},
+		{"newline", "/srv/plugins\n"},
+	}
+	for _, f := range pluginPathFields {
+		for _, tc := range refused {
+			t.Run(f.key+" "+tc.name, func(t *testing.T) {
+				c := Default()
+				f.set(c, tc.value)
+				if f.key == "plugin_inbox_dir" {
+					c.PluginDir = "pdir"
+					c.PluginLockFile = "plock.json"
+				}
+				err := c.Validate()
+				if err == nil {
+					t.Fatalf("%s = %q accepted, want a refusal", f.key, tc.value)
+				}
+				if !strings.HasPrefix(err.Error(), f.key+":") {
+					t.Fatalf("refusal must name %s itself: %v", f.key, err)
+				}
+			})
+		}
+		t.Run(f.key+" plain spelling accepted", func(t *testing.T) {
+			c := Default()
+			f.set(c, "/srv/plugins/inner space")
+			if f.key == "plugin_inbox_dir" {
+				c.PluginDir = "pdir"
+				c.PluginLockFile = "plock.json"
+			}
+			if err := c.Validate(); err != nil {
+				t.Fatalf("%s with an inner space rejected: %v", f.key, err)
+			}
+		})
+	}
+	// The exact divergence: an enabled platform with a whitespace-only
+	// plugin_dir used to load, skip rule packs and claim a directory named
+	// with spaces.
+	c := Default()
+	c.PluginsEnabled = true
+	c.PluginDir = "   "
+	err := c.Validate()
+	if err == nil || !strings.HasPrefix(err.Error(), "plugin_dir:") {
+		t.Fatalf("enabled platform with a whitespace-only plugin_dir: %v", err)
+	}
+}
+
 // TestPluginPathLengthChecksAreIndependent is the R1-22 regression: the
 // ported PR checked plugin_inbox_dir only inside an over-long plugin_lock_file
 // branch and named the wrong field, so an over-long lock path alone loaded

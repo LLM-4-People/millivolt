@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/physpath"
@@ -875,6 +876,13 @@ func validatePlugins(c *Config) error {
 	} {
 		if len(path.value) > RulePackMaxPathLen {
 			return fmt.Errorf("%s: path must be at most %d bytes", path.key, RulePackMaxPathLen)
+		}
+		// A path with surrounding whitespace or a control byte is refused
+		// here, once, so no consumer can read the same spelling two ways:
+		// a whitespace-only plugin_dir used to skip rule packs (trimmed) and
+		// still be claimed as a directory named with spaces (untrimmed).
+		if trimmed := strings.TrimSpace(path.value); trimmed != path.value || strings.ContainsFunc(trimmed, unicode.IsControl) {
+			return fmt.Errorf("%s: path must not contain leading or trailing whitespace or control bytes", path.key)
 		}
 	}
 	if err := validatePluginFilePlacement(c); err != nil {

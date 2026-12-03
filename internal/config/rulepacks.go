@@ -145,7 +145,7 @@ func ApplyRulePacks(base *Config, verify PackVerifier) (*Config, []RulePackOrigi
 		return nil, nil, fmt.Errorf("rule packs: nil config")
 	}
 	out := base.Clone()
-	if !base.PluginsEnabled || strings.TrimSpace(base.PluginDir) == "" {
+	if !base.PluginsEnabled || base.PluginDir == "" {
 		return out, nil, nil
 	}
 	if len(base.PluginDir) > RulePackMaxPathLen {
