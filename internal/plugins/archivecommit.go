@@ -242,6 +242,9 @@ func writeDurableArchiveCommitFile(path string, raw []byte) error {
 	return syncArchiveCommitPath(filepath.Dir(path))
 }
 
+// syncArchiveCommitPath fsyncs one archive commit path, a file or its
+// directory; os.Open opens both kinds and Sync asks the kernel for the same
+// durability on either.
 func syncArchiveCommitPath(path string) error {
 	p, err := os.Open(path)
 	if err != nil {
