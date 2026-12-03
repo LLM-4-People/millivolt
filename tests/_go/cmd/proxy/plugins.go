@@ -711,6 +711,55 @@ func TestAdminPluginUploadOversizedRefused(t *testing.T) {
 	}
 }
 
+// TestAdminPluginUploadBodyCapRefused is the R6-C9 regression for the request
+// body cap itself: the over-cap test above is answered by the per-part file
+// cap (32 MiB) before the body cap (archive cap plus multipart overhead) is
+// consulted, so deleting the body cap left that test green. Here every part
+// stays far under the file cap and only the multipart envelope pushes the body
+// past the body cap, so the refusal can come from the body cap alone.
+func TestAdminPluginUploadBodyCapRefused(t *testing.T) {
+	cfg := pluginDirConfig(t)
+	before := pluginUploadTempFiles(t, cfg.PluginDir)
+	pr, pw := io.Pipe()
+	writer := multipart.NewWriter(pw)
+	go func() {
+		// Each 1 MiB non-file part is drained and skipped by the handler; the
+		// envelope needs more than pluginUploadBodyCap of them to cross the
+		// body cap with no file part anywhere near the file cap.
+		chunk := make([]byte, 1<<20)
+		for written := 0; written <= pluginUploadBodyCap; {
+			part, err := writer.CreateFormField("padding")
+			if err != nil {
+				pw.CloseWithError(err)
+				return
+			}
+			if _, err := part.Write(chunk); err != nil {
+				return
+			}
+			written += len(chunk)
+		}
+		writer.Close()
+		pw.Close()
+	}()
+	req := httptest.NewRequest(http.MethodPost, "/admin/plugins/install", pr)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := httptest.NewRecorder()
+	handlePluginInstall(cfg, nil, nil).ServeHTTP(rec, req)
+	pr.Close()
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("over-cap body status = %d: %s", rec.Code, rec.Body.String())
+	}
+	// The refusal must come from the body cap, not from the no-file-part
+	// refusal: without the cap the handler drains every padding part and
+	// answers "invalid plugin upload" with the same 400.
+	if !strings.Contains(rec.Body.String(), "request body too large") {
+		t.Fatalf("over-cap body must report the body cap: %s", rec.Body.String())
+	}
+	if after := pluginUploadTempFiles(t, cfg.PluginDir); len(after) != len(before) {
+		t.Fatalf("over-cap body leaked temp files: %v", after)
+	}
+}
+
 // TestAdminPluginUploadCleanupOnRefusal proves the cleanup defer registered
 // before the part loop removes the staged temp file on the second-file
 // refusal path (the PR leaked it, R1-36).
