@@ -95,10 +95,7 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 	if pkg.Manifest.ID != id {
 		return nil, NewRefusal(fmt.Errorf("update id %q does not match installed plugin %q", pkg.Manifest.ID, id))
 	}
-	if err := trust.Verify(pkg.Manifest); err != nil {
-		return nil, err
-	}
-	if err := CheckMinMillivolt(pkg.Manifest.MinMillivolt); err != nil {
+	if err := verifyPackagePolicy(pkg, trust); err != nil {
 		return nil, err
 	}
 	comparison, err := millivolt.CompareVersions(pkg.Manifest.Version, state.Version)
