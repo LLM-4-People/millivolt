@@ -236,41 +236,29 @@ func writeDurableArchiveCommitFile(path string, raw []byte) error {
 	if err := atomicfile.WriteFileNoFollow(path, raw, 0o600); err != nil {
 		return err
 	}
-	if err := syncArchiveCommitFile(path); err != nil {
+	if err := syncArchiveCommitPath(path); err != nil {
 		return err
 	}
-	return syncArchiveCommitDir(filepath.Dir(path))
+	return syncArchiveCommitPath(filepath.Dir(path))
 }
 
-func syncArchiveCommitFile(path string) error {
-	file, err := os.Open(path)
+func syncArchiveCommitPath(path string) error {
+	p, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
+	if err := p.Sync(); err != nil {
+		_ = p.Close()
 		return err
 	}
-	return file.Close()
-}
-
-func syncArchiveCommitDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	if err := dir.Sync(); err != nil {
-		_ = dir.Close()
-		return err
-	}
-	return dir.Close()
+	return p.Close()
 }
 
 func removeArchiveCommitPending(pluginDir, pendingPath string) error {
 	if err := os.Remove(pendingPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return syncArchiveCommitDir(pluginDir)
+	return syncArchiveCommitPath(pluginDir)
 }
 
 func cleanupArchiveCommitStages(pluginDir, id string) error {
@@ -399,15 +387,15 @@ func applyArchiveCommitRecovery(pluginDir string, plan archiveCommitRecoveryPlan
 	if err := restoreArchive(previousPath, plan.selectedRoles.oldPrevious, plan.selectedRoles.hadOldPrevious); err != nil {
 		return fmt.Errorf("restore previous archive: %w", err)
 	}
-	if err := syncArchiveCommitFile(activePath); err != nil {
+	if err := syncArchiveCommitPath(activePath); err != nil {
 		return err
 	}
 	if plan.selectedRoles.hadOldPrevious {
-		if err := syncArchiveCommitFile(previousPath); err != nil {
+		if err := syncArchiveCommitPath(previousPath); err != nil {
 			return err
 		}
 	}
-	if err := syncArchiveCommitDir(pluginDir); err != nil {
+	if err := syncArchiveCommitPath(pluginDir); err != nil {
 		return err
 	}
 	if err := removeArchiveCommitPending(pluginDir, filepath.Join(pluginDir, archiveCommitPendingName(id))); err != nil {
