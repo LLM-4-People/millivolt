@@ -63,10 +63,12 @@ const (
 	// maxMetricDocBytes bounds one mv_emit_metric document: a name under
 	// maxMetricNameBytes plus one JSON number and its envelope.
 	maxMetricDocBytes = 1 << 10
-	// maxMetricNameBytes bounds one observation name (ABI v1 MaxNameBytes).
+	// maxMetricNameBytes bounds one observation name (ABI v1
+	// max_metric_name_bytes).
 	maxMetricNameBytes = 128
 	// maxPluginMetrics bounds the distinct observation names one instance
-	// retains (ABI v1 MaxMetrics); updates to a known name stay allowed.
+	// retains (ABI v1 max_metric_names); updates to a known name stay
+	// allowed.
 	maxPluginMetrics = 64
 )
 
