@@ -1581,6 +1581,43 @@ class PublishedContracts(unittest.TestCase):
         text = re.sub(r"/\*|\*/|<!--|-->", " ", text)
         return re.sub(r"\s+", " ", text).lower()
 
+    def test_rule_pack_key_vocabulary_pages_match_the_owner(self):
+        """R6-C21: three prose pages list the rule-pack key vocabulary. The
+        allowlist owner is rulePackKeyTable, rendered into the plugins_enabled
+        help (TestRulePackKeysHelpTie ties them) and from there into the
+        generated proxy.example.yaml. Each page must state exactly that set."""
+        example = self.read("proxy.example.yaml")
+        owner = re.search(r"Each pack may contribute only ([^;]+);", example)
+        self.assertIsNotNone(owner, "proxy.example.yaml must render the pack key list")
+        keys = re.findall(r"[a-z_]+", owner.group(1))
+        self.assertTrue(keys)
+        # Each page names its list after a short lead-in; the list may wrap
+        # across lines, so whitespace is collapsed before the tokens are read.
+        for path, lead in (
+            ("docs/plugin-system.md", r"Allowed keys:"),
+            ("docs/configuration.md", r"allowlisted data keys:"),
+            ("docs/architecture.md", r"merges only allowlisted data keys \("),
+        ):
+            text = re.sub(r"\s+", " ", self.read(path))
+            self.assertRegex(text, lead, path)
+            tail = re.split(lead, text, maxsplit=1)[1]
+            self.assertEqual(re.findall(r"`([a-z_]+)`", tail.split(". ", 1)[0] + "."), keys, path)
+
+    def test_plugin_capability_table_matches_the_schema(self):
+        """R6-C21: the capability table in plugin-ecosystem.md must carry the
+        schema's capability set, and every host import it names must be a
+        schema import."""
+        schema = json.loads(self.read("sdk/abi/v1/schema.json"))
+        capabilities = [c["name"] for c in schema["capabilities"]]
+        imports = {i["name"] for i in schema["imports"]}
+        page = self.read("docs/plugin-ecosystem.md")
+        table = page.split("| Capability | Host import | Effect |", 1)[1].split("\n\n", 1)[0]
+        rows = re.findall(r"^\| `([^`]+)` \| ([^|]+) \|", table, re.M)
+        self.assertEqual([name for name, _ in rows], capabilities)
+        for _, host_imports in rows:
+            for name in re.findall(r"`([^`]+)`", host_imports):
+                self.assertIn(name, imports)
+
     def test_delivery_drop_total_is_counted_with_shutdown_residual(self):
         """The status field is a counted total, not an exact total for every
         lost event: a send after the final shutdown sweep is neither delivered
