@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode"
 
 	v1 "github.com/LLM-4-People/millivolt/sdk/abi/v1"
 	"github.com/LLM-4-People/millivolt/sdk/guest/go"
@@ -188,9 +189,11 @@ func TestOutputCapabilitySplit(t *testing.T) {
 }
 
 // TestCleanLogLineParity pins the guest-side sanitizer against the host
-// refusal set (B8 + F2): for every control byte the mock refuses, the
-// sanitized line is accepted, so a guest using guest.CleanLogLine cannot
-// produce a line the real host would deny.
+// refusal set (B8 + F2): for every line the shared refusal table refuses,
+// the sanitized line is accepted, so a guest using guest.CleanLogLine cannot
+// produce a line the real host would deny. The table is generated beside
+// the schema, so a new refused shape is fed to this parity check without a
+// hand-copied row (R10-C6).
 func TestCleanLogLineParity(t *testing.T) {
 	h := New("log")
 	for i := 0; i < len(guestControlBytes); i++ {
@@ -198,6 +201,23 @@ func TestCleanLogLineParity(t *testing.T) {
 		line := guest.CleanLogLine("x" + string(rune(b)) + "y")
 		if !h.Log(line) {
 			t.Fatalf("sanitized line for control %#x was refused: %q", b, line)
+		}
+	}
+	refused, clean := loadLogRefusalVectors(t)
+	for _, vector := range refused {
+		line := guest.CleanLogLine(vector)
+		if strings.ContainsFunc(line, func(r rune) bool {
+			return r < 0x20 || r == 0x7f || unicode.Is(unicode.Cf, r)
+		}) {
+			t.Errorf("sanitized refused vector still carries a refused rune: %q -> %q", vector, line)
+		}
+		if !h.Log(line) {
+			t.Errorf("sanitized refused vector was still refused: %q -> %q", vector, line)
+		}
+	}
+	for _, vector := range clean {
+		if line := guest.CleanLogLine(vector); line != vector {
+			t.Errorf("sanitized clean vector changed: %q -> %q", vector, line)
 		}
 	}
 }
