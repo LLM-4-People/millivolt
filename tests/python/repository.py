@@ -1688,7 +1688,10 @@ class PublishedContracts(unittest.TestCase):
         for token in required:
             with self.subTest(token=token):
                 self.assertIn(token, block)
+        # "Do not restart before capture." is a one-sentence imperative with
+        # no second part to bind, so containment is the strongest check.
         self.assertIn("Do not restart before capture", section)
+        self.assert_prose(section, "if the port is occupied", "change `DEV_PORT`", "CONTRIBUTING.md")
         self.assertIn("if the port is occupied, change `DEV_PORT`", section)
         self.assertNotIn("DEV_CONFIG=proxy.example.yaml", section)
         self.assertNotRegex(section, r"\b180(?:81|82)\b")
@@ -2320,9 +2323,14 @@ class PublishedContracts(unittest.TestCase):
         for path in (
             "docs/routes.md",
             "skills/millivolt-plugin/references/operator-flow.md",
-            "cmd/proxy/plugins.go",
-            "internal/web/static/js/plugins.js",
         ):
+            # Both documents state the claim inside a table row.
+            self.assert_prose(self.read(path), "the async record fan-out", "counted drop total",
+                              path, table=True)
+            self.assert_prose(self.read(path), "the async record fan-out", caveat, path, table=True)
+            text = self._prose_without_comment_markers(self.read(path))
+            self.assertNotRegex(text, r"\bexact drop total\b", path)
+        for path in ("cmd/proxy/plugins.go", "internal/web/static/js/plugins.js"):
             text = self._prose_without_comment_markers(self.read(path))
             self.assertIn("counted drop total", text, path)
             self.assertIn(caveat, text, path)
@@ -2351,12 +2359,15 @@ class PublishedContracts(unittest.TestCase):
         discoverable in the authoring guide's source section, with its
         neutral default and the producer source owner, so it cannot become
         undocumented again (R2-C31)."""
-        guide = re.sub(r"\s+", " ", self.read("docs/plugin-authoring.md"))
+        guide = self.read("docs/plugin-authoring.md")
         self.assertIn("Declare the plugin source", guide)
-        manifest = guide.split("Declare the plugin source", 1)[1].split(" ## ", 1)[0]
-        self.assertIn("verify_provider", manifest)
-        self.assertIn("example.test", manifest)
-        self.assertIn("../cmd/pluginpkg/package.go", manifest)
+        self.assert_prose(guide, "The optional `verify_provider` field",
+                          "names the provider label the producer's verification event carries",
+                          "docs/plugin-authoring.md")
+        self.assert_prose(guide, "The optional `verify_provider` field", "../cmd/pluginpkg/package.go",
+                          "docs/plugin-authoring.md")
+        self.assert_prose(guide, "producer publishes the neutral", "`example.test`",
+                          "docs/plugin-authoring.md")
 
     def test_dashboard_copy_keeps_global_totals_global(self):
         # The KPI band stays global while explorer cards, timelines and the
