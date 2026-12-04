@@ -1081,6 +1081,19 @@ class RepositoryChecks(unittest.TestCase):
             [("sdk/mock/host_test.go", "log.SetOutput(io.Discard)\n")]),
             [f"sdk/mock/host_test.go:1: raw log.SetOutput - test log "
              f"capture must cross {owner}.Capture, the one synchronized sink owner"])
+        # R7-C17: an aliased import of log is the same installation; the
+        # detector resolves the alias before the call scan. A dot import
+        # stays unresolved and the docstring says so.
+        for text, line in (
+            ('import stdlog "log"\nstdlog.SetOutput(&b)\n', 2),
+            ('import (\n\t"io"\n\txlog "log"\n)\nxlog.\n\tSetOutput(io.Discard)\n', 5),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(check.raw_log_capture_errors(
+                    [("tests/_go/internal/proxy/x.go", text)]),
+                    [f"tests/_go/internal/proxy/x.go:{line}: raw log.SetOutput - test log "
+                     f"capture must cross {owner}.Capture, the one synchronized sink owner"])
+        self.assertIn("dot import", check.raw_log_capture_errors.__doc__)
 
     @unittest.skipUnless(shutil.which("git"), "git is required for the source inventory")
     def test_real_tree_has_no_raw_log_capture(self):

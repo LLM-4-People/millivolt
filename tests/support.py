@@ -1052,6 +1052,14 @@ def artifact_gzip_choke_point_errors(pairs):
 # the restore reinstates the true previous writer and flags.
 LOG_CAPTURE_OWNER = 'internal/logging/logtest'
 _LOG_SET_OUTPUT = re.compile(r'\blog\s*\.\s*SetOutput\s*\(')
+_LOG_IMPORT_ALIAS = re.compile(r'^\s*(?P<alias>[A-Za-z_]\w*)\s+"log"\s*$', re.MULTILINE)
+
+
+def _log_aliases(text):
+    """Return the non-default names a file binds to the standard log package
+    (import x "log"). The default name log and dot imports are not listed: a
+    dot import calls SetOutput unqualified and is not resolved here."""
+    return [match.group('alias') for match in _LOG_IMPORT_ALIAS.finditer(text)]
 
 
 def log_capture_corpus(root, names):
@@ -1079,13 +1087,19 @@ def raw_log_capture_errors(pairs):
     """No test may install a raw global-logger sink: log.SetOutput belongs
     to the one synchronized capture owner only. A second capture pattern is
     the latent race class the owner exists to prevent, so the detector
-    flags every raw installation with its file:line."""
+    flags every raw installation with its file:line. A non-default import
+    alias of log (import x "log") is resolved before the call scan
+    (R7-C17); a dot import is not resolved."""
     errors = []
     for name, text in pairs:
-        for match in _LOG_SET_OUTPUT.finditer(text):
-            line = text.count('\n', 0, match.start()) + 1
-            errors.append(f"{name}:{line}: raw log.SetOutput - test log capture must cross "
-                          f"{LOG_CAPTURE_OWNER}.Capture, the one synchronized sink owner")
+        patterns = [_LOG_SET_OUTPUT] + [
+            re.compile(r'\b' + re.escape(alias) + r'\s*\.\s*SetOutput\s*\(')
+            for alias in _log_aliases(text)]
+        for pattern in patterns:
+            for match in pattern.finditer(text):
+                line = text.count('\n', 0, match.start()) + 1
+                errors.append(f"{name}:{line}: raw log.SetOutput - test log capture must cross "
+                              f"{LOG_CAPTURE_OWNER}.Capture, the one synchronized sink owner")
     return sorted(set(errors))
 
 
