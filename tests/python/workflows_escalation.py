@@ -361,8 +361,8 @@ def flake_sweep_errors(script: str) -> list[str]:
 
 
 def demos_sweep_errors(script: str) -> list[str]:
-    """Pin the plugin demos gate: its entry point, its usage line and the six
-    command lines that give the gate its content.
+    """Pin the plugin demos gate: its entry point, its usage line and the
+    fifteen command lines that give the gate its content.
 
     The mode can be emptied while every contract suite stays green, and the
     CI unit job then runs a block that checks nothing. The block is checked
@@ -388,6 +388,14 @@ def demos_sweep_errors(script: str) -> list[str]:
         ("the producer rebuild", r"(?m)^\s*go run -mod=readonly \./cmd/pluginpkg -dir \"\$demo\" -out \"\$demo_dir/b\" \\"),
         ("the signing key save", r"-save-key \"\$demo_dir/key\" -signer gate"),
         ("the signing key reuse", r"-key \"\$demo_dir/key\" -signer gate"),
+        ("the per-module gofmt", r"(?m)^\s*unformatted=\"\$\(gofmt -l \.\)\""),
+        ("the per-module build", r"(?m)^\s*go build -mod=readonly \./\.\.\."),
+        ("the per-module vet", r"(?m)^\s*go vet -mod=readonly \./\.\.\."),
+        ("the per-module test", r"(?m)^\s*go test -mod=readonly -count=1 \./\.\.\."),
+        ("the archive digest comparison", r"sha256sum \"\$archive_a\""),
+        ("the archive digest refusal", r"die \"archive digest drift: \$demo\""),
+        ("the module digest comparison", r"jq -r \.module_sha256 \"\$demo_dir/a\.json\""),
+        ("the module digest refusal", r"die \"module digest drift: \$demo\""),
     ):
         if not re.search(pattern, match.group(1)):
             errors.append(f"scripts/check.sh: demos gate must keep {label}")
@@ -444,4 +452,4 @@ def check_escalation_suite(errors: list[str]) -> None:
             errors.append(f"workflows self-check: {label} in scripts/check.sh must fail")
     dropped_flake = re.sub(r"(?ms)^  flake\)\n.*?^    ;;\n", "", script)
     if demos_sweep_errors(dropped_flake):
-        errors.append("workflows self-check: dropping the flake block must leave the demos pin green")
+        errors.append("workflows self-check: the demos pin must not depend on the flake block")
