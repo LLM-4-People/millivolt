@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import posixpath
 from pathlib import Path
 from types import MappingProxyType
 
@@ -83,10 +84,19 @@ def check() -> list[str]:
     if CAPTURE.read_bytes() != expected:
         return ["scripts/gallery/capture.yaml differs from its producer; run " + GENERATED_BY]
     # The namespace rule runs after the byte gate, so regenerating an unsafe
-    # path cannot make the check clean by agreeing with itself.
+    # path cannot make the check clean by agreeing with itself. Both sides are
+    # normalised first: a raw prefix test would admit a sibling such as
+    # /tmp/millivolt-other and a path that escapes through "..".
     return [f"gallery capture {key} must stay under {SCRATCH_ROOT}: {value}"
-            for key, value in OVERLAYS.items() if isinstance(value, str) and not value.startswith(SCRATCH_ROOT)]
-    return []
+            for key, value in OVERLAYS.items()
+            if isinstance(value, str) and not _under_scratch_root(value)]
+
+
+def _under_scratch_root(value: str) -> bool:
+    """Return whether a path is the scratch namespace or lies below it."""
+    root = Path(posixpath.normpath(SCRATCH_ROOT))
+    path = Path(posixpath.normpath(value))
+    return path == root or root in path.parents
 
 
 def admitted_documents() -> tuple[bytes, ...]:
