@@ -135,9 +135,18 @@ func TestPluginDirSingleWriterAcrossProcesses(t *testing.T) {
 
 // TestClaimDirIdempotentAndReleased proves the registry reuses one open file
 // description in-process while an independent open still conflicts, and that
-// ReleaseDir makes the path claimable again.
+// ReleaseDir makes the path claimable again. R7-C8: a regular file is not a
+// claimable plugin_dir, so the claim refuses it (the kernel would otherwise
+// lock the file and report success) and the real directory still claims.
 func TestClaimDirIdempotentAndReleased(t *testing.T) {
 	dir := t.TempDir()
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClaimDir(file); !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("claiming a regular file = %v, want ENOTDIR", err)
+	}
 	if err := ClaimDir(dir); err != nil {
 		t.Fatal(err)
 	}

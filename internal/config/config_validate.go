@@ -885,7 +885,27 @@ func validatePlugins(c *Config) error {
 			return fmt.Errorf("%s: path must not contain leading or trailing whitespace or control bytes", path.key)
 		}
 	}
-	if err := validatePluginFilePlacement(c); err != nil {
+	// Each configured plugin directory must resolve, whatever else is
+	// configured: a spelling the resolver refuses (an existing non-directory
+	// with a trailing separator, for example) is refused here, once, instead
+	// of being learned by whichever consumer touches the directory first.
+	// The resolved directories are shared with the security-file placement
+	// gate, so each directory is still resolved once (R7-C8).
+	var dirs []pluginDirectory
+	for _, dir := range [...]struct{ key, value string }{
+		{"plugin_dir", c.PluginDir},
+		{"plugin_inbox_dir", c.PluginInboxDir},
+	} {
+		if dir.value == "" {
+			continue
+		}
+		resolved, err := physpath.ResolveTarget(dir.value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", dir.key, err)
+		}
+		dirs = append(dirs, pluginDirectory{key: dir.key, value: dir.value, resolved: resolved})
+	}
+	if err := validatePluginFilePlacement(c, dirs); err != nil {
 		return err
 	}
 	// Dead cross-field pairs are refused at load, naming every missing key,
@@ -923,6 +943,12 @@ func validatePlugins(c *Config) error {
 	return nil
 }
 
+// pluginDirectory is one configured plugin directory with its resolved
+// physical location, resolved once by validatePlugins.
+type pluginDirectory struct {
+	key, value, resolved string
+}
+
 // validatePluginFilePlacement is the one placement owner for every plugin
 // security file: plugin_lock_file, plugin_trust_file and plugin_credentials_file.
 // It denies a file whose real path or any traversed physical prefix lies inside
@@ -944,8 +970,8 @@ func validatePlugins(c *Config) error {
 // plugin_inbox_dir is protected exactly like plugin_dir: it receives untrusted
 // .mvplugin drops by design, so its entries are attacker-writable and a security
 // file whose resolution reads the inbox is plantable or flippable there too. An
-// empty file key skips (disabled); with no security file configured, or with no
-// protected directory, there is nothing to contain and no directory is resolved.
+// empty file key skips (disabled); with no security file configured, or with
+// no protected directory, there is nothing to contain.
 //
 // Resolution mirrors the kernel through the shared physpath owner: the RAW
 // spelling is walked component by component, never lexically cleaned first, so
@@ -960,35 +986,17 @@ func validatePlugins(c *Config) error {
 // component inside a plugin directory is attacker-flippable regardless of the
 // final target, so a resolution that reads one is refused (V4F-1). Only
 // entirely-outside resolutions are accepted. A non-existent component is
-// appended literally so a file before its first commit still resolves. Each
-// protected directory is resolved once and shared by every file key. Plugin
-// keys are boot-bound, so this runs at load validation.
-func validatePluginFilePlacement(c *Config) error {
-	// With no security file configured there is nothing to contain, so the gate
-	// skips without resolving any directory: a plugin_dir or plugin_inbox_dir
-	// configured on its own (for example at the path cap) must load cleanly and
-	// never trigger a resolution it does not need.
+// appended literally so a file before its first commit still resolves. The
+// protected directories arrive already resolved from validatePlugins, which
+// resolves each one once and shares it with every file key. Plugin keys are
+// boot-bound, so this runs at load validation.
+func validatePluginFilePlacement(c *Config, dirs []pluginDirectory) error {
+	// With no security file configured there is nothing to contain.
 	if c.PluginLockFile == "" && c.PluginTrustFile == "" && c.PluginCredentialsFile == "" {
 		return nil
 	}
-	if c.PluginDir == "" && c.PluginInboxDir == "" {
+	if len(dirs) == 0 {
 		return nil
-	}
-	// Resolve each protected directory once; every security file is contained
-	// against the same physical directories.
-	var dirs []struct{ key, value, resolved string }
-	for _, dir := range [...]struct{ key, value string }{
-		{"plugin_dir", c.PluginDir},
-		{"plugin_inbox_dir", c.PluginInboxDir},
-	} {
-		if dir.value == "" {
-			continue
-		}
-		resolved, err := physpath.ResolveTarget(dir.value)
-		if err != nil {
-			return fmt.Errorf("%s: %w", dir.key, err)
-		}
-		dirs = append(dirs, struct{ key, value, resolved string }{dir.key, dir.value, resolved})
 	}
 	for _, file := range [...]struct{ key, value string }{
 		{"plugin_lock_file", c.PluginLockFile},

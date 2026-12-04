@@ -39,6 +39,12 @@ func ClaimDir(dir string) error {
 	if err != nil {
 		return fmt.Errorf("plugin_dir single-writer claim for %q: %w", abs, err)
 	}
+	// The kernel would lock a regular file and report success; only a
+	// directory is a claimable plugin_dir (R7-C8).
+	if fi, err := file.Stat(); err != nil || !fi.IsDir() {
+		_ = file.Close()
+		return fmt.Errorf("plugin_dir single-writer claim for %q: %w", abs, syscall.ENOTDIR)
+	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {

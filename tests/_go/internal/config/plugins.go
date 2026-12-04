@@ -88,6 +88,59 @@ func TestPluginPathWhitespaceAndControlBytesRefused(t *testing.T) {
 	}
 }
 
+// TestPluginDirectoryResolvesUnconditionally is the R7-C8 regression: the
+// two plugin directories were resolved only inside the security-file
+// placement gate, which returns early when no lock, trust or credentials
+// file is configured, so plugin_dir set to an existing regular file (a
+// spelling the resolver refuses) loaded cleanly exactly when an unrelated
+// key was unset. The directories now resolve as their own rule at Validate;
+// a missing directory stays accepted as absence.
+func TestPluginDirectoryResolvesUnconditionally(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	for _, f := range []struct {
+		key string
+		set func(*Config, string)
+	}{
+		{"plugin_dir", func(c *Config, v string) { c.PluginDir = v }},
+		{"plugin_inbox_dir", func(c *Config, v string) { c.PluginInboxDir = v }},
+	} {
+		for _, enabled := range []bool{false, true} {
+			name := f.key + " on a regular file"
+			if enabled {
+				name += " enabled"
+			}
+			t.Run(name, func(t *testing.T) {
+				c := Default()
+				c.PluginsEnabled = enabled
+				f.set(c, file+sep)
+				if f.key == "plugin_inbox_dir" {
+					c.PluginDir = filepath.Join(root, "plugins")
+					c.PluginLockFile = filepath.Join(root, "plugins.lock.json")
+				}
+				err := c.Validate()
+				if err == nil {
+					t.Fatalf("%s set to a regular file with no security file configured accepted, want a refusal", f.key)
+				}
+				if !strings.HasPrefix(err.Error(), f.key+":") || !errors.Is(err, syscall.ENOTDIR) {
+					t.Fatalf("refusal must name %s and ENOTDIR: %v", f.key, err)
+				}
+			})
+		}
+	}
+	t.Run("missing directory accepted", func(t *testing.T) {
+		c := Default()
+		c.PluginDir = filepath.Join(root, "missing", "plugins")
+		if err := c.Validate(); err != nil {
+			t.Fatalf("missing plugin_dir rejected: %v", err)
+		}
+	})
+}
+
 // TestPluginPathLengthChecksAreIndependent is the R1-22 regression: the
 // ported PR checked plugin_inbox_dir only inside an over-long plugin_lock_file
 // branch and named the wrong field, so an over-long lock path alone loaded
@@ -118,18 +171,18 @@ func TestPluginPathLengthChecksAreIndependent(t *testing.T) {
 		}
 		return strings.Join(parts, "/")
 	}
-	// value picks the fixture spelling per field. plugin_inbox_dir coexists
-	// with plugin_lock_file (L14), so the placement gate resolves it through
-	// physpath, which absolutizes against cwd and lstats each prefix. The
-	// kernel resolves at most PATH_MAX-1 (4095) absolute bytes, one less than
-	// the 4096 config cap, so an at-cap inbox cannot survive resolution from
-	// any cwd: acceptance is proven at the resolvable ceiling with an absolute
-	// short-component path, while the over-cap arm (n > cap) fires the length
-	// check first and proves the config cap itself. Other fields are not
-	// resolved here (no coexisting security file), so a single n-byte component
-	// isolates their length check.
+	// value picks the fixture spelling per field. Both plugin directories
+	// resolve through physpath at Validate (R7-C8), which absolutizes against
+	// cwd and lstats each prefix. The kernel resolves at most PATH_MAX-1
+	// (4095) absolute bytes, one less than the 4096 config cap, so an at-cap
+	// directory cannot survive resolution from any cwd: acceptance is proven
+	// at the resolvable ceiling with an absolute short-component path, while
+	// the over-cap arm (n > cap) fires the length check first and proves the
+	// config cap itself. plugin_inbox_dir coexists with plugin_lock_file
+	// (L14). The file keys are not resolved without a coexisting security
+	// file, so a single n-byte component isolates their length check.
 	value := func(key string, n int) string {
-		if key == "plugin_inbox_dir" {
+		if key == "plugin_inbox_dir" || key == "plugin_dir" {
 			if n > RulePackMaxPathLen {
 				return "/" + longPath(n-1)
 			}
