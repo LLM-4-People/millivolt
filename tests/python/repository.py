@@ -1531,7 +1531,12 @@ class PublishedContracts(unittest.TestCase):
         """The server reads maxInboxEntries+1 names and refuses the whole
         scan when the inbox holds more entries than the cap, before anything
         is staged (TestAdminPluginInboxScanBounding). The documents must state
-        that rule and never describe a truncated scan (R7-C3)."""
+        that rule and never describe a truncated scan (R7-C3). The refusal
+        must sit within one sentence of the inbox it describes: each of these
+        documents also uses "refused" for unrelated reasons, and the dashboard
+        names the cap without refusing anything in the same breath, so a bare
+        "refused" or "inbox entry cap" anywhere in the document proves
+        nothing (R8-C8)."""
         for path in (
             "docs/plugin-package.md",
             "docs/routes.md",
@@ -1539,7 +1544,7 @@ class PublishedContracts(unittest.TestCase):
             "skills/millivolt-plugin/references/operator-flow.md",
         ):
             text = re.sub(r"\s+", " ", self.read(path))
-            self.assertRegex(text, r"refused|inbox entry cap", path)
+            self.assertRegex(text, r"inbox[^.]{0,200}\brefus(?:ed|es)\b", path)
             for stale in ("16-package cap", "scans at most 16", "at most 16 entries", "Inbox entries scanned"):
                 self.assertNotIn(stale, text, f"{path}: {stale}")
 
