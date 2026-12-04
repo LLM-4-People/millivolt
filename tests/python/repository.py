@@ -78,7 +78,7 @@ FIGURE_REGISTRY = (
     ("docs/plugin-package.md", r"256 KiB cap", "pinned", "TestPluginPackageBoundsTableMatchesOwners"),
     ("docs/plugin-ecosystem.md", r"Memory is capped at 8 MiB per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("docs/plugin-ecosystem.md", r"the nine boot-bound configuration fields", "pinned", "TestPluginSchemaFieldCountGuidesMatchOwner"),
-    ("docs/plugin-ecosystem.md", r"six capabilities", "pinned", "TestABIContractMirror"),
+    ("docs/plugin-ecosystem.md", r"six capabilities", "pinned", "TestPluginCapabilityCountGuidesMatchOwner"),
     ("docs/plugin-system.md", r"8 MiB of linear memory per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("docs/architecture.md", r"a hard 8 MiB linear-memory ceiling", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("SECURITY.md", r"Linear memory is capped at 8 MiB per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
@@ -90,8 +90,8 @@ FIGURE_REGISTRY = (
     ("docs/mcp.md", r"at most 64 KiB", "pinned", "TestCredentialsGuideEntryCapFigureMatchesOwner"),
     ("docs/mcp.md", r"at most 128 bytes", "pinned", "TestCredentialsGuideEntryCapFigureMatchesOwner"),
     ("docs/mcp.md", r"16 to 512 bytes", "pinned", "TestScopedCredentialPresentationBandOwners"),
-    # Not server facts: counts of producers, capabilities and tools, and
-    # figures owned by a non-plugin boundary.
+    # Not server facts: counts of producers and tools, and figures owned
+    # by a non-plugin boundary.
     ("docs/plugin-authoring.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
     ("docs/plugin-package.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
     ("docs/dashboard.md", r"two modules", "not-a-fact", "an example pair of names, not a server value"),

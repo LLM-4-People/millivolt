@@ -427,6 +427,33 @@ func TestPluginPackageBoundsTableMatchesOwners(t *testing.T) {
 // never imports, so the value is named here once.
 const wasmPageSize = 64 << 10
 
+// TestPluginCapabilityCountGuidesMatchOwner pins the capability count in the
+// documents that state it to len(PluginCapabilities), the list that owns it.
+// A count spelled by hand goes stale the day a capability is added, and no
+// other test reads these two sentences: the ABI mirror compares names, not
+// the count. Both documents wrap, so each is read whitespace-collapsed.
+func TestPluginCapabilityCountGuidesMatchOwner(t *testing.T) {
+	words := [...]string{"zero", "one", "two", "three", "four", "five", "six", "seven",
+		"eight", "nine", "ten", "eleven", "twelve"}
+	if len(PluginCapabilities) >= len(words) {
+		t.Fatalf("capability count %d has no number word in the test table", len(PluginCapabilities))
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"docs/plugin-ecosystem.md", fmt.Sprintf("has %s capabilities", words[len(PluginCapabilities)])},
+		{"demo-plugins/opencode-usage-limits/README.md", fmt.Sprintf("all %s v1 capabilities", words[len(PluginCapabilities)])},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			raw, err := os.ReadFile("../../" + tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, tc.want) {
+				t.Errorf("%s does not state %q", tc.path, tc.want)
+			}
+		})
+	}
+}
+
 // TestPluginContainersAndGuidesMemoryFiguresMatchOwner pins the per-guest
 // linear memory figure in every document that states it to the constant that
 // enforces it (maxMemoryPages, applied per guest as the linear memory limit),
