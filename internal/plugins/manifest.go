@@ -35,10 +35,13 @@ const (
 	// MaxCapabilities caps one manifest's capability list; the closed
 	// vocabulary below is shorter, so the cap bounds duplicates abuse too.
 	MaxCapabilities = 16
+	// pluginIDMaxBytes bounds a manifest id and signer name; the pattern
+	// and the guide's sentence are both derived from it.
+	pluginIDMaxBytes = 64
 )
 
 var (
-	pluginIDPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	pluginIDPattern     = regexp.MustCompile(fmt.Sprintf("^[a-z0-9][a-z0-9._-]{0,%d}$", pluginIDMaxBytes-1))
 	pluginModulePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+` + regexp.QuoteMeta(PackageModuleSuffix) + `$`)
 )
 
@@ -132,7 +135,7 @@ func (m *PluginManifest) Validate() (err error) {
 		return fmt.Errorf("nil plugin manifest")
 	}
 	if !pluginIDPattern.MatchString(m.ID) {
-		return fmt.Errorf("id: must be a lowercase identifier of at most 64 characters")
+		return fmt.Errorf("id: must be a lowercase identifier of at most %d characters", pluginIDMaxBytes)
 	}
 	if err := millivolt.ValidateVersion(m.Version); err != nil {
 		return fmt.Errorf("version: %w", err)
@@ -170,7 +173,7 @@ func (m *PluginManifest) Validate() (err error) {
 	}
 	if m.Signer != "" {
 		if !pluginIDPattern.MatchString(m.Signer) {
-			return fmt.Errorf("signer: must be a lowercase identifier of at most 64 characters")
+			return fmt.Errorf("signer: must be a lowercase identifier of at most %d characters", pluginIDMaxBytes)
 		}
 		if _, ok := decodeEd25519Hex(m.Signature, ed25519.SignatureSize); !ok {
 			return fmt.Errorf("signature: must be %d lowercase hex characters", ed25519.SignatureSize*2)

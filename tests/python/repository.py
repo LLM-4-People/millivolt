@@ -53,8 +53,8 @@ FIGURE_SCOPE = (
     ("docs/operations.md", "## Plugin operations"),
     ("docs/mcp.md", "## Scoped plugin credentials"),
 )
-_FIGURE_UNITS = (r"(?:MiB|KiB|GiB|bytes?|entries|modules?|fields?|guests?|capabilities|tools?"
-                 r"|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms)")
+_FIGURE_UNITS = (r"(?:MiB|KiB|GiB|bytes?|characters|entries|modules?|fields?|guests?|capabilities"
+                 r"|tools?|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms)")
 FIGURE_DIGIT = re.compile(rf"(?<![\w.`/\-#])(\d[\d,_]*)\s*{_FIGURE_UNITS}\b(?![\w/])")
 # The number words the census reads as figures, in counting order: the
 # regex alternative and the mutation gate's "next word" share this one table.
@@ -76,6 +76,7 @@ FIGURE_REGISTRY = (
     ("docs/containers.md", r"so 16 guests add up to 128 MiB", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("docs/plugin-package.md", r"16 entries", "pinned", "TestAdminPluginInboxBoundDocMatchesOwner"),
     ("docs/plugin-package.md", r"256 KiB cap", "pinned", "TestPluginPackageBoundsTableMatchesOwners"),
+    ("docs/plugin-authoring.md", r"at most 64 characters", "pinned", "TestPluginIDBoundGuideMatchesOwner"),
     ("docs/plugin-ecosystem.md", r"Memory is capped at 8 MiB per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("docs/plugin-ecosystem.md", r"the nine boot-bound configuration fields", "pinned", "TestPluginSchemaFieldCountGuidesMatchOwner"),
     ("docs/plugin-ecosystem.md", r"six capabilities", "pinned", "TestPluginCapabilityCountGuidesMatchOwner"),

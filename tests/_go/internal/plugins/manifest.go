@@ -454,6 +454,20 @@ func TestPluginCapabilityCountGuidesMatchOwner(t *testing.T) {
 	}
 }
 
+// TestPluginIDBoundGuideMatchesOwner pins the id length sentence of the
+// authoring guide to pluginIDMaxBytes, the constant the id pattern and the
+// refusal text are derived from.
+func TestPluginIDBoundGuideMatchesOwner(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/plugin-authoring.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("a lowercase identifier of at most %d characters", pluginIDMaxBytes)
+	if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, want) {
+		t.Errorf("docs/plugin-authoring.md does not state %q", want)
+	}
+}
+
 // TestPluginContainersAndGuidesMemoryFiguresMatchOwner pins the per-guest
 // linear memory figure in every document that states it to the constant that
 // enforces it (maxMemoryPages, applied per guest as the linear memory limit),
