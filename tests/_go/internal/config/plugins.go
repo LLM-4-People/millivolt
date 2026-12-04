@@ -279,6 +279,28 @@ func TestPluginPathLengthChecksAreIndependent(t *testing.T) {
 				t.Fatalf("error must name %s and both causes, want %q: %v", f.key, resolutionMessage, err)
 			}
 		})
+		// A short symlink whose target carries the long component is refused
+		// with the same styled message (R10-C10): the cause is not visible
+		// in the configured spelling, so the message cannot be keyed on it.
+		t.Run(f.key+" component over NAME_MAX through a symlink", func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Symlink(filepath.Join(root, strings.Repeat("a", maxPathComponentBytes+1)), filepath.Join(root, "short")); err != nil {
+				t.Fatal(err)
+			}
+			c := Default()
+			f.set(c, filepath.Join(root, "short"))
+			satisfyDeps(c, f.key)
+			err := c.Validate()
+			if err == nil {
+				t.Fatal("a symlink to a component over NAME_MAX was accepted")
+			}
+			if !strings.Contains(err.Error(), f.key+": "+resolutionMessage) {
+				t.Fatalf("error must name %s and both causes, want %q: %v", f.key, resolutionMessage, err)
+			}
+			if strings.Contains(err.Error(), "file name too long") {
+				t.Fatalf("error leaks the raw resolver text: %v", err)
+			}
+		})
 		t.Run(f.key+" component at NAME_MAX", func(t *testing.T) {
 			c := Default()
 			f.set(c, filepath.Join(t.TempDir(), strings.Repeat("a", maxPathComponentBytes)))
