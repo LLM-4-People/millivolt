@@ -1855,17 +1855,23 @@ class PublishedContracts(unittest.TestCase):
         if not node:
             self.skipTest("node is not installed")
 
-        def evaluate_in_page(expression, count):
-            """Run a page expression under Node with a stand-in document.
+        def evaluate_in_page(expression, count, flags):
+            """Run a page expression under Node with a stand-in page.
 
             A count of None is a document without getAnimations; otherwise the
-            document reports that many animations. The expression is passed as
-            data, so the predicate apply_mode waits on is the one evaluated.
+            document reports that many animations. The render flags are the
+            page's two top-level let bindings, which the real page always
+            declares (live.js); a stand-in that left one undeclared would let
+            the predicate's typeof escape admit the page. The expression is
+            passed as data, so the predicate apply_mode waits on is the one
+            evaluated.
             """
             document = "{}" if count is None else (
                 "{getAnimations: () => Array.from({length: " + str(count) + "})}")
             script = (
                 "const document = " + document + ";\n"
+                "let _renderDirty = " + ("true" if flags["_renderDirty"] else "false") + ";\n"
+                "let _renderQueued = " + ("true" if flags["_renderQueued"] else "false") + ";\n"
                 "const expression = process.env.EXPRESSION;\n"
                 "let out;\n"
                 "try { out = 'ready:' + (0, eval)('(' + expression + ')')(); }\n"
@@ -1878,10 +1884,15 @@ class PublishedContracts(unittest.TestCase):
             return result.stdout
 
         class Page:
-            """A fake page that keeps reporting a scripted animation count."""
+            """A fake page that keeps reporting a scripted animation count and
+            render flag state."""
 
-            def __init__(self, count):
+            def __init__(self, count, flags=None):
                 self.count = count
+                # Both flags clear unless a row says otherwise, as on a page
+                # that has finished rendering.
+                self.flags = {"_renderDirty": False, "_renderQueued": False}
+                self.flags.update(flags or {})
                 self.waits = []
                 self.pauses = []
                 self.state = ""
@@ -1896,7 +1907,7 @@ class PublishedContracts(unittest.TestCase):
 
             async def wait_for_function(self, expression, *, arg=None, timeout=None):
                 self.waits.append((expression, timeout))
-                self.state = evaluate_in_page(expression, self.count)
+                self.state = evaluate_in_page(expression, self.count, self.flags)
                 if self.state.startswith("error:"):
                     # A predicate that throws rejects the wait as a plain error.
                     raise PlaywrightError("Page.wait_for_function: " + self.state[6:])
@@ -1925,6 +1936,18 @@ class PublishedContracts(unittest.TestCase):
         with self.assertRaises(PlaywrightError) as raised:
             asyncio.run(docs_capture.apply_mode(unsupported, "dark"))
         self.assertIn("document.getAnimations is not available", str(raised.exception))
+
+        # A page with no animation but a set render flag is not settled: the
+        # predicate requires both clear render flags and zero animations. Each
+        # flag is pinned on its own, and the message carries the count 0, so
+        # the page is refused for its flags and not for its animations.
+        for flag in ("_renderDirty", "_renderQueued"):
+            with self.subTest(flag=flag):
+                rendering = Page(0, {flag: True})
+                with self.assertRaises(RuntimeError) as raised:
+                    asyncio.run(docs_capture.apply_mode(rendering, "dark"))
+                self.assertIn("theme switch left 0 animations running after "
+                              + str(docs_capture.READY_TIMEOUT) + " ms", str(raised.exception))
 
     def prose_paragraphs(self, text, needle, label):
         paragraphs = [re.sub(r"\s+", " ", paragraph) for paragraph in text.split("\n\n")]
