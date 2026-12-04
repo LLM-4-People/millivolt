@@ -207,15 +207,21 @@ func TestGitHubSourceRedirectRejections(t *testing.T) {
 // redirect refusal is the policy's own static text; a transport failure names
 // only the validated request URL and one static cause class chosen by a type
 // predicate. Every typed row carries the marker ATTACKER in the field an
-// operator-facing message would be tempted to quote. A class replaces its
+// operator-facing message would be tempted to quote. The refused and
+// canceled rows carry none: their causes print only fixed local text
+// ("connection refused", "context canceled"), so a quote of those causes is
+// invisible to this test. A class replaces its
 // cause, so only the timeout class answers a typed predicate: errors.Is for
 // the context sentinel, and for the net deadline on a dial timeout.
 func TestGitHubSourceTransportFailureIsStatic(t *testing.T) {
 	assetURL := "https://github.com/owner/repo/releases/download/0.1.0/millivolt-fixture.mvplugin"
 	longLocation := "https://github.com/" + strings.Repeat("a", 3000)
 	dnsFailure := &net.OpError{Op: "dial", Err: &net.DNSError{Err: "ATTACKER", Name: "ATTACKER"}}
+	// The marker sits where Error() prints it (the detail of an invalid
+	// certificate), not only in the unverified chain, which the text never
+	// names.
 	tlsFailure := &net.OpError{Op: "remote error", Err: &tls.CertificateVerificationError{
-		Err:                    x509.UnknownAuthorityError{},
+		Err:                    x509.CertificateInvalidError{Reason: x509.Expired, Detail: "ATTACKER"},
 		UnverifiedCertificates: []*x509.Certificate{{Raw: []byte("ATTACKER")}},
 	}}
 	for _, tc := range []struct {
@@ -247,6 +253,21 @@ func TestGitHubSourceTransportFailureIsStatic(t *testing.T) {
 		},
 		{
 			name: "tls", transport: tlsFailure,
+			wantText: "plugin source certificate is not trusted", wantReqURL: true,
+		},
+		// The three x509 types isTLSFailure names, bare: each prints only its
+		// own fixed local text, so no stronger row exists for them.
+		{
+			name: "tls_unknown_authority", transport: x509.UnknownAuthorityError{},
+			wantText: "plugin source certificate is not trusted", wantReqURL: true,
+		},
+		{
+			// HostnameError.Error() dereferences Certificate.
+			name: "tls_hostname", transport: x509.HostnameError{Host: "ATTACKER", Certificate: &x509.Certificate{}},
+			wantText: "plugin source certificate is not trusted", wantReqURL: true,
+		},
+		{
+			name: "tls_invalid", transport: x509.CertificateInvalidError{Reason: x509.Expired, Detail: "ATTACKER"},
 			wantText: "plugin source certificate is not trusted", wantReqURL: true,
 		},
 		{
