@@ -2009,18 +2009,25 @@ class PublishedContracts(unittest.TestCase):
         presentation band. The guide must name the short-token admission
         refusal and the fail-closed multiple-newline residual beside the band
         (L9, R7-C11)."""
-        mcp = re.sub(r"\s+", " ", self.read("docs/mcp.md"))
+        text = self.read("docs/mcp.md")
+        # The band is itself pinned to its owner by
+        # TestScopedCredentialPresentationBandOwners; the window check keeps
+        # it inside this section.
+        mcp = re.sub(r"\s+", " ", text)
         section = mcp.split("The token is read from stdin", 1)[1].split("Rotation and revocation", 1)[0]
-        for phrase in (
-            "operator credential band, 16 to 512 bytes",
-            "stores only a digest",
-            "refused at admission",
-            "never authenticates",
-            "one trailing LF",
-            "multiple trailing newlines",
-            "cannot authenticate the intended token",
+        self.assertIn("operator credential band, 16 to 512 bytes", section)
+        # Each residual is pinned on its own sentence (R10-C8): an unrelated
+        # sentence holding the phrase inside the window satisfied the plain
+        # assertIn.
+        for anchor, phrase in (
+            ("The credential file", "stores only a digest"),
+            ("A scoped token shorter than the minimum", "refused at admission"),
+            ("A scoped token shorter than the minimum", "never authenticates"),
+            ("The producer strips one trailing LF", "one trailing LF"),
+            ("With multiple trailing newlines", "only one LF is removed"),
+            ("With multiple trailing newlines", "cannot authenticate the intended token"),
         ):
-            self.assertIn(phrase, section)
+            self.assert_prose(text, anchor, phrase, "docs/mcp.md")
 
     def test_fetch_credential_family_is_host_wide_in_docs(self):
         """The environment credential family is shared by every fetch-capable
