@@ -220,6 +220,37 @@ module.exports = async function pluginsReceipts(H) {
     } finally { sw.ocConfirm = originalConfirm; sw.close(); }
   }
 
+  // ---- a success callback that throws does not leave the pane busy: the
+  // callback runs inside the busy gate's own finally, after the gate has
+  // settled, so its throw escapes mutateOperator and nothing but
+  // pluginMutate's finally repaints the pane. The throw is staged through a
+  // list whose second length read throws: the validator reads length once on
+  // an empty list, the callback's report.installed.length is the second. ----
+  {
+    const seen = [];
+    const onReject = reason => { seen.push(String((reason && reason.message) || reason)); };
+    process.on('unhandledRejection', onReject);
+    try {
+      const reads = { n: 0 };
+      const installed = new Proxy([], { get(target, key) {
+        if (key === 'length' && ++reads.n >= 2) throw new Error('staged throw');
+        return Reflect.get(target, key);
+      } });
+      const state = { reports: { '/admin/plugins/install': { scanned: 1, installed, restart_required: false } } };
+      const { sw, sd } = await pluginControlsReady(H, state);
+      const originalConfirm = sw.ocConfirm;
+      sw.ocConfirm = () => Promise.resolve(true);
+      try {
+        sd.querySelector('[data-operator="plugin-inbox"]').click();
+        await sleep(300);
+        check('a throwing success callback does not leave the plugin pane busy',
+          paneState(sd).busy === 'false' && paneState(sd).disabled === 0);
+        // Exactly one rejection, so the handler cannot hide a different one.
+        check('the staged throw was the only unhandled rejection', seen.length === 1 && seen[0] === 'staged throw');
+      } finally { sw.ocConfirm = originalConfirm; sw.close(); }
+    } finally { process.off('unhandledRejection', onReject); }
+  }
+
   // ---- a long server message renders complete on the receipt line ----
   {
     const long = 'the refusal reason is long: ' + 'x'.repeat(400);
