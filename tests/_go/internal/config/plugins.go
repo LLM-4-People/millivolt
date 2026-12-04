@@ -288,8 +288,15 @@ func TestPluginPathLengthChecksAreIndependent(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := Default()
-			f.set(c, filepath.Join(root, "short"))
+			link := filepath.Join(root, "short")
+			f.set(c, link)
 			satisfyDeps(c, f.key)
+			// The refusal must come from resolving the link: the configured
+			// value itself is the short symlink, not the long component.
+			configured := map[string]string{"plugin_dir": c.PluginDir, "plugin_inbox_dir": c.PluginInboxDir}[f.key]
+			if configured != link {
+				t.Fatalf("%s was configured as %q, not as the symlink %q", f.key, configured, link)
+			}
 			err := c.Validate()
 			if err == nil {
 				t.Fatal("a symlink to a component over NAME_MAX was accepted")
