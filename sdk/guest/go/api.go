@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	v1 "github.com/LLM-4-People/millivolt/sdk/abi/v1"
@@ -122,14 +123,15 @@ func BoundText(s string, maxBytes int) string {
 	return s[:cut]
 }
 
-// CleanLogLine neutralizes every C0 control and DEL to a space so a guest
-// log line stays inside the ABI raw-line contract: the host refuses any
-// control character whole, and tracked labels can carry arbitrary bytes.
+// CleanLogLine neutralizes every C0 control, DEL and Unicode format control
+// (category Cf) to a space so a guest log line stays inside the ABI raw-line
+// contract: the host refuses any of them whole, and tracked labels can carry
+// arbitrary bytes.
 // This is the one guest-side log sanitizer every demo and plugin reads (B8);
 // sdk/mock pins it against the host refusal set.
 func CleanLogLine(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r

@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	v1 "github.com/LLM-4-People/millivolt/sdk/abi/v1"
@@ -61,21 +62,30 @@ func (h *Host) deny(call string) {
 	h.denials = append(h.denials, call)
 }
 
-// guestControlBytes mirrors the core host's raw-line refusal set: every C0
-// control and DEL, not just CR/LF (F2). The ABI contract describes the set;
-// both boundaries enforce it so a guest cannot pass one and differ at the
-// other.
+// guestControlBytes and guestFormatControls mirror the core host's raw-line
+// refusal set: every C0 control and DEL, not just CR/LF (F2), and every
+// Unicode format control (category Cf, R7-C5). The ABI contract describes the
+// set; both boundaries enforce it so a guest cannot pass one and differ at
+// the other. The host's predicate is package-private in internal/plugins,
+// which this module cannot import, so one predicate per module is the design
+// and TestLogBounds pins them together.
 const guestControlBytes = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
 	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
 
+// guestFormatControls reports whether line carries a Unicode format control
+// (category Cf): bidi overrides and zero-width characters.
+func guestFormatControls(line string) bool {
+	return strings.ContainsFunc(line, func(r rune) bool { return unicode.Is(unicode.Cf, r) })
+}
+
 // Log enforces the raw-line contract: one non-empty UTF-8 line without any
-// C0 control or DEL, at most MaxLogBytes bytes, at most MaxLogsPerCall lines
-// per call.
+// C0 control, DEL or Unicode format control, at most MaxLogBytes bytes, at
+// most MaxLogsPerCall lines per call.
 func (h *Host) Log(line string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.allows("log") || line == "" || len(line) > v1.MaxLogBytes ||
-		!utf8.ValidString(line) || strings.ContainsAny(line, guestControlBytes) ||
+		!utf8.ValidString(line) || strings.ContainsAny(line, guestControlBytes) || guestFormatControls(line) ||
 		h.callLogs >= v1.MaxLogsPerCall {
 		h.deny("log")
 		return false

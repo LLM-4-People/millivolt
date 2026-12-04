@@ -47,6 +47,11 @@ func TestLogBounds(t *testing.T) {
 		{"tab", "before\tafter", false},
 		{"del", "before\x7fafter", false},
 		{"invalid_utf8", string([]byte{0xff, 0xfe}), false},
+		// R8-C4: the real host also refuses Unicode format controls (category
+		// Cf), so the mock must refuse them or a plugin's test passes here
+		// and fails in production.
+		{"format_control", "rlo \u202Etrusted\u202C line", false},
+		{"zero_width", "zw \u200B line", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

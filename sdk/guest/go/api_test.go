@@ -3,6 +3,7 @@ package guest
 import (
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	v1 "github.com/LLM-4-People/millivolt/sdk/abi/v1"
@@ -140,6 +141,13 @@ func TestCleanLogLine(t *testing.T) {
 	}
 	if got := CleanLogLine("héllo ▰"); got != "héllo ▰" {
 		t.Fatalf("CleanLogLine multibyte = %q", got)
+	}
+	// R8-C4: the host refuses Unicode format controls (category Cf) like C0
+	// and DEL, so the sanitizer neutralizes them the same way.
+	for _, line := range []string{"rlo \u202Etrusted\u202C line", "zw \u200B line"} {
+		if got := CleanLogLine(line); strings.ContainsFunc(got, func(r rune) bool { return unicode.Is(unicode.Cf, r) }) {
+			t.Fatalf("CleanLogLine(%q) = %q, still carries a format control", line, got)
+		}
 	}
 }
 
