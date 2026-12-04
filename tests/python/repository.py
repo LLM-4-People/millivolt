@@ -1522,6 +1522,19 @@ class PublishedContracts(unittest.TestCase):
             for stale in ("16-package cap", "scans at most 16", "at most 16 entries", "Inbox entries scanned"):
                 self.assertNotIn(stale, text, f"{path}: {stale}")
 
+    def test_go_list_gate_line_names_the_plugin_producer(self):
+        """The first-leg guard that ./cmd/pluginpkg exists is one argument of
+        the `go list` line in scripts/check.sh; removing it silently drops the
+        producer from the gate (R7-C13). The line is located by its command
+        text, not by the function it sits in, so the pin survives a refactor."""
+        commands = [
+            line for line in self.read("scripts/check.sh").splitlines()
+            if "go list ./cmd/proxy" in line
+        ]
+        self.assertTrue(commands, "scripts/check.sh no longer runs go list over ./cmd/proxy")
+        for line in commands:
+            self.assertIn("./cmd/pluginpkg", line.split(), line)
+
     def test_scoped_credential_band_residuals_are_documented(self):
         """The file stores digests, not raw tokens, so boot cannot enforce the
         presentation band. The guide must name the short-token admission
