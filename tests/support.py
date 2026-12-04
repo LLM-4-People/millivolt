@@ -933,7 +933,9 @@ def go_without_comments(text):
             continue
         if ch == '/' and i + 1 < n and text[i + 1] == '*':
             end = text.find('*/', i + 2)
-            i = n if end < 0 else end + 2
+            stop = n if end < 0 else end + 2
+            out.append(''.join(c for c in text[i:stop] if c == '\n'))
+            i = stop
             continue
         if ch in '"\'`':
             quote = ch
@@ -948,6 +950,36 @@ def go_without_comments(text):
                     break
                 i += 1
             out.append(text[start:i])
+            continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
+def go_code_only(text):
+    """Return Go source with comments and string, rune and raw literals
+    replaced by their newlines, so what remains is code the compiler sees at
+    its original line numbers. The whole-tree construction ban reads this: a
+    banned call that only a comment or a literal mentions is text, not a
+    construction (R7-C16)."""
+    stripped = go_without_comments(text)
+    out = []
+    i, n = 0, len(stripped)
+    while i < n:
+        ch = stripped[i]
+        if ch in '"\'`':
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                if stripped[i] == '\\' and quote != '`':
+                    i += 2
+                    continue
+                if stripped[i] == quote or (quote != '`' and stripped[i] == '\n'):
+                    i += 1
+                    break
+                i += 1
+            out.append(''.join(c for c in stripped[start:i] if c == '\n'))
             continue
         out.append(ch)
         i += 1
@@ -1001,8 +1033,9 @@ def artifact_gzip_choke_point_errors(pairs):
             continue
         if name.startswith(_GZIP_TEST_ROOT):
             continue
-        for match in _GZIP_WRITER_CONSTRUCTION.finditer(text):
-            line = text.count('\n', 0, match.start()) + 1
+        code = go_code_only(text)
+        for match in _GZIP_WRITER_CONSTRUCTION.finditer(code):
+            line = code.count('\n', 0, match.start()) + 1
             errors.append(f"{name}:{line}: direct compress/gzip writer construction - "
                           "the only codec owners are internal/proxy/gzip.go "
                           "(saved artifacts) and internal/web/gzip.go "

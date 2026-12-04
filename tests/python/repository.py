@@ -1023,6 +1023,14 @@ class RepositoryChecks(unittest.TestCase):
                 name + ":2: direct compress/gzip writer construction - "
                 "the only codec owners are internal/proxy/gzip.go (saved artifacts) "
                 "and internal/web/gzip.go (the dashboard's transit and precomputed representations)"])
+        # R7-C16: a construction that only a comment or a string literal
+        # mentions is not a construction; the whole-tree scan reads the same
+        # comment-stripped text as the owner scan.
+        for text in ("// w := gzip.NewWriter(z)\n", '_ = "gzip.NewWriter(z)"\n',
+                     '/* w := gzip.NewWriterLevel(z, 2) */\n'):
+            with self.subTest(text=text):
+                self.assertEqual(check.artifact_gzip_choke_point_errors(
+                    good + [("deploy/x.go", text)]), [])
         clean_constructions = good + [
             ("internal/proxy/gzip.go", "\tzw, err := gzip.NewWriterLevel(w, artifactGzipLevel)\n"),
             ("internal/web/gzip.go", "\twriter, err := gzip.NewWriterLevel(nil, dashboardGzipLevel)\n"),
