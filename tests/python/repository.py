@@ -1327,6 +1327,42 @@ class PublishedContracts(unittest.TestCase):
         if paragraph:
             yield " ".join(paragraph)
 
+    @staticmethod
+    def _figure_errors(path, body, rows, sources):
+        """Return the census lines of one section: a figure no row covers is
+        unregistered, and a row that covers no figure is stale.
+
+        Each candidate is carried by the sentence it sits in, so a figure
+        that repeats in one document under different owners (32 MiB is the
+        archive cap and a factor of two sums) is told apart by its context.
+        A code span becomes a sentinel the figure patterns refuse, so an
+        identifier or a shift such as 1<<20 is never read as a figure. A row
+        covers a candidate only when one of the row's matches in the
+        sentence spans the candidate's own match (R10-C4): a sentence
+        holding two figures is not covered for both by the row that names
+        one of them. `rows` is (compiled figure, kind, owner, figure)."""
+        candidates = []
+        for paragraph in PublishedContracts._figure_paragraphs(body):
+            prose = re.sub(r"`[^`]*`", "\x00", paragraph)
+            for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z`\"(\[])", prose):
+                for pattern in (FIGURE_DIGIT, FIGURE_WORD):
+                    for match in pattern.finditer(sentence):
+                        candidates.append((match.group(0), sentence, match.start(), match.end()))
+
+        def covers(row, sentence, start, end):
+            return any(m.start() <= start and end <= m.end() for m in row.finditer(sentence))
+
+        errors = []
+        for figure, sentence, start, end in candidates:
+            if not any(covers(row, sentence, start, end) for row, _, _, _ in rows):
+                errors.append(f"{path}: unregistered figure {figure!r} (add its pin or declare it not a server fact)")
+        for row, kind, owner, figure in rows:
+            if not any(covers(row, sentence, start, end) for _, sentence, start, end in candidates):
+                errors.append(f"stale registry entry {path} {figure!r}")
+            elif kind == "pinned" and not re.search(rf"(?m)^func {re.escape(owner)}\(", sources):
+                errors.append(f"{path}: figure {figure!r} names a missing test {owner}")
+        return errors
+
     def test_plugin_document_figures_are_registered(self):
         """Every numeric claim in the plugin documents is either pinned by a
         Go test or declared not to be a server value (R9-C2's class). The
@@ -1342,31 +1378,28 @@ class PublishedContracts(unittest.TestCase):
         errors = []
         for path, heading in FIGURE_SCOPE:
             body = self._figure_section(self.read(path), heading)
-            # Each candidate is carried by the sentence it sits in, so a
-            # figure that repeats in one document under different owners
-            # (32 MiB is the archive cap and a factor of two sums) is told
-            # apart by its context. A code span becomes a sentinel the figure
-            # patterns refuse, so an identifier or a shift such as 1<<20 is
-            # never read as a figure.
-            candidates = []
-            for paragraph in self._figure_paragraphs(body):
-                prose = re.sub(r"`[^`]*`", "\x00", paragraph)
-                for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z`\"(\[])", prose):
-                    for pattern in (FIGURE_DIGIT, FIGURE_WORD):
-                        for match in pattern.finditer(sentence):
-                            candidates.append((match.group(0), sentence))
             rows = registered.pop(path, [])
-            for figure, sentence in candidates:
-                if not any(row.search(sentence) for row, _, _, _ in rows):
-                    errors.append(f"{path}: unregistered figure {figure!r} (add its pin or declare it not a server fact)")
-            for row, kind, owner, figure in rows:
-                if not any(row.search(sentence) for _, sentence in candidates):
-                    errors.append(f"stale registry entry {path} {figure!r}")
-                elif kind == "pinned" and not re.search(rf"(?m)^func {re.escape(owner)}\(", sources):
-                    errors.append(f"{path}: figure {figure!r} names a missing test {owner}")
+            errors.extend(self._figure_errors(path, body, rows, sources))
         for path, rows in registered.items():
             errors.extend(f"stale registry entry {path} {figure!r}" for _, _, _, figure in rows)
         self.assertEqual(errors, [])
+
+    def test_figure_census_covers_each_figure_on_its_own(self):
+        """One registered figure in a sentence does not register the others
+        (R10-C4). Before the span rule a row matching the whole sentence
+        accepted any second figure beside it."""
+        sentence = ("The upload budget is the 32 MiB archive cap plus the named 1 MiB multipart overhead.\n")
+        rows = [(re.compile(r"the 32 MiB archive cap plus"), "pinned", "TestAdminPluginContainersGuideMatchesOwners", "the 32 MiB archive cap plus"),
+                (re.compile(r"the named 1 MiB multipart overhead"), "pinned", "TestAdminPluginContainersGuideMatchesOwners", "the named 1 MiB multipart overhead")]
+        sources = "func TestAdminPluginContainersGuideMatchesOwners(t *testing.T) {\n"
+        self.assertEqual(self._figure_errors("docs/containers.md", sentence, rows, sources), [])
+        changed = sentence.replace("the 32 MiB archive cap", "the 64 MiB archive cap")
+        self.assertEqual(self._figure_errors("docs/containers.md", changed, rows, sources),
+                         ["docs/containers.md: unregistered figure '64 MiB' (add its pin or declare it not a server fact)",
+                          "stale registry entry docs/containers.md 'the 32 MiB archive cap plus'"])
+        # A row that names only one of two figures leaves the other unregistered.
+        self.assertEqual(self._figure_errors("docs/containers.md", sentence, rows[1:], sources)[0],
+                         "docs/containers.md: unregistered figure '32 MiB' (add its pin or declare it not a server fact)")
 
     @staticmethod
     def _figure_mutated(document, section_start, figure):
