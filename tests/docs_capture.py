@@ -7,6 +7,7 @@ Adding a view means adding a Plate, never editing a second capture list.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from urllib.parse import quote
 
@@ -429,11 +430,25 @@ async def _capture(page: Page, base: str, plate: Plate, count: int, staging: Pat
 
 async def run(page: Page, base: str, staging: Path, count: int,
               errors: list[str] | None = None) -> None:
-    """Capture every registered plate into staging, then stamp the manifest."""
-    for plate in GALLERY.plates:
-        await _capture(page, base, plate, count, staging)
+    """Capture every registered plate into staging, then stamp the manifest.
+
+    Each plate reports its id on stderr before and after its scene, so a
+    failed run names the plate it died on. The final JSON summary on stdout
+    stays the only stdout output.
+    """
+    for index, plate in enumerate(GALLERY.plates, 1):
+        total = len(GALLERY.plates)
+        print(f"capturing {index}/{total} {plate.id} ({plate.kind})",
+              file=sys.stderr, flush=True)
+        try:
+            await _capture(page, base, plate, count, staging)
+        except Exception as error:
+            raise RuntimeError(
+                f"plate {index}/{total} {plate.id} ({plate.kind}) "
+                f"failed: {type(error).__name__}: {error}") from error
         if errors:
             require(not errors, errors)
+        print(f"captured  {index}/{total} {plate.id}", file=sys.stderr, flush=True)
     manifest.write(staging, GALLERY, count)
 
 

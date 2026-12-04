@@ -1720,6 +1720,52 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("el.scrollWidth <= el.clientWidth + 2", capture)
         self.assertIn('fit = setup.get("require_fit")', capture)
 
+    def test_capture_run_names_the_plate_it_fails_on(self):
+        """A failed capture names its plate and keeps stdout for the summary.
+
+        The capture prints nothing per plate today's tooling can read after a
+        failure, and it deletes its staging directory, so a failed run left no
+        trace of the plate it died on. The loop that owns the plates reports
+        each one on stderr and wraps a failing scene in an error that names it.
+        """
+        import contextlib
+        import io
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from .. import docs_capture
+
+        plates = [SimpleNamespace(id="alpha", kind="page"),
+                  SimpleNamespace(id="beta", kind="chart")]
+        calls = []
+        gallery = SimpleNamespace(plates=plates)
+
+        async def failing_scene(page, base, plate, count, staging):
+            calls.append(plate.id)
+            if plate.id == "beta":
+                raise TimeoutError("Locator.screenshot: Timeout 29846ms exceeded.")
+
+        async def no_manifest(*args):
+            return None
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(docs_capture, "GALLERY", gallery), \
+                patch.object(docs_capture, "_capture", failing_scene), \
+                patch.object(docs_capture.manifest, "write", no_manifest), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(RuntimeError) as raised:
+                asyncio.run(docs_capture.run(None, "http://127.0.0.1:1", Path("/nonexistent"), 1))
+
+        self.assertEqual(calls, ["alpha", "beta"])
+        self.assertIn("plate 2/2 beta (chart) failed: TimeoutError", str(raised.exception))
+        self.assertIn("Locator.screenshot: Timeout 29846ms exceeded.", str(raised.exception))
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("capturing 1/2 alpha (page)", stderr.getvalue())
+        self.assertIn("captured  1/2 alpha", stderr.getvalue())
+        self.assertIn("capturing 2/2 beta (chart)", stderr.getvalue())
+        self.assertNotIn("captured  2/2 beta", stderr.getvalue())
+
     def prose_paragraphs(self, text, needle, label):
         paragraphs = [re.sub(r"\s+", " ", paragraph) for paragraph in text.split("\n\n")]
         found = [paragraph for paragraph in paragraphs if needle in paragraph]
