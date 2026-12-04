@@ -67,6 +67,28 @@ func loadABISchema(t *testing.T) *abiSchema {
 	return &schema
 }
 
+// logRefusalVectors reads the shared Log-line refusal table the SDK
+// generator writes beside the schema. The mock (in the sdk module) and the
+// core host each own a refusal predicate, so both tests read this one table.
+func logRefusalVectors(t *testing.T) (refused, clean []string) {
+	t.Helper()
+	raw, err := os.ReadFile("../../sdk/abi/v1/log_refusal_vectors.json")
+	if err != nil {
+		t.Fatalf("read the shared log refusal vectors: %v", err)
+	}
+	var vectors struct {
+		Refused []string `json:"refused"`
+		Clean   []string `json:"clean"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	if len(vectors.Refused) == 0 || len(vectors.Clean) == 0 {
+		t.Fatal("the shared log refusal vectors hold no refused or no clean lines")
+	}
+	return vectors.Refused, vectors.Clean
+}
+
 // abiShapeMatches compares one core field's type shape against the schema
 // property independently of the SDK generator: JSON names and order are
 // pinned exactly, while Go type names may differ between host and SDK as

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "millivolt plugin ABI v1",
-  "description": "Canonical machine-readable owner of the millivolt plugin ABI v1 wire contract. sdk/cmd/gen generates messages.go and contract.md from this document; the core host mirror in internal/plugins is pinned to it by a contract test. Edit this file, then regenerate.",
+  "description": "Canonical machine-readable owner of the millivolt plugin ABI v1 wire contract. sdk/cmd/gen generates messages.go, contract.md and log_refusal_vectors.json from this document; the core host mirror in internal/plugins is pinned to it by a contract test. Edit this file, then regenerate.",
   "abi": "v1",
   "denied_return": 4294967295,
   "capabilities": [
@@ -122,6 +122,27 @@
     "max_fetch_request_bytes": 10240,
     "max_fetch_response_bytes": 65536,
     "max_fetch_timeout_ms": 5000
+  },
+  "log_refusal": {
+    "refused": [
+      "two\nlines",
+      "two\rlines",
+      "before\u001b[2Jafter",
+      "before\u0007after",
+      "before\u0000after",
+      "before\tafter",
+      "before\u007fafter",
+      "rlo \u202etrusted\u202c line",
+      "zw \u200b line",
+      "x\u202e\u202cy",
+      "z\u200bw"
+    ],
+    "clean": [
+      "one line",
+      "clean line",
+      "line",
+      "fresh call"
+    ]
   },
   "definitions": {
     "Event": {

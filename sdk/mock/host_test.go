@@ -1,7 +1,9 @@
 package mock
 
 import (
+	"encoding/json"
 	"math"
+	"os"
 	"strings"
 	"testing"
 
@@ -28,30 +30,48 @@ func TestCapabilityDenialsAreRecorded(t *testing.T) {
 	}
 }
 
+// loadLogRefusalVectors reads the shared Log-line refusal table generated
+// beside the schema. The core host's test reads the same file.
+func loadLogRefusalVectors(t *testing.T) (refused, clean []string) {
+	t.Helper()
+	raw, err := os.ReadFile("../abi/v1/log_refusal_vectors.json")
+	if err != nil {
+		t.Fatalf("read the shared log refusal vectors: %v", err)
+	}
+	var vectors struct {
+		Refused []string `json:"refused"`
+		Clean   []string `json:"clean"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	if len(vectors.Refused) == 0 || len(vectors.Clean) == 0 {
+		t.Fatal("the shared log refusal vectors hold no refused or no clean lines")
+	}
+	return vectors.Refused, vectors.Clean
+}
+
 func TestLogBounds(t *testing.T) {
 	h := New("log")
 	long := strings.Repeat("x", v1.MaxLogBytes+1)
-	cases := []struct {
+	refused, clean := loadLogRefusalVectors(t)
+	type logCase struct {
 		name string
 		line string
 		want bool
-	}{
-		{"plain", "one line", true},
+	}
+	cases := []logCase{
+		// The empty line and the byte cap are the mock's own bounds; the
+		// invalid UTF-8 line cannot be spelled in the JSON vector table.
 		{"empty", "", false},
 		{"over_cap", long, false},
-		{"newline", "two\nlines", false},
-		{"carriage_return", "two\rlines", false},
-		{"escape", "before\x1b[2Jafter", false},
-		{"bell", "before\x07after", false},
-		{"nul", "before\x00after", false},
-		{"tab", "before\tafter", false},
-		{"del", "before\x7fafter", false},
 		{"invalid_utf8", string([]byte{0xff, 0xfe}), false},
-		// R8-C4: the real host also refuses Unicode format controls (category
-		// Cf), so the mock must refuse them or a plugin's test passes here
-		// and fails in production.
-		{"format_control", "rlo \u202Etrusted\u202C line", false},
-		{"zero_width", "zw \u200B line", false},
+	}
+	for _, line := range refused {
+		cases = append(cases, logCase{"refused: " + line, line, false})
+	}
+	for _, line := range clean {
+		cases = append(cases, logCase{"clean: " + line, line, true})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

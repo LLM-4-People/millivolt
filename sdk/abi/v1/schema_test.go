@@ -1,11 +1,13 @@
 package v1
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,31 +15,53 @@ import (
 )
 
 // TestGeneratedFilesMatchSchema is the in-module half of the generation
-// drift gate: the checked-in messages.go and contract.md must be exactly
-// what the one renderer produces from schema.json today.
+// drift gate: every checked-in artifact (messages.go, contract.md and the
+// shared log_refusal_vectors.json) must be exactly what the one renderer
+// produces from schema.json today. The artifact list is the generator's own,
+// so a new artifact cannot be left out of this test.
 func TestGeneratedFilesMatchSchema(t *testing.T) {
 	schema, err := gen.Load("schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages, contract, err := schema.Render()
+	artifacts, err := schema.Artifacts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, artifact := range []struct {
-		name string
-		want []byte
-	}{
-		{"messages.go", messages},
-		{"contract.md", contract},
-	} {
-		got, err := os.ReadFile(artifact.name)
+	for _, artifact := range artifacts {
+		got, err := os.ReadFile(artifact.Name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(got) != string(artifact.want) {
-			t.Errorf("%s drifted from schema.json; run go run ./cmd/gen", artifact.name)
+		if string(got) != string(artifact.Body) {
+			t.Errorf("%s drifted from schema.json; run go run ./cmd/gen", artifact.Name)
 		}
+	}
+}
+
+// TestLogRefusalVectorsMatchSchema pins the shared Log-line refusal table to
+// its owner: every line the schema lists appears in the generated vector
+// document, so the mock and the core host tests read what schema.json says.
+func TestLogRefusalVectorsMatchSchema(t *testing.T) {
+	schema, err := gen.Load("schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("log_refusal_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		Schema  string   `json:"schema_sha256"`
+		Refused []string `json:"refused"`
+		Clean   []string `json:"clean"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	if vectors.Schema != schema.Digest() || !slices.Equal(vectors.Refused, schema.LogRefusal.Refused) ||
+		!slices.Equal(vectors.Clean, schema.LogRefusal.Clean) {
+		t.Fatalf("log_refusal_vectors.json does not mirror schema.json's log_refusal table and digest")
 	}
 }
 

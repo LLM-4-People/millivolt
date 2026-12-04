@@ -127,8 +127,10 @@ func BoundText(s string, maxBytes int) string {
 // (category Cf) to a space so a guest log line stays inside the ABI raw-line
 // contract: the host refuses any of them whole, and tracked labels can carry
 // arbitrary bytes.
-// This is the one guest-side log sanitizer every demo and plugin reads (B8);
-// sdk/mock pins it against the host refusal set.
+// This is the one guest-side log sanitizer every demo and plugin reads (B8).
+// The refused lines it must neutralize have one owner, the log_refusal table
+// in abi/v1/schema.json (log_refusal_vectors.json), which the mock and the
+// core host tests both read.
 func CleanLogLine(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f || unicode.Is(unicode.Cf, r) {

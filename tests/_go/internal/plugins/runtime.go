@@ -1171,6 +1171,52 @@ func TestRuntimeLogRejectsControlChars(t *testing.T) {
 	}
 }
 
+// TestRuntimeLogRefusalVectorsMatchSharedOwner feeds every line of the shared
+// refusal table through a real guest: a refused line costs one counted denial
+// and never reaches the log, a clean line is logged. The table is generated
+// from the ABI schema and read by the sdk mock's TestLogBounds too, so the two
+// refusal predicates cannot drift apart on the lines they share.
+func TestRuntimeLogRefusalVectorsMatchSharedOwner(t *testing.T) {
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
+	refused, clean := logRefusalVectors(t)
+	var chunks []dataChunk
+	var calls [][]byte
+	offset := 0
+	for _, lines := range [][]string{refused, clean} {
+		for _, line := range lines {
+			bytes := []byte(line)
+			chunks = append(chunks, dataChunk{Offset: offset, Bytes: bytes})
+			calls = append(calls, callImport(0, offset, len(bytes)))
+			offset += 16
+		}
+	}
+	dir := t.TempDir()
+	code := fixtureModuleWith([]string{"mv_log"}, handleBody(calls...), chunks)
+	writePlugin(t, dir, "vectors", code, []string{capLog})
+	r := newTestRuntime(t)
+	if err := r.LoadDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r.PublishRecord(context.Background(), recordForTest())
+	if denials := r.Denials(); denials != uint64(len(refused)) {
+		t.Fatalf("Denials() = %d, want one for each of the %d refused vectors", denials, len(refused))
+	}
+	out := logs.String()
+	for _, line := range refused {
+		if strings.Contains(out, line) {
+			t.Fatalf("a refused vector reached the log: %q in %q", line, out)
+		}
+	}
+	for _, line := range clean {
+		// The log line is "request <id>: plugin <name>: <line>"; a refused
+		// line never logs, so the clean line's presence is the assertion.
+		if !strings.Contains(out, ": "+line+"\n") {
+			t.Fatalf("the clean vector %q did not log: %q", line, out)
+		}
+	}
+}
+
 // TestRuntimeTrapNameCannotForgeLogLines is the F2 regression: wazero embeds
 // the guest's wasm name-section function names verbatim in trap errors, so a
 // newline in a crafted name forged physical log lines, including an

@@ -1,5 +1,6 @@
-// Command gen regenerates the ABI v1 Go messages and contract document from
-// abi/v1/schema.json, or checks them byte-for-byte with -check. Run it from
+// Command gen regenerates the ABI v1 Go messages, the contract document and
+// the shared Log-line refusal vectors from abi/v1/schema.json, or checks them
+// byte-for-byte with -check. Run it from
 // the sdk module root:
 //
 //	go run ./cmd/gen          # regenerate after editing schema.json
@@ -47,8 +48,8 @@ func main() {
 	case *skill:
 		fmt.Println("gen: regenerated the millivolt-plugin skill references")
 	case *check:
-		fmt.Println("gen: messages.go and contract.md match schema.json")
+		fmt.Println("gen: messages.go, contract.md and log_refusal_vectors.json match schema.json")
 	default:
-		fmt.Println("gen: regenerated messages.go and contract.md")
+		fmt.Println("gen: regenerated messages.go, contract.md and log_refusal_vectors.json")
 	}
 }

@@ -31,8 +31,20 @@ type Schema struct {
 	Imports      []Import              `json:"imports"`
 	Limits       map[string]int64      `json:"limits"`
 	Definitions  map[string]Definition `json:"definitions"`
+	// LogRefusal is the shared Log-line refusal table: the lines mv_log must
+	// refuse and the lines it must accept. The sdk mock and the core host
+	// each own a refusal predicate, and neither can import the other, so both
+	// tests read this one table (generated into log_refusal_vectors.json).
+	LogRefusal LogRefusal `json:"log_refusal"`
 
 	raw []byte
+}
+
+// LogRefusal holds the refused and clean lines of the mv_log content rule.
+// Order carries no meaning.
+type LogRefusal struct {
+	Refused []string `json:"refused"`
+	Clean   []string `json:"clean"`
 }
 
 type Capability struct {
@@ -191,7 +203,7 @@ func (s *Schema) validate() error {
 	if err := s.validateDefinitionBounds(); err != nil {
 		return err
 	}
-	return nil
+	return s.validateLogRefusal()
 }
 
 // boundKind names one numeric JSON-Schema bound spelling a definition may
@@ -652,6 +664,102 @@ func propertyBounds(property Property) string {
 	return strings.Join(parts, ", ")
 }
 
+// LogRefusalVectors renders the shared Log-line refusal table as a UTF-8
+// JSON document beside the schema. It carries the schema digest so a reader
+// can trace the vectors to the owner revision, and it is byte-checked by
+// Check like every other artifact. Control and format characters are written
+// as \\u escapes: a raw bidi override in a tracked file is invisible in a
+// review, and encoding/json escapes only the few HTML-significant runes.
+func (s *Schema) LogRefusalVectors() ([]byte, error) {
+	var out strings.Builder
+	fmt.Fprintf(&out, "{\n  \"schema_sha256\": %q,\n", s.Digest())
+	out.WriteString("  \"refused\": ")
+	out.WriteString(stringsBlock(s.LogRefusal.Refused))
+	out.WriteString(",\n  \"clean\": ")
+	out.WriteString(stringsBlock(s.LogRefusal.Clean))
+	out.WriteString("\n}\n")
+	if !json.Valid([]byte(out.String())) {
+		return nil, fmt.Errorf("log_refusal vectors did not render as valid JSON")
+	}
+	return []byte(out.String()), nil
+}
+
+// jsonString renders one JSON string literal, escaping every rune that is
+// not printable ASCII. encoding/json leaves DEL and the Unicode format
+// controls raw, and a raw bidi override in a tracked file is invisible in a
+// review. QuoteToASCII would spell every non-ASCII rune as a surrogate pair;
+// this keeps a printable ASCII document readable and escapes the rest as
+// \u with four hex digits, which is the JSON escape for BMP runes.
+func jsonString(value string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	for _, r := range value {
+		switch {
+		case r == '"':
+			out.WriteString(`\"`)
+		case r == '\\':
+			out.WriteString(`\\`)
+		case r >= 0x20 && r <= 0x7e:
+			out.WriteRune(r)
+		default:
+			fmt.Fprintf(&out, "\\u%04x", r)
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
+}
+
+// stringsBlock renders a JSON array of strings, one per line.
+func stringsBlock(values []string) string {
+	lines := make([]string, len(values))
+	for i, value := range values {
+		lines[i] = "    " + jsonString(value)
+	}
+	return "[\n" + strings.Join(lines, ",\n") + "\n  ]"
+}
+
+// validateLogRefusal requires both lists and no line in both.
+func (s *Schema) validateLogRefusal() error {
+	if len(s.LogRefusal.Refused) == 0 || len(s.LogRefusal.Clean) == 0 {
+		return fmt.Errorf("log_refusal must hold refused and clean lines")
+	}
+	clean := make(map[string]bool, len(s.LogRefusal.Clean))
+	for _, line := range s.LogRefusal.Clean {
+		clean[line] = true
+	}
+	for _, line := range s.LogRefusal.Refused {
+		if clean[line] {
+			return fmt.Errorf("log_refusal lists %q as both refused and clean", line)
+		}
+	}
+	return nil
+}
+
+// Artifact is one file generated from the schema, beside it.
+type Artifact struct {
+	Name string
+	Body []byte
+}
+
+// Artifacts is every file generated from the schema beside it, in a stable
+// order. Check, Write and the in-module drift test all iterate it, so the
+// gate, the writer and the test cannot list different files.
+func (s *Schema) Artifacts() ([]Artifact, error) {
+	messages, contract, err := s.Render()
+	if err != nil {
+		return nil, err
+	}
+	vectors, err := s.LogRefusalVectors()
+	if err != nil {
+		return nil, err
+	}
+	return []Artifact{
+		{"messages.go", messages},
+		{"contract.md", contract},
+		{"log_refusal_vectors.json", vectors},
+	}, nil
+}
+
 // Render produces both generated artifacts from the schema.
 func (s *Schema) Render() (messages, contract []byte, err error) {
 	messages, err = s.Messages()
@@ -672,43 +780,39 @@ func Check(schemaPath string) error {
 	if err != nil {
 		return err
 	}
-	messages, contract, err := schema.Render()
+	artifacts, err := schema.Artifacts()
 	if err != nil {
 		return err
 	}
 	dir := filepath.Dir(schemaPath)
-	for _, artifact := range []struct {
-		name string
-		want []byte
-	}{
-		{"messages.go", messages},
-		{"contract.md", contract},
-	} {
-		path := filepath.Join(dir, artifact.name)
+	for _, artifact := range artifacts {
+		path := filepath.Join(dir, artifact.Name)
 		got, err := os.ReadFile(path)
 		if err != nil {
 			return fmt.Errorf("%s: %w (run: go run ./cmd/gen)", path, err)
 		}
-		if !bytes.Equal(got, artifact.want) {
+		if !bytes.Equal(got, artifact.Body) {
 			return fmt.Errorf("%s is stale: regenerate with go run ./cmd/gen", path)
 		}
 	}
 	return nil
 }
 
-// Write regenerates both artifacts beside the schema.
+// Write regenerates every artifact beside the schema.
 func Write(schemaPath string) error {
 	schema, err := Load(schemaPath)
 	if err != nil {
 		return err
 	}
-	messages, contract, err := schema.Render()
+	artifacts, err := schema.Artifacts()
 	if err != nil {
 		return err
 	}
 	dir := filepath.Dir(schemaPath)
-	if err := os.WriteFile(filepath.Join(dir, "messages.go"), messages, 0o644); err != nil {
-		return err
+	for _, artifact := range artifacts {
+		if err := os.WriteFile(filepath.Join(dir, artifact.Name), artifact.Body, 0o644); err != nil {
+			return err
+		}
 	}
-	return os.WriteFile(filepath.Join(dir, "contract.md"), contract, 0o644)
+	return nil
 }

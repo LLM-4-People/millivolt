@@ -67,8 +67,10 @@ func (h *Host) deny(call string) {
 // Unicode format control (category Cf, R7-C5). The ABI contract describes the
 // set; both boundaries enforce it so a guest cannot pass one and differ at
 // the other. The host's predicate is package-private in internal/plugins,
-// which this module cannot import, so one predicate per module is the design
-// and TestLogBounds pins them together.
+// which this module cannot import, so one predicate per module is the design.
+// The lines both predicates must agree on have one owner: the log_refusal
+// table in abi/v1/schema.json, generated into log_refusal_vectors.json and
+// read by TestLogBounds here and by the core host's log test.
 const guestControlBytes = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
 	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
 
