@@ -1129,13 +1129,34 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		}
 		return writeTotal(mod, state, ptr, capacity, state.httpResponse)
 	}
-	builder.NewFunctionBuilder().WithFunc(readInput).Export("mv_read_input")
-	builder.NewFunctionBuilder().WithFunc(writeOutput).Export("mv_write_output")
-	builder.NewFunctionBuilder().WithFunc(logLine).Export("mv_log")
-	builder.NewFunctionBuilder().WithFunc(emitMetric).Export("mv_emit_metric")
-	builder.NewFunctionBuilder().WithFunc(fetchRequest).Export("mv_http_fetch_request")
-	builder.NewFunctionBuilder().WithFunc(fetchResponse).Export("mv_http_fetch_response")
+	// hostImports names the exported functions in schema order; the builder
+	// pairs each name with its closure positionally, so the two lists cannot
+	// disagree in length and TestABIContractImportSurface compares the names
+	// to sdk/abi/v1/schema.json in both directions.
+	functions := []func(context.Context, api.Module, uint32, uint32) uint32{
+		readInput, writeOutput, logLine, emitMetric, fetchRequest, fetchResponse,
+	}
+	if len(functions) != len(hostImports) {
+		return nil, fmt.Errorf("plugin host imports: %d functions for %d names", len(functions), len(hostImports))
+	}
+	for i, name := range hostImports {
+		builder.NewFunctionBuilder().WithFunc(functions[i]).Export(name)
+	}
 	return builder.Instantiate(ctx)
+}
+
+// hostImports is the ABI v1 host import surface: one entry per exported host
+// function, in schema order. hostImportNames is the read access the ABI
+// contract test uses; the builder loop in registerHostFunctions consumes the
+// same table, so no second spelling of the names exists.
+var hostImports = []string{
+	"mv_read_input", "mv_write_output", "mv_log",
+	"mv_emit_metric", "mv_http_fetch_request", "mv_http_fetch_response",
+}
+
+// hostImportNames returns a copy of the host import surface in schema order.
+func hostImportNames() []string {
+	return append([]string(nil), hostImports...)
 }
 
 // pluginEvent mirrors the SDK's request.recorded envelope.

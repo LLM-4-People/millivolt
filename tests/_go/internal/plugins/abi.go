@@ -215,12 +215,12 @@ func TestABIContractImportSurface(t *testing.T) {
 	for _, imp := range schema.Imports {
 		names = append(names, imp.Name)
 	}
-	want := []string{
-		"mv_read_input", "mv_write_output", "mv_log",
-		"mv_emit_metric", "mv_http_fetch_request", "mv_http_fetch_response",
-	}
-	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Fatalf("schema imports = %v, the final ABI surface is %v", names, want)
+	// One equality is a two-directional pin: a host import outside the schema
+	// and a schema import the host does not export both redden it, because
+	// the host side is read from the table the host module builder consumes.
+	host := hostImportNames()
+	if strings.Join(names, ",") != strings.Join(host, ",") {
+		t.Fatalf("schema imports = %v, the host exports %v", names, host)
 	}
 
 	r := newTestRuntime(t)
