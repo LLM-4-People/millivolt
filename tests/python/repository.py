@@ -35,6 +35,66 @@ INBOX_REFUSAL_SENTENCES = {
     "skills/millivolt-plugin/references/operator-flow.md": ("install_inbox", "refused whole, with nothing staged", True),
 }
 
+# The figure census (R9-C2's class): every numeric claim in the plugin
+# documents must be either pinned by a Go test or declared not to be a server
+# value. Python cannot read a Go constant, so the pins stay in Go; this
+# registry owns completeness only. Scope is the four plugin-only documents in
+# full plus the plugin sections of the shared documents. A section ends at the
+# next heading of the same or higher level.
+FIGURE_SCOPE = (
+    ("docs/plugin-authoring.md", None),
+    ("docs/plugin-ecosystem.md", None),
+    ("docs/plugin-package.md", None),
+    ("docs/plugin-system.md", None),
+    ("docs/containers.md", "### Plugin state"),
+    ("SECURITY.md", "## Plugin platform"),
+    ("docs/architecture.md", "## Plugin platform"),
+    ("docs/dashboard.md", "## Plugins view"),
+    ("docs/operations.md", "## Plugin operations"),
+    ("docs/mcp.md", "## Scoped plugin credentials"),
+)
+_FIGURE_UNITS = (r"(?:MiB|KiB|GiB|bytes?|entries|modules?|fields?|guests?|capabilities|tools?"
+                 r"|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms)")
+FIGURE_DIGIT = re.compile(rf"(?<![\w.`/\-#])\d[\d,_]*\s*{_FIGURE_UNITS}\b(?![\w/])")
+FIGURE_WORD = re.compile(rf"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen)"
+                         rf"\s+(?:[\w-]+\s+){{0,3}}{_FIGURE_UNITS}\b")
+# (path, figure regex, kind, owner). kind "pinned" names the Go test that pins
+# the figure; kind "not-a-fact" gives the reason the number is not a server
+# value. One entry per distinct figure spelling, per document.
+FIGURE_REGISTRY = (
+    # Pinned server facts: package bounds and derived sums.
+    ("docs/containers.md", r"the 32 MiB archive cap plus", "pinned", "TestAdminPluginContainersGuideMatchesOwners"),
+    ("docs/containers.md", r"the named 1 MiB multipart overhead", "pinned", "TestAdminPluginContainersGuideMatchesOwners"),
+    ("docs/containers.md", r"capped at 32 MiB", "pinned", "TestAdminPluginContainersGuideMatchesOwners"),
+    ("docs/containers.md", r"16 x 32 MiB", "pinned", "TestAdminPluginContainersGuideMatchesOwners"),
+    ("docs/containers.md", r"at least 33 MiB request", "pinned", "TestAdminPluginContainersGuideMatchesOwners"),
+    ("docs/containers.md", r"linear memory is capped at 8 MiB", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
+    ("docs/containers.md", r"so 16 guests add up to 128 MiB", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
+    ("docs/plugin-package.md", r"16 entries", "pinned", "TestAdminPluginInboxBoundDocMatchesOwner"),
+    ("docs/plugin-package.md", r"256 KiB cap", "pinned", "TestPluginPackageBoundsTableMatchesOwners"),
+    ("docs/plugin-ecosystem.md", r"Memory is capped at 8 MiB per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
+    ("docs/plugin-ecosystem.md", r"the nine boot-bound configuration fields", "pinned", "TestPluginSchemaFieldCountGuidesMatchOwner"),
+    ("docs/plugin-ecosystem.md", r"six capabilities", "pinned", "TestABIContractMirror"),
+    ("docs/plugin-system.md", r"8 MiB of linear memory per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
+    ("docs/architecture.md", r"a hard 8 MiB linear-memory ceiling", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
+    ("SECURITY.md", r"Linear memory is capped at 8 MiB per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
+    ("SECURITY.md", r"The 8 MiB-class entry cap", "not-a-fact", "an order-of-magnitude comparison with the entry cap, not a server value"),
+    ("SECURITY.md", r"1 GiB of 8-byte references", "not-a-fact", "the wazero decoder's table minimum limit, not a millivolt value"),
+    ("SECURITY.md", r"holds at most 64 entries", "pinned", "TestCredentialsGuideEntryCapFigureMatchesOwner"),
+    ("docs/dashboard.md", r"holds the nine configuration fields", "pinned", "TestPluginSchemaFieldCountGuidesMatchOwner"),
+    ("docs/mcp.md", r"holds at most 64 entries", "pinned", "TestCredentialsGuideEntryCapFigureMatchesOwner"),
+    ("docs/mcp.md", r"at most 64 KiB", "pinned", "TestCredentialsGuideEntryCapFigureMatchesOwner"),
+    ("docs/mcp.md", r"at most 128 bytes", "pinned", "TestCredentialsGuideEntryCapFigureMatchesOwner"),
+    ("docs/mcp.md", r"16 to 512 bytes", "pinned", "TestScopedCredentialPresentationBandOwners"),
+    # Not server facts: counts of producers, capabilities and tools, and
+    # figures owned by a non-plugin boundary.
+    ("docs/plugin-authoring.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
+    ("docs/plugin-package.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
+    ("docs/dashboard.md", r"two modules", "not-a-fact", "an example pair of names, not a server value"),
+    ("SECURITY.md", r"25 tools", "not-a-fact", "the MCP tool count, owned by the MCP document's own pin"),
+    ("docs/mcp.md", r"25 tools", "not-a-fact", "the MCP tool count, owned by the MCP document's own pin"),
+)
+
 
 def measured_offenders(paths) -> list[str]:
     """Files that print a number beside a benchmark name.
@@ -1219,6 +1279,90 @@ class PublishedContracts(unittest.TestCase):
 
     def read(self, name):
         return (check.ROOT / name).read_text(encoding="utf-8")
+
+    @staticmethod
+    def _figure_section(text, heading):
+        """Return the section the heading opens, up to the next heading of the
+        same or higher level; the whole text when heading is None."""
+        if heading is None:
+            return text
+        level = len(heading) - len(heading.lstrip("#"))
+        start = text.index(heading)
+        rest = text[start + len(heading):]
+        following = re.search(rf"(?m)^#{{1,{level}}}\s", rest)
+        return heading + rest[:following.start()] if following else heading + rest
+
+    @classmethod
+    def _figure_paragraphs(cls, text):
+        """Yield the prose paragraphs of a section, whitespace-collapsed. A
+        fenced block, a table row, a heading or a shell or source line ends
+        the paragraph, so figures are read from prose and list items only."""
+        paragraph = []
+        fenced = False
+        for line in text.split("\n"):
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                fenced = not fenced
+                if paragraph:
+                    yield " ".join(paragraph)
+                paragraph = []
+                continue
+            if fenced:
+                continue
+            if stripped.startswith(("|", "#", "$ ", "go ", "python3 ", "git ", "npm ", "sha", "import ", "func ", "package ", "http")):
+                if paragraph:
+                    yield " ".join(paragraph)
+                paragraph = []
+                continue
+            if not stripped:
+                if paragraph:
+                    yield " ".join(paragraph)
+                paragraph = []
+                continue
+            paragraph.append(stripped)
+        if paragraph:
+            yield " ".join(paragraph)
+
+    def test_plugin_document_figures_are_registered(self):
+        """Every numeric claim in the plugin documents is either pinned by a
+        Go test or declared not to be a server value (R9-C2's class). The
+        census owns completeness: a new figure in scope is red until it is
+        registered, and a registry row that matches nothing is red, so a
+        deleted or reworded figure cannot leave a dead row. A pinned row must
+        name a test that exists under tests/_go."""
+        sources = "\n".join(path.read_text(encoding="utf-8")
+                            for path in sorted((check.ROOT / "tests/_go").rglob("*.go")))
+        registered = {}
+        for path, figure, kind, owner in FIGURE_REGISTRY:
+            registered.setdefault(path, []).append((re.compile(figure), kind, owner, figure))
+        errors = []
+        for path, heading in FIGURE_SCOPE:
+            body = self._figure_section(self.read(path), heading)
+            # Each candidate is carried by the sentence it sits in, so a
+            # figure that repeats in one document under different owners
+            # (32 MiB is the archive cap and a factor of two sums) is told
+            # apart by its context. A code span becomes a sentinel the figure
+            # patterns refuse, so an identifier or a shift such as 1<<20 is
+            # never read as a figure.
+            candidates = []
+            for paragraph in self._figure_paragraphs(body):
+                prose = re.sub(r"`[^`]*`", "\x00", paragraph)
+                for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z`\"(\[])", prose):
+                    for pattern in (FIGURE_DIGIT, FIGURE_WORD):
+                        for match in pattern.finditer(sentence):
+                            candidates.append((match.group(0), sentence))
+            rows = registered.pop(path, [])
+            for figure, sentence in candidates:
+                if not any(row.search(sentence) for row, _, _, _ in rows):
+                    errors.append(f"{path}: unregistered figure {figure!r} (add its pin or declare it not a server fact)")
+            for row, kind, owner, figure in rows:
+                if not any(row.search(sentence) for _, sentence in candidates):
+                    errors.append(f"stale registry entry {path} {figure!r}")
+                elif kind == "pinned" and not re.search(rf"(?m)^func {re.escape(owner)}\(", sources):
+                    errors.append(f"{path}: figure {figure!r} names a missing test {owner}")
+        for path, rows in registered.items():
+            errors.extend(f"stale registry entry {path} {figure!r}" for _, _, _, figure in rows)
+        self.assertEqual(errors, [])
 
     def test_image_tags_name_the_cut_revision(self):
         workflow = self.read(".github/workflows/check.yml")
