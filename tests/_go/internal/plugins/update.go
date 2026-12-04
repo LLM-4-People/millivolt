@@ -779,7 +779,7 @@ func TestCheckUpdatesRefusesFutureFloorCandidate(t *testing.T) {
 	dir := t.TempDir()
 	lockPath := filepath.Join(t.TempDir(), "plugins.lock.json")
 	installFixture(t, dir, lockPath, key, "fixture", "0.1.0")
-	raw := signedArchiveBytesWithFloor(t, "fixture", "0.2.0", fixtureFutureFloor, key, "release")
+	raw := signedArchiveBytesWithFloor(t, "fixture", "0.2.0", fixtureFutureFloor, fixtureModule(), key, "release")
 	future := FetchedPlugin{Raw: raw, Source: "github:owner/repo@0.2.0", ResolvedVersion: "0.2.0"}
 	_, err = CheckUpdates(context.Background(), "fixture", lockPath, trustedTestTrust(t, key), fakeSource{fetched: future})
 	if err == nil || !strings.Contains(err.Error(), "requires millivolt") {
@@ -804,8 +804,8 @@ func rollbackFloorFixture(t *testing.T, floorSide string) (dir, lockPath string,
 	} else {
 		activeFloor = fixtureFutureFloor
 	}
-	prevRaw := signedArchiveBytesWithFloor(t, "fixture", "0.1.0", prevFloor, key, "release")
-	activeRaw := signedArchiveBytesWithFloor(t, "fixture", "0.2.0", activeFloor, key, "release")
+	prevRaw := signedArchiveBytesWithFloor(t, "fixture", "0.1.0", prevFloor, fixtureModule(), key, "release")
+	activeRaw := signedArchiveBytesWithFloor(t, "fixture", "0.2.0", activeFloor, fixtureModule(), key, "release")
 	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin.prev"), prevRaw, 0o600); err != nil {
 		t.Fatal(err)
 	}

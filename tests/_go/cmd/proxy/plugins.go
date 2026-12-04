@@ -1081,11 +1081,7 @@ func TestAdminPluginUpdateAndRollback(t *testing.T) {
 	cfg, trust, key := trustedPluginUpdateFixture(t)
 	cfg.PluginsEnabled = true
 	source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
-	runtime, err := plugins.NewRuntime(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime := newPluginMutationRuntime(t)
 	runtime.SetLockPath(cfg.PluginLockFile)
 	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
 	if err != nil {
@@ -1401,11 +1397,7 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rollback: %d %s", rec.Code, rec.Body.String())
 	}
-	runtime, err := plugins.NewRuntime(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime := newPluginMutationRuntime(t)
 	rec = httptest.NewRecorder()
 	handlePlugins(runtime, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusOK {
@@ -1486,11 +1478,7 @@ func TestAdminPluginsDocumentCommittedInstalls(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	cfg.PluginsEnabled = true
 	writePluginArchive(t, cfg.PluginDir, "alpha", pluginArchiveBytes(t, "alpha", "0.1.0", "", nil))
-	runtime, err := plugins.NewRuntime(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime := newPluginMutationRuntime(t)
 	runtime.SetLockPath(cfg.PluginLockFile)
 	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
 	if err != nil {
@@ -1703,11 +1691,7 @@ func TestPluginDocumentRevisionAndOmission(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	cfg.PluginsEnabled = true
 	writePluginArchive(t, cfg.PluginDir, "alpha", pluginArchiveWithCapabilities(t, "alpha", "0.1.0", "", nil, "declare_ui_panel"))
-	runtime, err := plugins.NewRuntime(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime := newPluginMutationRuntime(t)
 	runtime.SetLockPath(cfg.PluginLockFile)
 	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
 	if err != nil {

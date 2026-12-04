@@ -18,18 +18,18 @@ import (
 // manifest floor is the fixture minimum every install/update suite shares.
 func signedArchiveBytes(t testing.TB, id, version string, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
 	t.Helper()
-	return signedArchiveBytesWithFloor(t, id, version, fixtureMinMillivolt, key, signer, capabilities...)
+	return signedArchiveBytesWithFloor(t, id, version, fixtureMinMillivolt, fixtureModule(), key, signer, capabilities...)
 }
 
-// signedArchiveBytesWithFloor is the one signed-archive fixture builder; the
+// signedArchiveBytesWithFloor is the one signed-archive fixture builder. The
 // floor is a parameter so the boundary regressions can serve a future-floor
-// release without a parallel builder (GAP3).
-func signedArchiveBytesWithFloor(t testing.TB, id, version, floor string, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
+// release, and the module is a parameter so a caller with its own guest
+// bytes shares this builder instead of a parallel one (GAP3, R8-C12).
+func signedArchiveBytesWithFloor(t testing.TB, id, version, floor string, module []byte, key ed25519.PrivateKey, signer string, capabilities ...string) []byte {
 	t.Helper()
 	if len(capabilities) == 0 {
 		capabilities = []string{"emit_metric"}
 	}
-	module := fixtureModule()
 	manifest := &PluginManifest{
 		ID:           id,
 		Version:      version,

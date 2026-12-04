@@ -60,27 +60,12 @@ func writePluginFromManifest(t *testing.T, dir string, manifest *PluginManifest,
 	}
 }
 
-// writeRuntimeArchive builds one .mvplugin archive in dir, optionally signed,
-// and returns its raw bytes. The module entry is always module.wasm.
+// writeRuntimeArchive writes one .mvplugin archive built by the shared
+// signed-archive builder into dir and returns its raw bytes. The module entry
+// is always module.wasm.
 func writeRuntimeArchive(t *testing.T, dir, id, version string, code []byte, capabilities []string, signer string, key ed25519.PrivateKey) []byte {
 	t.Helper()
-	manifest := &PluginManifest{
-		ID:           id,
-		Version:      version,
-		ABI:          "v1",
-		MinMillivolt: fixtureMinMillivolt,
-		Capabilities: capabilities,
-		Module:       PackageModuleName,
-		ModuleSHA256: pluginHash(code),
-		License:      "MIT",
-	}
-	if signer != "" {
-		signManifest(manifest, signer, key)
-	}
-	raw := makePackageZip(t,
-		packageZipEntry{name: PackageManifestName, data: []byte(mustManifestJSON(t, manifest))},
-		packageZipEntry{name: PackageModuleName, data: code},
-	)
+	raw := signedArchiveBytesWithFloor(t, id, version, fixtureMinMillivolt, code, key, signer, capabilities...)
 	if err := os.WriteFile(filepath.Join(dir, id+".mvplugin"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}

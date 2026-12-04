@@ -244,7 +244,7 @@ func TestBootRecoveryRefusesFutureFloorPrev(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	future := signedArchiveBytesWithFloor(t, "fixture", "0.1.0", fixtureFutureFloor, key, "fixture-signer")
+	future := signedArchiveBytesWithFloor(t, "fixture", "0.1.0", fixtureFutureFloor, fixtureModule(), key, "fixture-signer")
 	if err := os.WriteFile(filepath.Join(dir, "fixture.mvplugin.prev"), future, 0o600); err != nil {
 		t.Fatal(err)
 	}
