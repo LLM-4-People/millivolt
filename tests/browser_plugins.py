@@ -125,9 +125,12 @@ async def uninject_plugin_doc(page):
 async def plugins_wrap_checks(page, results):
     """M13: long guest text wraps inside the pane at a narrow viewport.
 
-    A 128-byte unbroken tool description, a 128-byte module file name and a
+    A 128-byte unbroken tool description, a 300-byte module path and a
     receipt carrying a 200-byte unbroken inbox file name must not grow the
-    pane's scroll width or clip unrecoverably at 390px.
+    pane's scroll width or clip unrecoverably, on their own element and on
+    the card that holds them (the tool description sits in a .plug-panel, the
+    module path in a .plug-module), at the desktop and mobile viewports
+    (R8-C11).
     """
     saved_hash = await page.evaluate('location.hash')
     saved_viewport = page.viewport_size
@@ -135,7 +138,7 @@ async def plugins_wrap_checks(page, results):
         status={
             'modules': [{
                 'id': 'example-plugin', 'version': '1.0.0', 'abi': 'v1',
-                'module': 'm' * 128 + '.mvplugin', 'license': 'MIT',
+                'module': 'm' * 288 + '.mvplugin', 'license': 'MIT',
                 'capabilities': ['log'], 'failures': 0, 'denials': 0,
                 'metrics': [], 'managed': True,
             }],
@@ -146,7 +149,6 @@ async def plugins_wrap_checks(page, results):
                 'panels': [],
             }],
         })
-    await page.set_viewport_size({'width': 390, 'height': 844})
     await inject_plugin_doc(page, doc)
     try:
         await open_plugins_view(page)
@@ -155,27 +157,36 @@ async def plugins_wrap_checks(page, results):
         receipt = ('Inbox scan: 0 installed, 1 failed of 1 scanned (' +
                    'f' * 200 + '.mvplugin: invalid filename)')
         await page.evaluate('pluginReceipt(' + json.dumps(receipt) + ', false, true)')
-        state = await page.evaluate('''() => {
-            const pane = document.getElementById('view-plugins');
-            const over = sel => {
-                const el = document.querySelector(sel);
-                return el ? el.scrollWidth - el.clientWidth : null;
-            };
-            return {
-                pane: pane.scrollWidth - pane.clientWidth,
-                status: over('#plugin-status'),
-                desc: over('.plug-tool-desc'),
-                file: over('.plug-file'),
-                descWhole: document.querySelector('.plug-tool-desc').textContent === 'd'.repeat(128),
-                statusWhole: document.getElementById('plugin-status').textContent.length === ''' + str(len(receipt)) + ''',
-            };
-        }''')
-        require(state['descWhole'] and state['statusWhole'], state)
-        require(state['pane'] <= 1, state)
-        require(state['status'] <= 1, state)
-        require(state['desc'] <= 1, state)
-        require(state['file'] <= 1, state)
-        results.append({'plugins_wrap': state})
+        wrap_state = []
+        for width in (390, 1440):
+            await page.set_viewport_size({'width': width, 'height': 844})
+            state = await page.evaluate('''() => {
+                const pane = document.getElementById('view-plugins');
+                const el = sel => document.querySelector(sel);
+                const over = node => node ? node.scrollWidth - node.clientWidth : null;
+                const cardOver = sel => {
+                    const node = el(sel);
+                    const card = node && node.closest('.plug-panel, .plug-module');
+                    return card ? over(card) : null;
+                };
+                return {
+                    width: window.innerWidth,
+                    pane: pane.scrollWidth - pane.clientWidth,
+                    status: over(el('#plugin-status')),
+                    desc: over(el('.plug-tool-desc')),
+                    file: over(el('.plug-file')),
+                    descCard: cardOver('.plug-tool-desc'),
+                    fileCard: cardOver('.plug-file'),
+                    descWhole: el('.plug-tool-desc').textContent === 'd'.repeat(128),
+                    statusWhole: document.getElementById('plugin-status').textContent.length === ''' + str(len(receipt)) + ''',
+                    fileWhole: el('.plug-file').textContent === 'm'.repeat(288) + '.mvplugin',
+                };
+            }''')
+            require(state['descWhole'] and state['statusWhole'] and state['fileWhole'], state)
+            for key in ('pane', 'status', 'desc', 'file', 'descCard', 'fileCard'):
+                require(state[key] is not None and state[key] <= 1, {key: state[key], 'state': state})
+            wrap_state.append(state)
+        results.append({'plugins_wrap': wrap_state})
     finally:
         await uninject_plugin_doc(page)
         await page.evaluate('pluginClearNotice()')

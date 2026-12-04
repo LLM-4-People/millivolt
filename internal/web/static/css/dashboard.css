@@ -486,7 +486,7 @@
      an operator-visible pending change). Staged rows render no actions. */
   .plug-staged-marker { font: 600 10px var(--mono); padding: 1px 7px; border-radius: 4px; background: color-mix(in srgb, var(--warn) var(--pill-tint-strong), transparent); color: var(--warn); }
   .plug-module-meta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; color: var(--muted); font: 10.5px var(--mono); }
-  .plug-file { max-width: 100%; }
+  .plug-file { max-width: 100%; overflow-wrap: anywhere; }
   .plug-caps { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
   .plug-cap { display: inline-block; padding: 1px 7px; border: 1px solid var(--border2); border-radius: 6px; background: var(--panel); color: var(--muted); font: 10px var(--mono); overflow-wrap: anywhere; }
   .plug-none { color: var(--muted); font: 10px var(--mono); }
@@ -506,7 +506,7 @@
   .plug-tools-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
   .plug-tool { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font: 10.5px var(--mono); }
   .plug-tool-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
-  .plug-tool-desc { color: var(--muted); min-width: 0; }
+  .plug-tool-desc { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
   .plug-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
   .plug-panel { border: 1px solid var(--border); border-radius: 7px; background: var(--panel2); padding: 8px 10px; min-width: 0; }
   .plug-panel-hd { font: 600 10.5px var(--mono); color: var(--text); margin: 0 0 6px; overflow-wrap: anywhere; }
