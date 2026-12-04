@@ -951,6 +951,15 @@ class RepositoryChecks(unittest.TestCase):
             ("internal/proxy/debug.go", '\tzw := NewArtifactGzipWriter(&compressed)\n'),
         ]
         self.assertEqual(check.artifact_gzip_choke_point_errors(good), [])
+        # R8-C10: a multi-line block comment must keep its line count, so a
+        # construction reported after it still names the line the source has
+        # it on (the helper collapses the comment to newlines, not to nothing).
+        self.assertEqual(check.artifact_gzip_choke_point_errors(good + [
+            ("deploy/x.go", "/* banner\nsecond line\nthird line */\npackage deploy\n\n"
+                            "func save(w io.Writer) {\n\tzw := gzip.NewWriter(w)\n}\n")]), [
+            "deploy/x.go:7: direct compress/gzip writer construction - the only codec "
+            "owners are internal/proxy/gzip.go (saved artifacts) and internal/web/gzip.go "
+            "(the dashboard's transit and precomputed representations)"])
         # R6-C11: a call that only a // or /* */ comment mentions is not a
         # wrap; the old substring count reported the owner clean.
         for comment in ('// zw := proxy.NewArtifactGzipWriter(ew)\n',
