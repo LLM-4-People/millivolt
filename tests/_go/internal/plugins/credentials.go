@@ -164,17 +164,25 @@ func TestCredentialVocabularyMatchesTheMCPOwner(t *testing.T) {
 	}
 }
 
-// TestCredentialsGuideEntryCapFigureMatchesOwner pins the credentials file
-// entry cap stated in SECURITY.md to CredentialsMaxEntries, the constant that
-// enforces it. The sentence wraps between the figure and its unit, so the
-// document is read whitespace-collapsed.
+// TestCredentialsGuideEntryCapFigureMatchesOwner pins every credential file
+// figure the documents state to the constant that enforces it: the entry cap
+// in SECURITY.md and in the MCP guide, and the file and id caps in the MCP
+// guide. The sentences wrap, so each document is read whitespace-collapsed.
 func TestCredentialsGuideEntryCapFigureMatchesOwner(t *testing.T) {
-	raw, err := os.ReadFile("../../SECURITY.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := fmt.Sprintf("holds at most %d entries", CredentialsMaxEntries)
-	if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, want) {
-		t.Errorf("SECURITY.md does not state %q", want)
+	for _, tc := range []struct{ path, want string }{
+		{"SECURITY.md", fmt.Sprintf("holds at most %d entries", CredentialsMaxEntries)},
+		{"docs/mcp.md", fmt.Sprintf("holds at most %d entries", CredentialsMaxEntries)},
+		{"docs/mcp.md", fmt.Sprintf("at most %d KiB", CredentialsMaxBytes>>10)},
+		{"docs/mcp.md", fmt.Sprintf("at most %d bytes without whitespace", credentialMaxIDBytes)},
+	} {
+		t.Run(tc.path+" "+tc.want, func(t *testing.T) {
+			raw, err := os.ReadFile("../../" + tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, tc.want) {
+				t.Errorf("%s does not state %q", tc.path, tc.want)
+			}
+		})
 	}
 }
