@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
 )
 
@@ -176,6 +177,9 @@ func TestCredentialVocabularyMatchesTheMCPOwner(t *testing.T) {
 // figure the documents state to the constant that enforces it: the entry cap
 // in SECURITY.md and in the MCP guide, and the file and id caps in the MCP
 // guide. The sentences wrap, so each document is read whitespace-collapsed.
+// The plugin_credentials_file help states the same two figures and feeds the
+// settings reference, the example config and the capture config, so it is
+// pinned to the constants too (R11-C6).
 func TestCredentialsGuideEntryCapFigureMatchesOwner(t *testing.T) {
 	for _, tc := range []struct{ path, want string }{
 		{"SECURITY.md", fmt.Sprintf("holds at most %d entries", CredentialsMaxEntries)},
@@ -192,5 +196,13 @@ func TestCredentialsGuideEntryCapFigureMatchesOwner(t *testing.T) {
 				t.Errorf("%s does not state %q", tc.path, tc.want)
 			}
 		})
+	}
+	want := fmt.Sprintf("at most %d entries in %d KiB", CredentialsMaxEntries, CredentialsMaxBytes>>10)
+	field := config.FieldByKey("plugin_credentials_file")
+	if field == nil {
+		t.Fatal("plugin_credentials_file is not a config field")
+	}
+	if !strings.Contains(field.Help, want) {
+		t.Errorf("plugin_credentials_file help does not state %q", want)
 	}
 }
