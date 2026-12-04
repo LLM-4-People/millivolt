@@ -21,11 +21,16 @@ GENERATED_BY = "python3 -B -O -m scripts.gallery.capture_config --write"
 # Lock and inbox stay outside plugin_dir: the loader refuses security files or
 # inbox paths inside the attacker-writable module directory. No trust file,
 # credentials, downloads or rule packs are enabled for the offline capture.
+# SCRATCH_ROOT is the one namespace the capture paths may live in: it is the
+# directory scripts/dev.sh reserves (DEV_DIR), and the documented recapture
+# workflow creates and removes these paths with rm -rf. check() refuses any
+# path outside it.
+SCRATCH_ROOT = "/tmp/millivolt/"
 OVERLAYS = MappingProxyType({
     "plugins_enabled": True,
-    "plugin_dir": "/tmp/millivolt/millivolt-dev-docs-plugins",
-    "plugin_lock_file": "/tmp/millivolt/millivolt-dev-docs-plugins.lock.json",
-    "plugin_inbox_dir": "/tmp/millivolt/millivolt-dev-docs-inbox",
+    "plugin_dir": SCRATCH_ROOT + "millivolt-dev-docs-plugins",
+    "plugin_lock_file": SCRATCH_ROOT + "millivolt-dev-docs-plugins.lock.json",
+    "plugin_inbox_dir": SCRATCH_ROOT + "millivolt-dev-docs-inbox",
 })
 
 
@@ -77,6 +82,10 @@ def check() -> list[str]:
         return ["scripts/gallery/capture.yaml is missing; run " + GENERATED_BY]
     if CAPTURE.read_bytes() != expected:
         return ["scripts/gallery/capture.yaml differs from its producer; run " + GENERATED_BY]
+    # The namespace rule runs after the byte gate, so regenerating an unsafe
+    # path cannot make the check clean by agreeing with itself.
+    return [f"gallery capture {key} must stay under {SCRATCH_ROOT}: {value}"
+            for key, value in OVERLAYS.items() if isinstance(value, str) and not value.startswith(SCRATCH_ROOT)]
     return []
 
 
