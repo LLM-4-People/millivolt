@@ -1864,3 +1864,27 @@ func TestAdminPluginInboxBoundDocMatchesOwner(t *testing.T) {
 		t.Fatalf("the inbox bounds row does not state the owner's cap %d", maxInboxEntries)
 	}
 }
+
+// TestAdminPluginContainersGuideMatchesOwners pins the archive and ingress
+// figures of docs/containers.md to the constants that enforce them: the
+// archive cap and the module count live in internal/plugins, the multipart
+// overhead and the derived upload body cap in this package (R8-C7). The guest
+// memory figures of the same paragraph are pinned beside maxMemoryPages in
+// internal/plugins.
+func TestAdminPluginContainersGuideMatchesOwners(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/containers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		fmt.Sprintf("capped at %d MiB", plugins.MaxPackageArchiveBytes>>20),
+		fmt.Sprintf("at most %d active modules", plugins.MaxPluginFiles),
+		fmt.Sprintf("%d x %d MiB", plugins.MaxPluginFiles, plugins.MaxPackageArchiveBytes>>20),
+		fmt.Sprintf("at least %d MiB request", pluginUploadBodyCap>>20),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("docs/containers.md does not state %q", want)
+		}
+	}
+}

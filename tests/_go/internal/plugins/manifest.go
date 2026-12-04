@@ -413,3 +413,35 @@ func TestPluginPackageBoundsTableMatchesOwners(t *testing.T) {
 		t.Errorf("the previous archive is one fixed name, got %q", got)
 	}
 }
+
+// wasmPageSize is the WebAssembly linear memory page, 64 KiB (2^16), the
+// unit maxMemoryPages counts. It is a specification constant; wazero v1.12.0
+// declares its copy in the engine's internal package, which this module
+// never imports, so the value is named here once.
+const wasmPageSize = 64 << 10
+
+// TestPluginContainersGuideMemoryFiguresMatchOwner pins the two guest memory
+// figures in docs/containers.md to the constant that enforces them
+// (maxMemoryPages, applied per guest as the linear memory limit): the
+// per-guest cap and the sum over the module count. The archive and ingress
+// figures of the same paragraph are pinned in cmd/proxy, the package that
+// owns pluginUploadBodyCap.
+func TestPluginContainersGuideMemoryFiguresMatchOwner(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/containers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	guestMiB := maxMemoryPages * wasmPageSize >> 20
+	for _, want := range []string{
+		fmt.Sprintf("linear memory is capped at %d MiB", guestMiB),
+		// The sentence wraps between the guest count and the sum, so each
+		// half is pinned on its own line.
+		fmt.Sprintf("so %d guests add up to", MaxPluginFiles),
+		fmt.Sprintf("%d MiB on top of the documented steady state", MaxPluginFiles*guestMiB),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("docs/containers.md does not state %q", want)
+		}
+	}
+}
