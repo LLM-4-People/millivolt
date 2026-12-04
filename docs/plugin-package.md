@@ -52,7 +52,7 @@ These are internal guardrails, not operator tunables:
 | Archive entries | 8 |
 | Manifest | 16 KiB |
 | Active plugins | 16, shared with legacy `.wasm` pairs |
-| Inbox entries scanned | 16 |
+| Inbox entries | 16; a directory holding more is refused whole |
 | Previous archives per plugin | 1 |
 | Trust keys | 64 |
 | Digest pins | 64 |
@@ -247,8 +247,7 @@ Both `plugin_dir` and `plugin_lock_file` must be configured before any
 management mutation; otherwise the route refuses with 400.
 
 Install accepts a multipart file, a JSON `source`, or JSON
-`{"action":"install_inbox"}`. The inbox action scans at most 16 entries and
-refuses symlinks and non-regular files. A committed install consumes its inbox file right after the ok-audit receipt, so a
+`{"action":"install_inbox"}`. The inbox action refuses the whole directory, and stages nothing, when it holds more than 16 entries of any kind; regular files only are installed and symlinks are never followed. A committed install consumes its inbox file right after the ok-audit receipt, so a
 rescan reports no new work instead of already-installed failures and the entry
 cap never accumulates consumed archives; a failed removal is a logged warning,
 never a failed install. Invalid archives stay in place with a per-file failure

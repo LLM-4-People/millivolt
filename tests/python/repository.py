@@ -1506,6 +1506,22 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("Pin commits only the lock document", architecture)
         self.assertIn("`restart_required: true`", architecture)
 
+    def test_inbox_entry_cap_is_stated_as_a_whole_directory_refusal(self):
+        """The server reads maxInboxEntries+1 names and refuses the whole
+        scan when the inbox holds more entries than the cap, before anything
+        is staged (TestAdminPluginInboxScanBounding). The documents must state
+        that rule and never describe a truncated scan (R7-C3)."""
+        for path in (
+            "docs/plugin-package.md",
+            "docs/routes.md",
+            "docs/dashboard.md",
+            "skills/millivolt-plugin/references/operator-flow.md",
+        ):
+            text = re.sub(r"\s+", " ", self.read(path))
+            self.assertRegex(text, r"refused|inbox entry cap", path)
+            for stale in ("16-package cap", "scans at most 16", "at most 16 entries", "Inbox entries scanned"):
+                self.assertNotIn(stale, text, f"{path}: {stale}")
+
     def test_scoped_credential_band_residuals_are_documented(self):
         """The file stores digests, not raw tokens, so boot cannot enforce the
         presentation band. The guide must name the short-token admission

@@ -652,8 +652,9 @@ The view has these surfaces:
   .mvplugin package"), a GitHub release source ("Install from a GitHub release
   source", placeholder `github:owner/repo@v1.0.0`), an inbox install ("Install
   from inbox") that confirms through the shared dialog naming the configured
-  inbox directory and the 16-package cap, an "Allow added capabilities on
-  update" checkbox, and the verified update candidates. A candidate without a
+  inbox directory and the server's inbox entry cap, above which the whole inbox
+  is refused, an "Allow added capabilities on update" checkbox, and the
+  verified update candidates. A candidate without a
   source reference disables its Update button with a reason: the update posts
   the exact source the check verified, never an empty reference.
 - **Per-module actions.** Check updates, the server-labelled rollback action
