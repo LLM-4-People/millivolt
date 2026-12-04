@@ -2014,7 +2014,13 @@ class PublishedContracts(unittest.TestCase):
         satisfied the pin on its prose. So table rows are removed unless the
         claim itself is stated in one (table=True), and a table row is one
         sentence. The sentence is found in whitespace-collapsed text, so a
-        wrapped sentence reads as one."""
+        wrapped sentence reads as one.
+
+        An anchor that its own phrase contains is refused: any sentence that
+        quotes the phrase then satisfies the pin, even one that reverses the
+        claim, so the anchor must be the sentence's identifying stem and never
+        a copy of the phrase (R11-C4)."""
+        self.assertNotIn(anchor, phrase, f"{label or ''}: the anchor must not be contained in its phrase")
         # A prose unit is a block of lines that are not table rows: a
         # paragraph or one wrapped list item, indented or not.
         units = r"^\|.*$" if table else r"^(?![ ]*\|)[ ]*\S.*(?:\n(?![ ]*\|)[ ]*\S.*)*"
@@ -2229,6 +2235,15 @@ class PublishedContracts(unittest.TestCase):
         # A reworded sentence that keeps both the anchor and the phrase stays green.
         self.assert_prose(split.replace("stays metrics-class, not", "stays metrics-class while it returns rows, not"),
                           "dim=conversation` stays metrics-class", "not `client_ip`")
+        # An anchor inside its own phrase is refused: the document reverses the
+        # claim and an unrelated sentence quoting the phrase would satisfy it.
+        # The shorter anchor is the shape the rule exists for; its equal copy
+        # alone would also fall to an equality check.
+        for anchor in ("refuses the whole directory", "the whole directory"):
+            with self.subTest(anchor=anchor):
+                with self.assertRaises(AssertionError):
+                    self.assert_prose("The inbox refuses the whole directory.", anchor,
+                                      "refuses the whole directory")
 
     @staticmethod
     def _prose_without_comment_markers(text):
