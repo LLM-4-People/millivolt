@@ -38,9 +38,9 @@ INBOX_REFUSAL_SENTENCES = {
 # The figure census (R9-C2's class): every numeric claim in the plugin
 # documents must be either pinned by a Go test or declared not to be a server
 # value. Python cannot read a Go constant, so the pins stay in Go; this
-# registry owns completeness only. Scope is the four plugin-only documents in
-# full plus the plugin sections of the shared documents. A section ends at the
-# next heading of the same or higher level.
+# registry owns completeness only. Scope is the four plugin-only documents and
+# the two demo READMEs in full, plus the plugin sections of the shared
+# documents. A section ends at the next heading of the same or higher level.
 FIGURE_SCOPE = (
     ("docs/plugin-authoring.md", None),
     ("docs/plugin-ecosystem.md", None),
@@ -52,6 +52,8 @@ FIGURE_SCOPE = (
     ("docs/dashboard.md", "## Plugins view"),
     ("docs/operations.md", "## Plugin operations"),
     ("docs/mcp.md", "## Scoped plugin credentials"),
+    ("demo-plugins/dashboard-focus/README.md", None),
+    ("demo-plugins/opencode-usage-limits/README.md", None),
 )
 _FIGURE_UNITS = (r"(?:MiB|KiB|GiB|bytes?|characters|entries|modules?|fields?|guests?|capabilities"
                  r"|tools?|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms)")
@@ -80,6 +82,7 @@ FIGURE_REGISTRY = (
     ("docs/plugin-ecosystem.md", r"Memory is capped at 8 MiB per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("docs/plugin-ecosystem.md", r"the nine boot-bound configuration fields", "pinned", "TestPluginSchemaFieldCountGuidesMatchOwner"),
     ("docs/plugin-ecosystem.md", r"six capabilities", "pinned", "TestPluginCapabilityCountGuidesMatchOwner"),
+    ("demo-plugins/opencode-usage-limits/README.md", r"all six v1 capabilities", "pinned", "TestPluginCapabilityCountGuidesMatchOwner"),
     ("docs/plugin-system.md", r"8 MiB of linear memory per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("docs/architecture.md", r"a hard 8 MiB linear-memory ceiling", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("SECURITY.md", r"Linear memory is capped at 8 MiB per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
@@ -96,6 +99,7 @@ FIGURE_REGISTRY = (
     ("docs/plugin-authoring.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
     ("docs/plugin-package.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
     ("docs/dashboard.md", r"two modules", "not-a-fact", "an example pair of names, not a server value"),
+    ("demo-plugins/dashboard-focus/README.md", r"two loaded modules", "not-a-fact", "the two demo plugins installed together, not a server value"),
     ("SECURITY.md", r"25 tools", "not-a-fact", "the MCP tool count, owned by the MCP document's own pin"),
     ("docs/mcp.md", r"25 tools", "not-a-fact", "the MCP tool count, owned by the MCP document's own pin"),
 )
