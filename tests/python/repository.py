@@ -1804,6 +1804,30 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("capturing 2/2 beta (chart)", stderr.getvalue())
         self.assertNotIn("captured  2/2 beta", stderr.getvalue())
 
+        # A plate whose scene succeeded but collected a console error is
+        # refused by the errors check, so it is never reported as captured:
+        # the errors check owns the plate before the progress line does, and
+        # it reads the errors the scene itself collected, not an earlier list.
+        errors = []
+        scenes = []
+
+        async def erroring_scene(page, base, plate, count, staging):
+            scenes.append(plate.id)
+            errors.append("console error: Uncaught (in promise) x")
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(docs_capture, "GALLERY", SimpleNamespace(plates=plates[:1])), \
+                patch.object(docs_capture, "_capture", erroring_scene), \
+                patch.object(docs_capture.manifest, "write", no_manifest), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(RuntimeError) as raised:
+                asyncio.run(docs_capture.run(None, "http://127.0.0.1:1", Path("/nonexistent"), 1, errors))
+
+        self.assertEqual(scenes, ["alpha"])
+        self.assertIn("console error: Uncaught (in promise) x", str(raised.exception))
+        self.assertIn("capturing 1/1 alpha (page)", stderr.getvalue())
+        self.assertNotIn("captured  1/1 alpha", stderr.getvalue())
+
     def prose_paragraphs(self, text, needle, label):
         paragraphs = [re.sub(r"\s+", " ", paragraph) for paragraph in text.split("\n\n")]
         found = [paragraph for paragraph in paragraphs if needle in paragraph]
