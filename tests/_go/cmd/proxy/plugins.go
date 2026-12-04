@@ -307,11 +307,7 @@ func TestAdminPluginsVerifyRefusesDisabledPlatform(t *testing.T) {
 func TestAdminPluginsVerifyAppliesGuestShape(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	writePluginArchive(t, cfg.PluginDir, "shape", pluginArchiveWithModule(t, "shape", "0.1.0", "", nil, []byte("this is not wasm at all"), "log"))
-	runtime, err := plugins.NewRuntime(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime := newPluginTestRuntime(t)
 
 	rec := httptest.NewRecorder()
 	handlePlugins(runtime, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
@@ -334,11 +330,7 @@ func TestAdminPluginsVerifyAndPinAreGlobal(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	writePluginArchive(t, cfg.PluginDir, "alpha", pluginArchiveBytes(t, "alpha", "0.1.0", "", nil))
 	writePluginArchive(t, cfg.PluginDir, "beta", pluginArchiveBytes(t, "beta", "0.2.0", "", nil))
-	runtime, err := plugins.NewRuntime(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime := newPluginTestRuntime(t)
 	h := handlePlugins(runtime, cfg, nil, nil, nil)
 
 	rec := httptest.NewRecorder()
@@ -522,7 +514,7 @@ func TestAdminPluginStorageCommitIs500(t *testing.T) {
 		{"pin", func(t *testing.T) (*config.Config, http.Handler, *http.Request) {
 			cfg := pluginDirConfig(t)
 			writePluginArchive(t, cfg.PluginDir, "fixture", pluginArchiveBytes(t, "fixture", "0.1.0", "", nil))
-			return cfg, handlePlugins(newPluginMutationRuntime(t), cfg, nil, nil, nil), pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`)
+			return cfg, handlePlugins(newPluginTestRuntime(t), cfg, nil, nil, nil), pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1081,7 +1073,7 @@ func TestAdminPluginUpdateAndRollback(t *testing.T) {
 	cfg, trust, key := trustedPluginUpdateFixture(t)
 	cfg.PluginsEnabled = true
 	source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
-	runtime := newPluginMutationRuntime(t)
+	runtime := newPluginTestRuntime(t)
 	runtime.SetLockPath(cfg.PluginLockFile)
 	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
 	if err != nil {
@@ -1397,7 +1389,7 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rollback: %d %s", rec.Code, rec.Body.String())
 	}
-	runtime := newPluginMutationRuntime(t)
+	runtime := newPluginTestRuntime(t)
 	rec = httptest.NewRecorder()
 	handlePlugins(runtime, cfg, nil, nil, nil).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 	if rec.Code != http.StatusOK {
@@ -1478,7 +1470,7 @@ func TestAdminPluginsDocumentCommittedInstalls(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	cfg.PluginsEnabled = true
 	writePluginArchive(t, cfg.PluginDir, "alpha", pluginArchiveBytes(t, "alpha", "0.1.0", "", nil))
-	runtime := newPluginMutationRuntime(t)
+	runtime := newPluginTestRuntime(t)
 	runtime.SetLockPath(cfg.PluginLockFile)
 	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
 	if err != nil {
@@ -1691,7 +1683,7 @@ func TestPluginDocumentRevisionAndOmission(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	cfg.PluginsEnabled = true
 	writePluginArchive(t, cfg.PluginDir, "alpha", pluginArchiveWithCapabilities(t, "alpha", "0.1.0", "", nil, "declare_ui_panel"))
-	runtime := newPluginMutationRuntime(t)
+	runtime := newPluginTestRuntime(t)
 	runtime.SetLockPath(cfg.PluginLockFile)
 	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
 	if err != nil {

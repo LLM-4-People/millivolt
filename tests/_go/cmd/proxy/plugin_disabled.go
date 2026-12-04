@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -361,11 +360,7 @@ func TestDisabledPluginScopedCredentialRefused(t *testing.T) {
 func TestEnabledPluginAdminRoutesUnchanged(t *testing.T) {
 	cfg := pluginDirConfig(t)
 	cfg.PluginsEnabled = true
-	runtime, err := plugins.NewRuntime(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	runtime := newPluginTestRuntime(t)
 	mux := http.NewServeMux()
 	registerPluginAdminRoutes(mux, runtime, cfg, nil, nil, nil, nil)
 

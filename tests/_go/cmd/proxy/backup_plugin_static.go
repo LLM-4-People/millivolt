@@ -255,7 +255,7 @@ func TestRestoreStaticPreflightMatchesNextBootFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := newPluginMutationRuntime(t)
+	runtime := newPluginTestRuntime(t)
 	runtime.SetLockPath(cfg.PluginLockFile)
 	runtime.SetBootRecovery(false)
 	bootErr := runtime.LoadDirWithPolicy(context.Background(), cfg.PluginDir, docs.trust, docs.locks)

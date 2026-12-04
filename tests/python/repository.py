@@ -1761,6 +1761,27 @@ class PublishedContracts(unittest.TestCase):
         ]
         self.assertEqual(offenders, [], "an inline Allow header must go through rejectUnless or rejectUnlessJSON")
 
+    def test_plugin_runtime_constructions_use_the_shared_fixture(self):
+        """The cmd/proxy plugin tests build one runtime fixture,
+        newPluginTestRuntime. An inline plugins.NewRuntime beside it is a
+        second copy of the fixture (R9-C6). The listed sites are allowed
+        because each has a different contract: re-executed child arms that
+        must os.Exit, the delivery fixture that registers no close, and one
+        deliberately trapping guest."""
+        allowed = {
+            "tests/_go/cmd/proxy/plugin_mutation_errors.go",
+            "tests/_go/cmd/proxy/plugin_delivery.go",
+            "tests/_go/cmd/proxy/restart_claim.go",
+            "tests/_go/cmd/proxy/restart_handoff.go",
+        }
+        offenders = [
+            f"{path.relative_to(check.ROOT)}:{number}"
+            for path in sorted((check.ROOT / "tests/_go/cmd/proxy").glob("*.go"))
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if "plugins.NewRuntime(" in line and str(path.relative_to(check.ROOT)) not in allowed
+        ]
+        self.assertEqual(offenders, [], "build the runtime through newPluginTestRuntime")
+
     def test_go_list_gate_line_names_the_plugin_producer(self):
         """The first-leg guard that ./cmd/pluginpkg exists is one argument of
         the `go list` line in scripts/check.sh; removing it silently drops the

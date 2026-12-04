@@ -32,7 +32,15 @@ func (s pluginErrorSource) Fetch(context.Context, string) (plugins.FetchedPlugin
 	return plugins.FetchedPlugin{}, s.err
 }
 
-func newPluginMutationRuntime(t *testing.T) *plugins.Runtime {
+// newPluginTestRuntime is the one runtime fixture for the cmd/proxy plugin
+// tests: a fresh runtime closed at test cleanup. Every test that needs a
+// plain runtime calls it; the only inline plugins.NewRuntime constructions
+// allowed beside it are listed by tests/python/repository.py
+// (test_plugin_runtime_constructions_use_the_shared_fixture), because they
+// have a different contract: re-executed child arms that must os.Exit, the
+// delivery fixture that loads a directory and registers no close, and one
+// deliberately trapping guest.
+func newPluginTestRuntime(t *testing.T) *plugins.Runtime {
 	t.Helper()
 	runtime, err := plugins.NewRuntime(context.Background())
 	if err != nil {
@@ -129,7 +137,7 @@ func TestAdminPluginStorageFailuresAre500(t *testing.T) {
 	t.Run("verify", func(t *testing.T) {
 		cfg := pluginDirConfig(t)
 		cfg.PluginDir = filepath.Join(t.TempDir(), "absent")
-		rec := servePluginMutation(t, handlePlugins(newPluginMutationRuntime(t), cfg, nil, nil, nil),
+		rec := servePluginMutation(t, handlePlugins(newPluginTestRuntime(t), cfg, nil, nil, nil),
 			pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"verify"}`))
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("verify storage status = %d: %s", rec.Code, rec.Body.String())
@@ -138,7 +146,7 @@ func TestAdminPluginStorageFailuresAre500(t *testing.T) {
 	t.Run("pin", func(t *testing.T) {
 		cfg := pluginDirConfig(t)
 		cfg.PluginDir = filepath.Join(t.TempDir(), "absent")
-		rec := servePluginMutation(t, handlePlugins(newPluginMutationRuntime(t), cfg, nil, nil, nil),
+		rec := servePluginMutation(t, handlePlugins(newPluginTestRuntime(t), cfg, nil, nil, nil),
 			pluginJSONRequest(http.MethodPost, "/admin/plugins", `{"action":"pin"}`))
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("pin storage status = %d: %s", rec.Code, rec.Body.String())
