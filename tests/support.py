@@ -1052,7 +1052,7 @@ def artifact_gzip_choke_point_errors(pairs):
 # the restore reinstates the true previous writer and flags.
 LOG_CAPTURE_OWNER = 'internal/logging/logtest'
 _LOG_SET_OUTPUT = re.compile(r'\blog\s*\.\s*SetOutput\s*\(')
-_LOG_IMPORT_ALIAS = re.compile(r'^\s*(?P<alias>[A-Za-z_]\w*)\s+"log"\s*$', re.MULTILINE)
+_LOG_IMPORT_ALIAS = re.compile(r'^\s*(?:import\s+)?(?P<alias>[A-Za-z_]\w*)\s+"log"\s*$', re.MULTILINE)
 
 
 def _log_aliases(text):
