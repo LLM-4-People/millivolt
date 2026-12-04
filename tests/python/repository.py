@@ -1933,26 +1933,44 @@ class PublishedContracts(unittest.TestCase):
 
     def test_method_allow_header_has_one_owner(self):
         """The Allow header of a method refusal is written by the shared gate
-        in cmd/proxy/main.go or by one of the four pre-existing inline arms
-        (R9-C7). The four are listed by their line text, so a new inline arm
-        anywhere under cmd/proxy fails, including a fifth in those files: a
-        second spelling of the method decision lets a refusal and its audit
-        line word themselves apart."""
+        in cmd/proxy/main.go or by one of the three pre-existing inline arms
+        (R9-C7). The scan keys on the quoted header name, so every spelling
+        of the write is seen, Header().Set and a direct map assignment alike
+        (R10-C13); the three arms are listed by their line text, so a new
+        inline arm anywhere under cmd/proxy fails, including a fourth in
+        those files: a second spelling of the method decision lets a refusal
+        and its audit line word themselves apart. A writer that builds the
+        key without the quoted literal is outside what a source scan can
+        see."""
         preexisting = {
             ("cmd/proxy/operator.go", 'w.Header().Set("Allow", "POST, DELETE")'),
             ("cmd/proxy/operator.go", 'w.Header().Set("Allow", "GET, HEAD")'),
             ("cmd/proxy/restart.go", 'w.Header().Set("Allow", "GET, POST")'),
         }
         shared = "w.Header().Set(\"Allow\", allowedMethods(methods))"
-        offenders = [
-            f"{path}:{number}: {line.strip()}"
-            for path in sorted(p.relative_to(check.ROOT) for p in (check.ROOT / "cmd/proxy").glob("*.go"))
-            for number, line in enumerate((check.ROOT / path).read_text(encoding="utf-8").splitlines(), 1)
-            if 'Header().Set("Allow", ' in line
-            and not (str(path) == "cmd/proxy/main.go" and line.strip() == shared)
-            and (str(path), line.strip()) not in preexisting
-        ]
+
+        def inline_allow_writes(corpus):
+            """List every quoted Allow write that is not the shared gate or
+            a listed pre-existing arm, as path:line: text."""
+            return [
+                f"{path}:{number}: {line.strip()}"
+                for path, lines in corpus
+                for number, line in enumerate(lines, 1)
+                if '"Allow"' in line
+                and not (path == "cmd/proxy/main.go" and line.strip() == shared)
+                and (path, line.strip()) not in preexisting
+            ]
+
+        offenders = inline_allow_writes(
+            (str(path.relative_to(check.ROOT)), path.read_text(encoding="utf-8").splitlines())
+            for path in sorted((check.ROOT / "cmd/proxy").glob("*.go")))
         self.assertEqual(offenders, [], "an inline Allow header must go through rejectUnless or rejectUnlessJSON")
+        # The scan's own contract: a map-form write outside the shared gate
+        # is an offender, and a comment naming the header is not.
+        map_form = 'w.Header()["Allow"] = []string{"GET, POST"}'
+        self.assertEqual(inline_allow_writes([("cmd/proxy/plugins.go", [map_form])]),
+                         ["cmd/proxy/plugins.go:1: " + map_form])
+        self.assertEqual(inline_allow_writes([("cmd/proxy/main.go", ["// Allow lists the methods"])]), [])
 
     def test_plugin_audit_action_names_are_documented(self):
         """Every plugin management audit action the code writes is named in
