@@ -129,11 +129,12 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         # a failed spawn. These self-exiting child proofs exercise the same
         # listener and restart fences under the race detector.
         "*PluginDirClaim*",
-        # The oversized-upload refusal streams the multipart body from a
-        # pipe-writer goroutine while the handler reads, refuses and cleans
-        # up the staged temp file, so that concurrent staging path runs
-        # under the race detector.
+        # Both upload refusals stream the multipart body from a pipe-writer
+        # goroutine while the handler reads it: the oversized one refuses and
+        # cleans up the staged temp file, and the body-cap one crosses the
+        # envelope cap with no file part. Both run under the race detector.
         "TestAdminPluginUploadOversizedRefused",
+        "TestAdminPluginUploadBodyCapRefused",
     ),
     # The stress client owns worker goroutines and atomics; the whole package
     # is small and is serialized by the fixed-port lock.
