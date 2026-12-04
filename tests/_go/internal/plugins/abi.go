@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -215,20 +216,30 @@ func TestABIContractImportSurface(t *testing.T) {
 	for _, imp := range schema.Imports {
 		names = append(names, imp.Name)
 	}
-	// One equality is a two-directional pin: a host import outside the schema
-	// and a schema import the host does not export both redden it, because
-	// the host side is read from the table the host module builder consumes.
+	r := newTestRuntime(t)
+
+	// Two pins over one schema. The table is compared in schema order, which
+	// pins the order the builder pairs with its closures. The instantiated
+	// host module is compared by name set, which pins what a guest can
+	// actually import: an Export call beside the table loop would be real
+	// and invisible to the table comparison.
 	host := hostImportNames()
 	if strings.Join(names, ",") != strings.Join(host, ",") {
 		t.Fatalf("schema imports = %v, the host exports %v", names, host)
 	}
-
-	r := newTestRuntime(t)
+	var exported []string
+	for name := range r.host.ExportedFunctionDefinitions() {
+		exported = append(exported, name)
+	}
+	slices.Sort(names)
+	slices.Sort(exported)
+	if !slices.Equal(names, exported) {
+		t.Fatalf("schema imports = %v, the instantiated host module exports %v", names, exported)
+	}
 
 	// A guest importing exactly the schema surface with the full capability
-	// set must instantiate: names and (i32, i32) -> i32 signatures agree.
-	// (wazero host modules do not support ExportedFunction lookup, so the
-	// fixture load is the mechanical proof of the export surface.)
+	// set must instantiate: names and (i32, i32) -> i32 signatures agree, so
+	// the fixture load is the mechanical proof of the signatures.
 	dir := t.TempDir()
 	code := wasmfixture.ModuleWith(names, wasmfixture.HandleBody(), nil)
 	writePlugin(t, dir, "fixture", code, PluginCapabilities)

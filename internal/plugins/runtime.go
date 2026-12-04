@@ -1131,8 +1131,9 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 	}
 	// hostImports names the exported functions in schema order; the builder
 	// pairs each name with its closure positionally, so the two lists cannot
-	// disagree in length and TestABIContractImportSurface compares the names
-	// to sdk/abi/v1/schema.json in both directions.
+	// disagree in length. TestABIContractImportSurface compares the table to
+	// sdk/abi/v1/schema.json in schema order and the instantiated host
+	// module's export names to the schema as a set.
 	functions := []func(context.Context, api.Module, uint32, uint32) uint32{
 		readInput, writeOutput, logLine, emitMetric, fetchRequest, fetchResponse,
 	}
