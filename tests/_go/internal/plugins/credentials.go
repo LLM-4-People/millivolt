@@ -80,6 +80,10 @@ func TestLoadCredentialsRefusesBadEntries(t *testing.T) {
 		// refused, not only the four ASCII spellings (R9-C10).
 		{"form feed id", fmt.Sprintf(`{"credentials":[{"id":"a\fb","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken)), "invalid id"},
 		{"no-break space id", fmt.Sprintf(`{"credentials":[{"id":"a\u00a0b","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken)), "invalid id"},
+		// Two whitespace classes outside Latin-1: a fixed six-character list
+		// lets both through (R10-C9).
+		{"ideographic space id", fmt.Sprintf(`{"credentials":[{"id":"a\u3000b","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken)), "invalid id"},
+		{"line separator id", fmt.Sprintf(`{"credentials":[{"id":"a\u2028b","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken)), "invalid id"},
 		{"oversized id", fmt.Sprintf(`{"credentials":[{"id":%q,"hash":%q,"scopes":["read:metrics"]}]}`, strings.Repeat("a", credentialMaxIDBytes+1), tokenHash(pluginTestToken)), "invalid id"},
 		{"unknown field", fmt.Sprintf(`{"credentials":[{"id":"a","hash":%q,"scopes":["read:metrics"],"note":"x"}]}`, tokenHash(pluginTestToken)), "unknown field"},
 		{"trailing JSON", fmt.Sprintf(`{"credentials":[{"id":"a","hash":%q,"scopes":["read:metrics"]}]} {}`, tokenHash(pluginTestToken)), "exactly one JSON object"},
