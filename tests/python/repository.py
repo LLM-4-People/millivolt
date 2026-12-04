@@ -1833,6 +1833,93 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("capturing 1/1 alpha (page)", stderr.getvalue())
         self.assertNotIn("captured  1/1 alpha", stderr.getvalue())
 
+    def test_capture_apply_mode_waits_for_the_page_to_stop_animating(self):
+        """apply_mode returns once no animation is running, or names the count.
+
+        A theme switch starts a transition on nearly every styled element. The
+        shutter's animations="disabled" finishes each running animation, and
+        each finish can start another, so a shot that begins while thousands
+        are live stalls. A fixed pause could end before they had finished.
+        """
+        import asyncio
+        import os
+        import shutil
+        import subprocess
+
+        from playwright.async_api import Error as PlaywrightError
+        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+        from .. import docs_capture
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+
+        def evaluate_in_page(expression, count):
+            """Run a page expression under Node with a stand-in document.
+
+            A count of None is a document without getAnimations; otherwise the
+            document reports that many animations. The expression is passed as
+            data, so the predicate apply_mode waits on is the one evaluated.
+            """
+            document = "{}" if count is None else (
+                "{getAnimations: () => Array.from({length: " + str(count) + "})}")
+            script = (
+                "const document = " + document + ";\n"
+                "const expression = process.env.EXPRESSION;\n"
+                "let out;\n"
+                "try { out = 'ready:' + (0, eval)('(' + expression + ')')(); }\n"
+                "catch (error) { out = 'error:' + error.message; }\n"
+                "process.stdout.write(out);\n")
+            result = subprocess.run(["node", "-e", script], capture_output=True, text=True,
+                                    timeout=30, check=False,
+                                    env={**os.environ, "EXPRESSION": expression})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        class Page:
+            """A fake page that keeps reporting a scripted animation count."""
+
+            def __init__(self, count):
+                self.count = count
+                self.waits = []
+
+            async def evaluate(self, expression, arg=None):
+                if "document.getAnimations().length" in expression:
+                    return self.count
+                return None
+
+            async def wait_for_function(self, expression, *, arg=None, timeout=None):
+                self.waits.append((expression, timeout))
+                self.state = evaluate_in_page(expression, self.count)
+                if self.state.startswith("error:"):
+                    # A predicate that throws rejects the wait as a plain error.
+                    raise PlaywrightError("Page.wait_for_function: " + self.state[6:])
+                if not self.state.startswith("ready:true"):
+                    raise PlaywrightTimeoutError(
+                        "Page.wait_for_function: Timeout " + str(timeout) + "ms exceeded.")
+
+        # It resolves once the page reports zero running animations.
+        settled = Page(0)
+        asyncio.run(docs_capture.apply_mode(settled, "dark"))
+        self.assertEqual(settled.state, "ready:true")
+        self.assertEqual(settled.waits[-1][1], docs_capture.READY_TIMEOUT)
+        self.assertIn("document.getAnimations().length", settled.waits[-1][0])
+
+        # It rejects with a message carrying the animation count when the page
+        # keeps reporting animations past the timeout.
+        busy = Page(4525)
+        with self.assertRaises(RuntimeError) as raised:
+            asyncio.run(docs_capture.apply_mode(busy, "dark"))
+        self.assertIn("4525", str(raised.exception))
+        self.assertIn(str(docs_capture.READY_TIMEOUT), str(raised.exception))
+
+        # A page with no animation support is a failure, not an empty list.
+        unsupported = Page(None)
+        with self.assertRaises(PlaywrightError) as raised:
+            asyncio.run(docs_capture.apply_mode(unsupported, "dark"))
+        self.assertIn("document.getAnimations is not available", str(raised.exception))
+
     def prose_paragraphs(self, text, needle, label):
         paragraphs = [re.sub(r"\s+", " ", paragraph) for paragraph in text.split("\n\n")]
         found = [paragraph for paragraph in paragraphs if needle in paragraph]
