@@ -1087,6 +1087,9 @@ class RepositoryChecks(unittest.TestCase):
         for text, line in (
             ('import stdlog "log"\nstdlog.SetOutput(&b)\n', 2),
             ('import (\n\t"io"\n\txlog "log"\n)\nxlog.\n\tSetOutput(io.Discard)\n', 5),
+            # R8-C9: a trailing line comment on the aliased import must not
+            # hide the alias from the detector (fail-open for the gate).
+            ('import xlog "log" // reason\nxlog.SetOutput(io.Discard)\n', 2),
         ):
             with self.subTest(text=text):
                 self.assertEqual(check.raw_log_capture_errors(
