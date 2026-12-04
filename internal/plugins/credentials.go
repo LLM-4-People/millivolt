@@ -109,6 +109,11 @@ func (c *Credentials) Lookup(token string) (mcp.CapabilitySet, bool) {
 	if c == nil || token == "" {
 		return nil, false
 	}
+	// The documented presentation band is enforced here, at the one read
+	// every caller uses to classify a token, so no caller can disagree.
+	if len(token) < mcp.OperatorTokenMinLen {
+		return nil, false
+	}
 	sum := sha256.Sum256([]byte(token))
 	for _, entry := range c.entries {
 		if subtle.ConstantTimeCompare(sum[:], entry.hash[:]) == 1 {

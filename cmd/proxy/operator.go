@@ -207,11 +207,6 @@ func (g *operatorGate) authorizeMCP(r *http.Request) (string, mcp.CapabilitySet,
 		return token, mcp.AllCapabilities(), true
 	}
 	if scopes, ok := g.credentials.Lookup(token); ok {
-		// The store compares digests only, so the documented band is enforced
-		// here, at admission, with the same minimum the boot token check uses.
-		if len(token) < mcp.OperatorTokenMinLen {
-			return "", nil, false
-		}
 		return token, scopes, true
 	}
 	return "", nil, false

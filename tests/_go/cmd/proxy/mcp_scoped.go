@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -310,7 +311,10 @@ func TestMCPHTTPEndpointScopedToolExecution(t *testing.T) {
 // documented scoped-token length band (mcp.OperatorTokenMinLen bytes when
 // presented). The credential store compares digests only, so a token shorter
 // than the band whose digest is in the file must still be refused at the
-// admission read; the full operator token is length-checked at boot.
+// admission read; the full operator token is length-checked at boot. R7-C4:
+// the minimum is enforced at the store read, so the outer gate and the session
+// handshake classify a short listed token exactly as an unknown token of the
+// same length (401, one burned failure), never as a known credential.
 func TestMCPScopedTokenMinimumLengthAdmission(t *testing.T) {
 	entry := func(id, token string) string {
 		sum := sha256.Sum256([]byte(token))
@@ -337,6 +341,64 @@ func TestMCPScopedTokenMinimumLengthAdmission(t *testing.T) {
 			_, _, ok := gate.authorizeMCP(request)
 			if ok != tc.admitted {
 				t.Fatalf("token of %d bytes admitted = %t, want %t", len(tc.token), ok, tc.admitted)
+			}
+		})
+	}
+
+	// The outer gate and the session handshake read the store directly. For
+	// each, the listed short token and an unknown token of the same length
+	// must produce the same status and the same burned count: 401, one burned
+	// failure, so the next authFailureThreshold-1 wrong guesses answer 401
+	// and the one after that is locked out. Every probe uses a fresh gate so
+	// each budget is observed alone.
+	unknown := strings.Repeat("u", mcp.OperatorTokenMinLen-1)
+	newGate := func() *operatorGate {
+		return newOperatorGateWithCredentials(mcpEndpointToken, store, nil)
+	}
+	gatedStatus := func(g *operatorGate, token string) int {
+		rec := httptest.NewRecorder()
+		protectOperatorRequests(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTeapot)
+		}), g).ServeHTTP(rec, requestWithToken(http.MethodPost, "/mcp", token, false))
+		return rec.Code
+	}
+	handshakeStatus := func(g *operatorGate, token string) int {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/session", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		g.handleOperatorSession(rec, r)
+		return rec.Code
+	}
+	// outcome returns the status for the presented token and the number of
+	// failures it burned, read from how many further wrong guesses still
+	// answer 401 before the lockout (a fresh budget allows authFailureThreshold).
+	outcome := func(status func(g *operatorGate, token string) int, token string) (int, int) {
+		g := newGate()
+		code := status(g, token)
+		allowed := 0
+		for ; allowed <= authFailureThreshold; allowed++ {
+			if status(g, "wrong-operator-guess-"+strconv.Itoa(allowed)) != http.StatusUnauthorized {
+				break
+			}
+		}
+		return code, authFailureThreshold - allowed
+	}
+	for _, tc := range []struct {
+		name   string
+		status func(g *operatorGate, token string) int
+	}{
+		{"outer gate", gatedStatus},
+		{"session handshake", handshakeStatus},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listedCode, listedBurned := outcome(tc.status, short)
+			unknownCode, unknownBurned := outcome(tc.status, unknown)
+			if listedCode != http.StatusUnauthorized || listedBurned != 1 {
+				t.Fatalf("listed short token: status = %d, burned = %d; want 401 and 1", listedCode, listedBurned)
+			}
+			if listedCode != unknownCode || listedBurned != unknownBurned {
+				t.Fatalf("listed short token (%d, burned %d) differs from an unknown token of the same length (%d, burned %d)",
+					listedCode, listedBurned, unknownCode, unknownBurned)
 			}
 		})
 	}
