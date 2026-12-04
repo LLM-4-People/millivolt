@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -970,6 +971,17 @@ func currentState(ctx context.Context) *hostState {
 	return state
 }
 
+// guestHasMemory reports whether the calling module declared a memory
+// section. mod.Memory() is never a nil interface under wazero v1.12.0: a
+// module without memory returns a nil *wasm.MemoryInstance inside a non-nil
+// api.Memory value, so an interface nil check is always false and the next
+// Read or Write dereferences the nil pointer. No method is called on the
+// value here, because Size() panics on the typed nil too.
+func guestHasMemory(mod api.Module) bool {
+	mem := mod.Memory()
+	return mem != nil && !reflect.ValueOf(mem).IsNil()
+}
+
 // writeTotal is the one total-size write contract shared by mv_read_input
 // and mv_http_fetch_response: the return value is the total available byte
 // count, and the host writes only when the guest's buffer fits the whole
@@ -978,7 +990,7 @@ func currentState(ctx context.Context) *hostState {
 // hostDenied is the only sentinel above any realistic document size.
 func writeTotal(mod api.Module, state *hostState, ptr, capacity uint32, data []byte) uint32 {
 	total := uint32(len(data))
-	if total > 0 && capacity >= total {
+	if total > 0 && capacity >= total && guestHasMemory(mod) {
 		if !mod.Memory().Write(ptr, data) {
 			return state.deny()
 		}
@@ -998,7 +1010,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if state == nil {
 			return hostDenied
 		}
-		if mod.Memory() == nil {
+		if !guestHasMemory(mod) {
 			return state.deny()
 		}
 		if code := state.allow(capReadRecords); code != 0 {
@@ -1011,7 +1023,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if state == nil {
 			return hostDenied
 		}
-		if mod.Memory() == nil || length == 0 || length > maxOutputBytes {
+		if !guestHasMemory(mod) || length == 0 || length > maxOutputBytes {
 			return state.deny()
 		}
 		if !state.manifest.allows(capDeclareTool) && !state.manifest.allows(capDeclareUIPanel) {
@@ -1035,7 +1047,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if state == nil {
 			return hostDenied
 		}
-		if mod.Memory() == nil || length == 0 || length > maxLogBytes {
+		if !guestHasMemory(mod) || length == 0 || length > maxLogBytes {
 			return state.deny()
 		}
 		if code := state.allow(capLog); code != 0 {
@@ -1057,7 +1069,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if state == nil {
 			return hostDenied
 		}
-		if mod.Memory() == nil || length == 0 || length > maxMetricDocBytes {
+		if !guestHasMemory(mod) || length == 0 || length > maxMetricDocBytes {
 			return state.deny()
 		}
 		if code := state.allow(capEmitMetric); code != 0 {
@@ -1089,7 +1101,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if state == nil {
 			return hostDenied
 		}
-		if mod.Memory() == nil || length == 0 || length > maxFetchRequestBytes {
+		if !guestHasMemory(mod) || length == 0 || length > maxFetchRequestBytes {
 			return state.deny()
 		}
 		if code := state.allow(capHTTPFetch); code != 0 {
@@ -1112,7 +1124,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 		if state == nil {
 			return hostDenied
 		}
-		if mod.Memory() == nil || len(state.httpResponse) == 0 {
+		if !guestHasMemory(mod) || len(state.httpResponse) == 0 {
 			return state.deny()
 		}
 		return writeTotal(mod, state, ptr, capacity, state.httpResponse)

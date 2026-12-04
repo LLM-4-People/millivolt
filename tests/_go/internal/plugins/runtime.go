@@ -1046,6 +1046,70 @@ func TestRuntimeCapabilityDenials(t *testing.T) {
 	}
 }
 
+// TestRuntimeMemorylessGuestIsDenied is the R8-C3 regression: the six
+// guest-buffer guards compared mod.Memory() to a nil interface, which is
+// never true under wazero (a module without a memory section returns a nil
+// *wasm.MemoryInstance inside a non-nil api.Memory value), so a memory-less
+// guest reached the host function and panicked instead of being denied. Each
+// row loads a module without a memory section with its capability granted
+// and calls one data-carrying import with constant arguments: the call is a
+// denial, never a guest failure.
+func TestRuntimeMemorylessGuestIsDenied(t *testing.T) {
+	schema := loadABISchema(t)
+	gate := func(imports ...string) []string {
+		for _, imp := range schema.Imports {
+			for _, name := range imports {
+				if imp.Name == name {
+					return imp.Capabilities
+				}
+			}
+		}
+		t.Fatalf("no schema import among %v", imports)
+		return nil
+	}
+	for _, tc := range []struct {
+		name    string
+		imports []string
+		calls   [][]byte
+	}{
+		{"mv_read_input", []string{"mv_read_input"}, [][]byte{callImport(0, guestBufferOffset, 8)}},
+		{"mv_write_output", []string{"mv_write_output"}, [][]byte{callImport(0, 0, 8)}},
+		{"mv_log", []string{"mv_log"}, [][]byte{callImport(0, 0, 8)}},
+		{"mv_emit_metric", []string{"mv_emit_metric"}, [][]byte{callImport(0, 0, 8)}},
+		{"mv_http_fetch_request", []string{"mv_http_fetch_request"}, [][]byte{callImport(0, 0, 8)}},
+		// The response half cannot be reached with a response present (the
+		// request that would fill it is itself denied without memory), so the
+		// row calls request then response: both are denials and neither is a
+		// guest failure. On the unfixed tree the first call panics.
+		{"mv_http_fetch_response", []string{"mv_http_fetch_request", "mv_http_fetch_response"}, [][]byte{
+			callImport(0, 0, 8),
+			callImport(1, 0, 8),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs, restore := logtest.Capture()
+			t.Cleanup(restore)
+			dir := t.TempDir()
+			code := wasmfixture.ModuleWithoutMemory(tc.imports, handleBody(tc.calls...))
+			writePlugin(t, dir, "fixture", code, gate(tc.imports...))
+			r := newTestRuntime(t)
+			if err := r.LoadDir(context.Background(), dir); err != nil {
+				t.Fatalf("module without memory rejected at load: %v", err)
+			}
+			r.PublishRecord(context.Background(), recordForTest())
+			if denials := r.Denials(); denials != uint64(len(tc.calls)) {
+				t.Errorf("Denials() = %d, want %d", denials, len(tc.calls))
+			}
+			if failures := r.Failures(); failures != 0 {
+				t.Errorf("Failures() = %d, want 0 (a memory-less guest is denied, not a guest failure)", failures)
+			}
+			if strings.Contains(logs.String(), "handle failed") {
+				t.Errorf("a memory-less guest call was logged as a host failure: %q", logs.String())
+			}
+		})
+	}
+}
+
 // TestRuntimeLogRejectsControlChars is the F2 regression: mv_log refused
 // only CR/LF and invalid UTF-8, admitting the other C0 controls and DEL, so
 // a signed guest could inject terminal escape sequences into the process log

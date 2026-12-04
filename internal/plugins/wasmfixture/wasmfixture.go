@@ -130,16 +130,27 @@ type tableSpec struct {
 	hasMax bool
 }
 
+// ModuleWithoutMemory assembles one guest with no memory section and no
+// memory export around the given imports and mv_handle body. Every host
+// import that carries data must deny such a guest instead of touching its
+// absent memory, so the tests for that refusal build their module here. No
+// data segment is possible: a guest without memory cannot hold one.
+func ModuleWithoutMemory(imports []string, handle []byte) []byte {
+	return buildModule(imports, Lifecycle{Handle: handle}, nil, moduleShape{noMemory: true})
+}
+
 // moduleShape carries the optional shape mutations a test needs beyond the
 // base guest: one omitted lifecycle export, one lifecycle export declared
 // () -> () instead of () -> i32, an optional result-bearing _initialize, an
-// optional start-section body, and an optional declared table.
+// optional start-section body, an optional declared table, and no memory
+// section or memory export at all.
 type moduleShape struct {
 	omitExport  string
 	voidExport  string
 	initializer []byte
 	start       []byte
 	table       *tableSpec
+	noMemory    bool
 }
 
 func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shape moduleShape) []byte {
@@ -206,7 +217,9 @@ func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shap
 		}
 		module = append(module, section(4, vec([][]byte{entry}))...)
 	}
-	module = append(module, section(5, vec([][]byte{{0x00, 0x01}}))...)
+	if !shape.noMemory {
+		module = append(module, section(5, vec([][]byte{{0x00, 0x01}}))...)
+	}
 
 	n := len(imports)
 	var exports [][]byte
@@ -216,7 +229,9 @@ func buildModule(imports []string, lifecycle Lifecycle, chunks []DataChunk, shap
 		}
 		exports = append(exports, exportBytes(spec.name, 0, byte(n+spec.index)))
 	}
-	exports = append(exports, exportBytes("memory", 2, 0))
+	if !shape.noMemory {
+		exports = append(exports, exportBytes("memory", 2, 0))
+	}
 	if shape.initializer != nil {
 		exports = append(exports, exportBytes("_initialize", 0, byte(n+3)))
 	}
