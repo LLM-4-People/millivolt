@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -191,6 +192,56 @@ func TestGitHubSourceRedirectRejections(t *testing.T) {
 	}
 	if hops > sourceMaxRedirects+1 {
 		t.Fatalf("followed %d hops, want at most %d", hops, sourceMaxRedirects+1)
+	}
+}
+
+// TestGitHubSourceTransportFailureIsStatic pins the refusal class of a client
+// failure: net/http overwrites a *url.Error's URL with the remote-chosen
+// Location header after CheckRedirect refuses a hop and quotes an unparsable
+// Location into the text, so no byte the remote sent may reach the error. A
+// redirect refusal is the policy's own static text; a transport failure names
+// only the validated request URL.
+func TestGitHubSourceTransportFailureIsStatic(t *testing.T) {
+	assetURL := "https://github.com/owner/repo/releases/download/0.1.0/millivolt-fixture.mvplugin"
+	longLocation := "https://github.com/" + strings.Repeat("a", 3000)
+	for _, tc := range []struct {
+		name       string
+		location   string
+		transport  error
+		wantText   string
+		wantReqURL bool
+	}{
+		{name: "userinfo", location: "https://user:secret-value@github.com/x", wantText: "plugin source redirect is not allowed"},
+		{name: "unparsable", location: "https://github.com/%zz", wantText: "plugin source transport failed", wantReqURL: true},
+		{name: "long", location: longLocation, wantText: "too many plugin source redirects"},
+		{name: "timeout", transport: context.DeadlineExceeded, wantText: "context deadline exceeded", wantReqURL: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := NewGitHubSourceWithTransport(sourceRoundTrip(func(req *http.Request) (*http.Response, error) {
+				if tc.transport != nil {
+					return nil, tc.transport
+				}
+				return sourceRedirect(tc.location), nil
+			}))
+			_, err := source.Fetch(context.Background(), assetURL)
+			if err == nil {
+				t.Fatal("fetch accepted a refused transport")
+			}
+			for _, remote := range []string{"secret-value", "user:", "%zz", strings.Repeat("a", 100)} {
+				if strings.Contains(err.Error(), remote) {
+					t.Errorf("error text carries remote-chosen bytes %q: %v", remote, err)
+				}
+			}
+			if !strings.Contains(err.Error(), tc.wantText) {
+				t.Errorf("error = %q, want the static class %q", err, tc.wantText)
+			}
+			if got := strings.Contains(err.Error(), assetURL); got != tc.wantReqURL {
+				t.Errorf("error = %q, names the request URL = %v, want %v", err, got, tc.wantReqURL)
+			}
+			if tc.transport != nil && !errors.Is(err, tc.transport) {
+				t.Errorf("transport cause lost: %v", err)
+			}
+		})
 	}
 }
 

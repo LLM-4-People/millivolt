@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -294,7 +295,7 @@ func (s *GitHubSource) fetchBytes(ctx context.Context, rawURL string, limit int)
 	req.Header.Set("User-Agent", "millivolt-plugin-installer")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, s.transportRefusal(req, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -316,6 +317,28 @@ func (s *GitHubSource) fetchBytes(ctx context.Context, rawURL string, limit int)
 		return nil, NewRefusal(fmt.Errorf("plugin source exceeds the %d byte cap", limit))
 	}
 	return raw, nil
+}
+
+// transportRefusal maps every client failure to a static class. net/http
+// overwrites a *url.Error's URL with the remote-chosen Location header after
+// CheckRedirect refuses a hop and quotes an unparsable Location into the error
+// text, so the raw client error must not leave this package. The only URL the
+// result can carry is the validated initial URL of the request it names, and
+// a timeout keeps its context cause for the 500 mapping.
+func (s *GitHubSource) transportRefusal(req *http.Request, err error) error {
+	var refusal *RefusalError
+	if errors.As(err, &refusal) {
+		return refusal
+	}
+	cause := errors.New("plugin source transport failed")
+	if errors.Is(err, context.DeadlineExceeded) {
+		cause = context.DeadlineExceeded
+	}
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		return &url.Error{Op: uerr.Op, URL: req.URL.String(), Err: cause}
+	}
+	return cause
 }
 
 // checkSourceRedirect applies the same host policy to every redirect hop as
