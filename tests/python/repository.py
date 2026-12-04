@@ -1894,15 +1894,23 @@ class PublishedContracts(unittest.TestCase):
         never a refreshed credential (R2-C29). The garbled fail-open wording
         must not return."""
         security = re.sub(r"\s+", " ", self.read("SECURITY.md"))
-        for phrase in (
-            "the host forwards the captured value to the request's own provider host",
-            "no freshness check",
-            "a stale key is rejected by the provider",
-            "The guest sees the provider's status and body",
-            "a static transport error class only when the request failed before an HTTP response was received",
-            "never a refreshed credential",
+        # Each phrase is pinned to the sentence that states it: the residual
+        # has a reversed twin, and a plain containment check was satisfied by
+        # the phrases kept in an unrelated sentence (R11-C4).
+        raw = self.read("SECURITY.md")
+        for anchor, phrases in (
+            ("An OAuth token rotated mid-request is not reflected in the carrier", (
+                "the host forwards the captured value to the request's own provider host",
+                "with no freshness check",
+                "and a stale key is rejected by the provider",
+            )),
+            ("The guest sees the provider's status and body, or a static transport error class", (
+                "only when the request failed before an HTTP response was received",
+                "never a refreshed credential",
+            )),
         ):
-            self.assertIn(phrase, security)
+            for phrase in phrases:
+                self.assert_prose(raw, anchor, phrase, "SECURITY.md")
         self.assertNotIn("fails the fetch fail-open", security)
         self.assertNotIn("the guest sees an error class", security)
 
@@ -1912,13 +1920,21 @@ class PublishedContracts(unittest.TestCase):
         only) and keeps the analytics claim precise: no bundled analytics or
         telemetry, not the ambiguous 'no external analytics' (R2-C30)."""
         product = re.sub(r"\s+", " ", self.read("PRODUCT.md"))
+        raw_positioning = self.read("PRODUCT.md").split("## Positioning", 1)[1].split("\n## ", 1)[0]
         positioning = product.split("## Positioning", 1)[1].split("## ", 1)[0]
-        readme = re.sub(r"\s+", " ", self.read("README.md"))
-        self.assertIn("Optional operator-installed sandboxed plugins", positioning)
-        for surface in (positioning, readme):
-            self.assertIn("extend observation, not control", surface)
-            self.assertIn("may fetch only operator-allowlisted HTTPS hosts", surface)
-        self.assertIn("no bundled analytics or telemetry", positioning)
+        for anchor, phrases in (
+            ("Optional operator-installed sandboxed plugins", (
+                "extend observation, not control",
+                "may fetch only operator-allowlisted HTTPS hosts",
+            )),
+            # The analytics claim closes the positioning paragraph; its
+            # sentence is identified by the stem that no other sentence has.
+            ("It stays a relay, not a platform", ("no bundled analytics or telemetry",)),
+        ):
+            for phrase in phrases:
+                self.assert_prose(raw_positioning, anchor, phrase, "PRODUCT.md")
+        for phrase in ("extend observation, not control", "may fetch only operator-allowlisted HTTPS hosts"):
+            self.assert_prose(self.read("README.md"), "Optional operator-installed plugins", phrase, "README.md")
         self.assertNotIn("no external analytics", positioning)
 
     def test_contract_gated_root_prose_stays_covered(self):
@@ -1944,10 +1960,8 @@ class PublishedContracts(unittest.TestCase):
         missing document reads as empty committed state, so deleting the lock
         file drops every pin and install record. The pin section must state
         that residual instead of implying absence is harmless (A1 N1)."""
-        operations = re.sub(r"\s+", " ", self.read("docs/operations.md"))
-        section = operations.split("### Verify and pin", 1)[1].split("### ", 1)[0]
-        self.assertIn("Deleting the lock document drops every committed pin and install record",
-                      section)
+        self.assert_prose(self.read("docs/operations.md"), "Deleting the lock document",
+                          "drops every committed pin and install record", "docs/operations.md")
 
     def test_plugin_dir_claim_states_the_topology_and_residuals(self):
         """The lock-document fence is now a kernel claim on plugin_dir. Keep
