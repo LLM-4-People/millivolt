@@ -359,14 +359,16 @@ function renderPluginModules() {
   const installs = !installError && Array.isArray(pluginDoc.installs) ? pluginDoc.installs : [];
   const staged = installs.filter(i => i && (i.staged === 'load' || i.staged === 'unload'));
   const errorHTML = installError
-    ? `<p class="plug-empty plug-bad" role="alert">Committed install state is unknown: ${escapeHtml(installError)}</p>`
+    ? `<p class="plug-empty plug-bad" role="alert">Committed install state is unknown: ${escapeHtml(plugStripFormatControls(installError))}</p>`
     : '';
   const list = (modules.length ? modules.map(m => plugModuleHTML(plugStripFormatControls(m))).join('')
     : '<p class="plug-empty">No plugin modules are loaded.</p>') +
-    staged.map(plugStagedInstallHTML).join('');
-  // Metric names and the license are guest-controlled free text, so the
-  // module region passes through the same format-control cleaner as the
-  // descriptors; escapeHtml and vt do not remove Unicode Cf (R6-C6).
+    staged.map(plugStripFormatControls).map(plugStagedInstallHTML).join('');
+  // Metric names and the license are guest-controlled free text, the staged
+  // install source is lock-file text and the install error embeds the
+  // configured lock path, so every string that reaches the module region
+  // passes through the same format-control cleaner as the descriptors;
+  // escapeHtml and vt do not remove Unicode Cf (R6-C6, R7-C6).
   box.innerHTML = errorHTML + list + plugDeliveryHTML(pluginDoc.delivery) +
     plugRecoveriesHTML(Array.isArray(st.recoveries) ? st.recoveries.map(plugStripFormatControls) : st.recoveries);
 }

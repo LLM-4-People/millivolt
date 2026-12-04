@@ -223,6 +223,9 @@ module.exports = async function pluginsView(H) {
   // that the server bounds but does not charset-pin, so the module region
   // passes through the same format-control cleaner as the descriptors. The
   // retained document keeps its raw strings (render-time cleaning only).
+  // R7-C6: the staged install source (lock-file text) and the installs_error
+  // alert (the configured lock path) are operator-controlled strings that
+  // reach the same region and pass through the same cleaner.
   // R6-C20: the delivery and recoveries rows are named groups, distinct from
   // the empty-state text that runs into them in the container's text. ----
   {
@@ -231,6 +234,7 @@ module.exports = async function pluginsView(H) {
         modules: [neutralModule('hostile', { license: '\u202Emit', metrics: [{ name: '\u202Esv.exe', value: 3 }] })],
         recoveries: [{ id: 'rec\u202Eovered', version: '1.0.0', archive: 'a.mvplugin' }],
       },
+      installs: [{ id: 'staged', staged: 'load', version: '1.0.0', source: 'github:o/r\u202E@v1' }],
     }) };
     const { sw, sd } = await pluginPage(H, state);
     sw.setDashView('plugins');
@@ -239,6 +243,8 @@ module.exports = async function pluginsView(H) {
     check('bidi and zero-width controls are stripped from the module region text',
       !/\p{Cf}/u.test(box.textContent) && box.textContent.includes('sv.exe 3') &&
       box.querySelector('.plug-license').textContent === 'mit');
+    check('a staged install source is cleaned like the module rows',
+      !!box.querySelector('.plug-staged') && box.querySelector('.plug-staged .plug-file').textContent === 'github:o/r@v1');
     check('the retained document keeps the raw metric name and license (render-time cleaning only)',
       sw.eval('pluginDoc').status.modules[0].metrics[0].name === '\u202Esv.exe' &&
       sw.eval('pluginDoc').status.modules[0].license === '\u202Emit');
@@ -248,6 +254,17 @@ module.exports = async function pluginsView(H) {
       delivery.getAttribute('role') === 'group' && delivery.getAttribute('aria-label') === 'Delivery queue' &&
       recoveries.getAttribute('role') === 'group' && recoveries.getAttribute('aria-label') === 'Boot recoveries' &&
       !/\p{Cf}/u.test(recoveries.textContent));
+    sw.close();
+  }
+  {
+    // R7-C6: the installs_error alert embeds the configured lock path.
+    const state = { doc: pluginDocFixture({ installs_error: 'plugin locks "/srv/\u200Block.json": invalid' }) };
+    const { sw, sd } = await pluginPage(H, state);
+    sw.setDashView('plugins');
+    await settleUntil(() => sd.querySelector('#plugin-modules .plug-bad'));
+    const box = sd.getElementById('plugin-modules');
+    check('the installs_error alert is cleaned of format controls',
+      !/\p{Cf}/u.test(box.textContent) && box.textContent.includes('/srv/lock.json'));
     sw.close();
   }
   {
