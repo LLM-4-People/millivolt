@@ -1554,8 +1554,40 @@ class PublishedContracts(unittest.TestCase):
         if re.search(rf"(?m)^--- FAIL: {re.escape(owner)} ", run.stdout):
             return f"RED {path} {figure!r} -> {owner}"
         if run.returncode:
-            return f"ERROR {path} {figure!r} -> {owner}: {run.stdout.strip().splitlines()[-1:]}"
+            # The overlay runner prints its own refusals (a failed package
+            # discovery, a broken build) on stderr, so stderr is read first.
+            reason = (run.stderr.strip() or run.stdout.strip()).splitlines()[-1:]
+            return f"ERROR {path} {figure!r} -> {owner}: {reason}"
         return f"GREEN {path} {figure!r} -> {owner}"
+
+    def test_figure_mutation_error_line_carries_the_runner_reason(self):
+        """The gate's ERROR line names why the runner could not prove a row
+        (R11-C1). The overlay runner prints its refusals on stderr, so a
+        broken build in the scratch tree used to read "ERROR <row>: []" and
+        the operator's failure log named neither the file nor the cause."""
+        tree = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        owner = "TestReasonOwner"
+        package = tree / "tests/_go/internal/x"
+        package.mkdir(parents=True)
+        (package / "owner.go").write_text(f"func {owner}(t *testing.T) {{}}\n", encoding="utf-8")
+        for name, stdout, stderr, want in (
+            ("stderr", "", "Go checks: Go test selection listing failed: syntax error",
+             "Go checks: Go test selection listing failed: syntax error"),
+            ("stdout", "listing failed: no tests to run\n", "", "listing failed: no tests to run"),
+            # stderr wins when the runner printed on both streams.
+            ("both", "ok  	example/x	0.1s\n", "package discovery failed",
+             "package discovery failed"),
+        ):
+            with self.subTest(stream=name):
+                run = subprocess.CompletedProcess([], 1, stdout, stderr)
+                with patch.object(subprocess, "run", return_value=run):
+                    line = self._mutation_run(tree, "docs/x.md", "16 entries", owner, {})
+                self.assertEqual(line, f"ERROR docs/x.md '16 entries' -> {owner}: ['{want}']")
+        # The reason is one line: the last one the runner printed.
+        run = subprocess.CompletedProcess([], 1, "", "first\nsecond\nthird\n")
+        with patch.object(subprocess, "run", return_value=run):
+            line = self._mutation_run(tree, "docs/x.md", "16 entries", owner, {})
+        self.assertTrue(line.endswith(": ['third']"), line)
 
     def test_image_tags_name_the_cut_revision(self):
         workflow = self.read(".github/workflows/check.yml")
