@@ -76,6 +76,10 @@ func TestLoadCredentialsRefusesBadEntries(t *testing.T) {
 		{"duplicate hash", fmt.Sprintf(`{"credentials":[{"id":"a","hash":%q,"scopes":["read:metrics"]},{"id":"b","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken), tokenHash(pluginTestToken)), "duplicate hash"},
 		{"empty id", fmt.Sprintf(`{"credentials":[{"id":"","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken)), "invalid id"},
 		{"whitespace id", fmt.Sprintf(`{"credentials":[{"id":"a b","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken)), "invalid id"},
+		// The help promises a whitespace-free id: every Unicode whitespace is
+		// refused, not only the four ASCII spellings (R9-C10).
+		{"form feed id", fmt.Sprintf(`{"credentials":[{"id":"a\fb","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken)), "invalid id"},
+		{"no-break space id", fmt.Sprintf(`{"credentials":[{"id":"a\u00a0b","hash":%q,"scopes":["read:metrics"]}]}`, tokenHash(pluginTestToken)), "invalid id"},
 		{"oversized id", fmt.Sprintf(`{"credentials":[{"id":%q,"hash":%q,"scopes":["read:metrics"]}]}`, strings.Repeat("a", credentialMaxIDBytes+1), tokenHash(pluginTestToken)), "invalid id"},
 		{"unknown field", fmt.Sprintf(`{"credentials":[{"id":"a","hash":%q,"scopes":["read:metrics"],"note":"x"}]}`, tokenHash(pluginTestToken)), "unknown field"},
 		{"trailing JSON", fmt.Sprintf(`{"credentials":[{"id":"a","hash":%q,"scopes":["read:metrics"]}]} {}`, tokenHash(pluginTestToken)), "exactly one JSON object"},

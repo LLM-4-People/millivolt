@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
@@ -69,7 +70,7 @@ func LoadCredentials(path string) (*Credentials, error) {
 	seenID := make(map[string]bool, len(doc.Credentials))
 	seenHash := make(map[[sha256.Size]byte]bool, len(doc.Credentials))
 	for i, entry := range doc.Credentials {
-		if entry.ID == "" || len(entry.ID) > credentialMaxIDBytes || strings.ContainsAny(entry.ID, " \t\r\n") {
+		if entry.ID == "" || len(entry.ID) > credentialMaxIDBytes || strings.ContainsFunc(entry.ID, unicode.IsSpace) {
 			return nil, fmt.Errorf("plugin credentials[%d]: invalid id", i)
 		}
 		if seenID[entry.ID] {
