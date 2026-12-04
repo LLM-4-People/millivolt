@@ -54,6 +54,9 @@ type Resolution struct {
 // answers ENOENT at the absent component, while this walk applies ".." to the
 // literally appended prefix and resolves the spelling to the collapsed
 // physical location, where a writer then commits.
+//
+// A ".." applied to an existing non-directory is refused with ENOTDIR, as the
+// kernel refuses it; only the absent prefix keeps the literal-append rule.
 func Resolve(path string) (Resolution, error) {
 	if path == "" {
 		return Resolution{}, errors.New("empty path")
@@ -119,7 +122,13 @@ type symlinkWalker struct {
 func (w *symlinkWalker) walk(comps []string, prefix string) (string, error) {
 	for _, comp := range comps {
 		if comp == ".." {
-			// prefix is fully resolved, so Dir is its physical parent.
+			// prefix is fully resolved, so Dir is its physical parent. The
+			// kernel refuses ".." on an existing non-directory with ENOTDIR,
+			// so the walk refuses the same spellings; an absent prefix keeps
+			// the documented literal-append behaviour.
+			if fi, err := os.Lstat(prefix); err == nil && !fi.IsDir() {
+				return "", &os.PathError{Op: "stat", Path: prefix, Err: syscall.ENOTDIR}
+			}
 			prefix = filepath.Dir(prefix)
 			w.traversed = append(w.traversed, prefix)
 			continue

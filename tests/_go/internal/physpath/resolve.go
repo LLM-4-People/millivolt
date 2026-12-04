@@ -362,6 +362,53 @@ func TestResolveTrailingSeparatorMatchesKernel(t *testing.T) {
 	})
 }
 
+// TestResolveDotDotOnNonDirectoryMatchesKernel pins the ".." rule (R7-C7):
+// the kernel answers ENOTDIR for ".." applied to an existing non-directory,
+// so the resolver refuses the same spellings instead of collapsing them to
+// the file's parent. An absent prefix followed by ".." keeps the documented
+// literal-append behaviour and still resolves.
+func TestResolveDotDotOnNonDirectoryMatchesKernel(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "lock.json")
+	writeSentinel(t, file)
+	link := filepath.Join(root, "link.json")
+	if err := os.Symlink(file, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	sep := string(filepath.Separator)
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"regular file", file + sep + ".."},
+		{"regular file with trailing separator", file + sep + ".." + sep},
+		{"doubled separator", file + sep + sep + ".."},
+		{"symlink to a regular file", link + sep + ".."},
+		{"device node", os.DevNull + sep + ".."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, statErr := os.Stat(tc.raw)
+			if !errors.Is(statErr, syscall.ENOTDIR) {
+				t.Fatalf("kernel disagrees: os.Stat(%q) error = %v, want ENOTDIR", tc.raw, statErr)
+			}
+			_, err := Resolve(tc.raw)
+			if !errors.Is(err, syscall.ENOTDIR) {
+				t.Fatalf("Resolve(%q) error = %v, want ENOTDIR", tc.raw, err)
+			}
+		})
+	}
+	t.Run("absent prefix then dot dot resolves", func(t *testing.T) {
+		raw := filepath.Join(root, "missing", "..", "leaf.json")
+		res, err := Resolve(raw)
+		if err != nil {
+			t.Fatalf("Resolve(%q) refused: %v", raw, err)
+		}
+		if want := filepath.Join(root, "leaf.json"); res.Resolved != want {
+			t.Fatalf("Resolve(%q) = %q, want %q", raw, res.Resolved, want)
+		}
+	})
+}
+
 // TestResolveRejectsEmptyAndLoops pins the fail-closed edges: an empty path is
 // never silently resolved to the working directory, and a self-referential
 // link reports instead of spinning.

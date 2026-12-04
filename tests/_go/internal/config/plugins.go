@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -995,6 +997,30 @@ func TestPluginLockPlacementGate(t *testing.T) {
 		}
 		if err := placement(t, "plugin_dir", dir, filepath.Join(root, "config", "plugins.lock.json")); err != nil {
 			t.Fatalf("outside lock rejected: %v", err)
+		}
+	})
+	t.Run("dot dot through a regular file refused (R7-C7)", func(t *testing.T) {
+		// A lock spelled through an existing regular file never places the
+		// file anywhere the kernel could read, so it is refused at Validate
+		// and named, instead of being collapsed to the file's parent.
+		root := t.TempDir()
+		dir := filepath.Join(root, "plugins")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(root, "not-a-dir")
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// The raw spelling keeps the "file/.." sequence: filepath.Join would
+		// collapse it before Validate could see it.
+		lock := file + string(filepath.Separator) + ".." + string(filepath.Separator) + "plugins.lock.json"
+		err := placement(t, "plugin_dir", dir, lock)
+		if err == nil {
+			t.Fatal("lock spelled through a regular file accepted, want the placement gate refusal")
+		}
+		if !strings.Contains(err.Error(), "plugin_lock_file:") || !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("refusal must name plugin_lock_file and ENOTDIR: %v", err)
 		}
 	})
 	t.Run("empty lock accepted", func(t *testing.T) {
