@@ -1059,7 +1059,7 @@ Default `""` · Accepted <= 4096 · Restart required
 
 Shared directory of direct .yaml/.yml rule packs (read in sorted filename order) and boot-loaded plugin modules (.wasm manifest pairs and .mvplugin archives). Empty disables both even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown pack keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload, while module changes need a restart.
 
-An enabled boot takes a process-lifetime exclusive single-writer claim before sweep or adoption, and a second process claiming the same directory fails boot. The kernel claim requires a local filesystem; on platforms without it, single-writer operation remains an operator convention. A relative path is resolved against the working directory and the absolute result must stay under 4096 bytes. Restart required.
+An enabled boot takes a process-lifetime exclusive single-writer claim before sweep or adoption, and a second process claiming the same directory fails boot. The kernel claim requires a local filesystem; on platforms without it, single-writer operation remains an operator convention. A relative path is resolved against the working directory and the absolute result must stay under 4096 bytes with no component over 255 bytes. Restart required.
 
 #### `plugin_credentials_file`
 
@@ -1099,7 +1099,7 @@ Plugin inbox directory · `string`
 
 Default `""` · Accepted <= 4096 · Restart required
 
-Optional directory of .mvplugin files scanned on demand by the operator install route. Empty disables inbox scanning. Files are size-capped and must be regular files; symlinks are refused. Requires plugin_dir and plugin_lock_file: the inbox install route stores verified modules in plugin_dir under the lock's digest pins, so an inbox without both is refused at load, naming the keys. A relative path is resolved against the working directory and the absolute result must stay under 4096 bytes. Restart required.
+Optional directory of .mvplugin files scanned on demand by the operator install route. Empty disables inbox scanning. Files are size-capped and must be regular files; symlinks are refused. Requires plugin_dir and plugin_lock_file: the inbox install route stores verified modules in plugin_dir under the lock's digest pins, so an inbox without both is refused at load, naming the keys. A relative path is resolved against the working directory and the absolute result must stay under 4096 bytes with no component over 255 bytes. Restart required.
 
 #### `plugin_downloads_enabled`
 

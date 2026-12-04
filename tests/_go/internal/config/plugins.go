@@ -256,6 +256,50 @@ func TestPluginPathLengthChecksAreIndependent(t *testing.T) {
 			}
 		})
 	}
+
+	// R9-C9: the kernel gives ENAMETOOLONG for a single component over
+	// NAME_MAX as well as for a path over the byte cap, and does not say
+	// which. One message names both causes. A 256-byte component is refused
+	// with the component wording, a 255-byte component is accepted, and the
+	// total-length cause above prints the same message.
+	resolutionMessage := fmt.Sprintf("path is too long to resolve (the absolute path must stay under %d bytes and no component may exceed %d bytes)", RulePackMaxPathLen, maxPathComponentBytes)
+	for _, f := range pluginPathFields {
+		if f.key != "plugin_dir" && f.key != "plugin_inbox_dir" {
+			continue
+		}
+		t.Run(f.key+" component over NAME_MAX", func(t *testing.T) {
+			c := Default()
+			f.set(c, filepath.Join(t.TempDir(), strings.Repeat("a", maxPathComponentBytes+1)))
+			satisfyDeps(c, f.key)
+			err := c.Validate()
+			if err == nil {
+				t.Fatal("a directory path with a component over NAME_MAX was accepted")
+			}
+			if !strings.Contains(err.Error(), f.key+": "+resolutionMessage) {
+				t.Fatalf("error must name %s and both causes, want %q: %v", f.key, resolutionMessage, err)
+			}
+		})
+		t.Run(f.key+" component at NAME_MAX", func(t *testing.T) {
+			c := Default()
+			f.set(c, filepath.Join(t.TempDir(), strings.Repeat("a", maxPathComponentBytes)))
+			satisfyDeps(c, f.key)
+			if err := c.Validate(); err != nil {
+				t.Fatalf("a component of exactly NAME_MAX bytes was rejected: %v", err)
+			}
+		})
+		t.Run(f.key+" relative at the cap prints one message", func(t *testing.T) {
+			c := Default()
+			f.set(c, longPath(RulePackMaxPathLen))
+			satisfyDeps(c, f.key)
+			err := c.Validate()
+			if err == nil {
+				t.Fatal("a relative directory path at the cap was accepted although it cannot resolve")
+			}
+			if !strings.Contains(err.Error(), resolutionMessage) {
+				t.Fatalf("the total-length cause must print the same message, want %q: %v", resolutionMessage, err)
+			}
+		})
+	}
 }
 
 // TestPluginHTTPAllowHostsValidation drives the fetch-boundary shape rules at

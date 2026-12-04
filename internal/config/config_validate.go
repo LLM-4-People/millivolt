@@ -906,9 +906,12 @@ func validatePlugins(c *Config) error {
 			// The kernel resolves at most PATH_MAX-1 bytes of the absolute
 			// spelling, and a relative value is made absolute against the
 			// working directory, so a value inside the byte cap can still be
-			// unresolvable. Name the rule instead of the raw lstat text.
+			// unresolvable. The same errno reports a single component over
+			// NAME_MAX, which a symlink target can carry without showing it in
+			// the spelling, and the kernel does not say which cause it hit, so
+			// one message names both instead of the raw lstat text.
 			if errors.Is(err, syscall.ENAMETOOLONG) {
-				return fmt.Errorf("%s: path is too long to resolve (the absolute path must be under %d bytes)", dir.key, RulePackMaxPathLen)
+				return fmt.Errorf("%s: path is too long to resolve (the absolute path must stay under %d bytes and no component may exceed %d bytes)", dir.key, RulePackMaxPathLen, maxPathComponentBytes)
 			}
 			return fmt.Errorf("%s: %w", dir.key, err)
 		}

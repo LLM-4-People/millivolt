@@ -29,6 +29,12 @@ const (
 // the apply gate cannot drift apart.
 const RulePackMaxPathLen = 4096
 
+// maxPathComponentBytes is the kernel's per-component name limit (NAME_MAX).
+// The kernel resolves a path with one longer component to ENAMETOOLONG, the
+// same errno it gives for a path over RulePackMaxPathLen, so the message for
+// that errno names both causes.
+const maxPathComponentBytes = 255
+
 // RulePackOrigin records which pack contributed which keys. ApplyRulePacks
 // populates it on the merged snapshot; it is runtime metadata, not persisted
 // policy: Config carries it yaml:"-" json:"-", so it never reaches the schema
