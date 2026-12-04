@@ -1738,6 +1738,29 @@ class PublishedContracts(unittest.TestCase):
             for stale in ("16-package cap", "scans at most 16", "at most 16 entries", "Inbox entries scanned"):
                 self.assertNotIn(stale, text, f"{path}: {stale}")
 
+    def test_method_allow_header_has_one_owner(self):
+        """The Allow header of a method refusal is written by the shared gate
+        in cmd/proxy/main.go or by one of the four pre-existing inline arms
+        (R9-C7). The four are listed by their line text, so a new inline arm
+        anywhere under cmd/proxy fails, including a fifth in those files: a
+        second spelling of the method decision lets a refusal and its audit
+        line word themselves apart."""
+        preexisting = {
+            ("cmd/proxy/operator.go", 'w.Header().Set("Allow", "POST, DELETE")'),
+            ("cmd/proxy/operator.go", 'w.Header().Set("Allow", "GET, HEAD")'),
+            ("cmd/proxy/restart.go", 'w.Header().Set("Allow", "GET, POST")'),
+        }
+        shared = "w.Header().Set(\"Allow\", allowedMethods(methods))"
+        offenders = [
+            f"{path}:{number}: {line.strip()}"
+            for path in sorted(p.relative_to(check.ROOT) for p in (check.ROOT / "cmd/proxy").glob("*.go"))
+            for number, line in enumerate((check.ROOT / path).read_text(encoding="utf-8").splitlines(), 1)
+            if 'Header().Set("Allow", ' in line
+            and not (str(path) == "cmd/proxy/main.go" and line.strip() == shared)
+            and (str(path), line.strip()) not in preexisting
+        ]
+        self.assertEqual(offenders, [], "an inline Allow header must go through rejectUnless or rejectUnlessJSON")
+
     def test_go_list_gate_line_names_the_plugin_producer(self):
         """The first-leg guard that ./cmd/pluginpkg exists is one argument of
         the `go list` line in scripts/check.sh; removing it silently drops the

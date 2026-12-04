@@ -366,9 +366,9 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 				refusePluginRequest(w, "plugin_manage", http.StatusBadRequest, "action must be verify or pin")
 			}
 		default:
-			w.Header().Set("Allow", "GET, POST")
-			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "GET or POST")
-			auditLog("plugin_manage", "outcome", "refused", "reason", "GET, POST only (request was "+r.Method+")")
+			if refusal := rejectUnlessJSON(w, r, http.MethodGet, http.MethodPost); refusal != "" {
+				auditLog("plugin_manage", "outcome", "refused", "reason", refusal)
+			}
 		}
 	})
 }

@@ -78,37 +78,61 @@ var (
 // methodRefusal is the one method decision behind rejectUnless and
 // rejectUnlessJSON: it reports whether the request's method is refused and
 // the reason text, which is the audit twin of the answer body, so a refusal
-// and its audit line can never word themselves differently.
-func methodRefusal(r *http.Request, method string) (reason string, refused bool) {
-	if r.Method == method {
-		return "", false
+// and its audit line can never word themselves differently. A handler may
+// name several supported methods; with several, the reason joins them with
+// a comma ("GET, POST only (request was DELETE)").
+func methodRefusal(r *http.Request, methods ...string) (reason string, refused bool) {
+	for _, allowed := range methods {
+		if r.Method == allowed {
+			return "", false
+		}
 	}
-	return method + " only (request was " + r.Method + ")", true
+	return strings.Join(methods, ", ") + " only (request was " + r.Method + ")", true
+}
+
+// allowedMethods is the Allow header of a method gate: the supported methods
+// in the order the handler named them.
+func allowedMethods(methods []string) string {
+	return strings.Join(methods, ", ")
+}
+
+// eitherOnly is the answer body of a method gate with several supported
+// methods ("GET or POST only"). One method keeps each gate's own wording.
+func eitherOnly(methods []string) string {
+	return strings.Join(methods, " or ") + " only"
 }
 
 // rejectUnless is the RFC 9110 method gate for mux handlers in this
 // file. Mux patterns stay unmethoded so a wrong-method request cannot
-// fall through to the LLM proxy; Allow lists the one supported method.
-func rejectUnless(w http.ResponseWriter, r *http.Request, method string) (refusal string) {
-	reason, refused := methodRefusal(r, method)
+// fall through to the LLM proxy; Allow lists the supported methods.
+func rejectUnless(w http.ResponseWriter, r *http.Request, methods ...string) (refusal string) {
+	reason, refused := methodRefusal(r, methods...)
 	if !refused {
 		return ""
 	}
-	w.Header().Set("Allow", method)
-	adminjson.WriteError(w, http.StatusMethodNotAllowed, method+" only")
+	w.Header().Set("Allow", allowedMethods(methods))
+	answer := methods[0] + " only"
+	if len(methods) > 1 {
+		answer = eitherOnly(methods)
+	}
+	adminjson.WriteError(w, http.StatusMethodNotAllowed, answer)
 	return reason
 }
 
 // rejectUnlessJSON is rejectUnless for the operator surfaces whose error
 // contract is an application/json body (adminjson.WriteErrorJSON): same
 // method decision, same Allow header, same audit twin.
-func rejectUnlessJSON(w http.ResponseWriter, r *http.Request, method string) (refusal string) {
-	reason, refused := methodRefusal(r, method)
+func rejectUnlessJSON(w http.ResponseWriter, r *http.Request, methods ...string) (refusal string) {
+	reason, refused := methodRefusal(r, methods...)
 	if !refused {
 		return ""
 	}
-	w.Header().Set("Allow", method)
-	adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, method)
+	w.Header().Set("Allow", allowedMethods(methods))
+	answer := methods[0]
+	if len(methods) > 1 {
+		answer = eitherOnly(methods)
+	}
+	adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, answer)
 	return reason
 }
 
