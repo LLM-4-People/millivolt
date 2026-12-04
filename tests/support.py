@@ -1052,14 +1052,15 @@ def artifact_gzip_choke_point_errors(pairs):
 # the restore reinstates the true previous writer and flags.
 LOG_CAPTURE_OWNER = 'internal/logging/logtest'
 _LOG_SET_OUTPUT = re.compile(r'\blog\s*\.\s*SetOutput\s*\(')
-_LOG_IMPORT_ALIAS = re.compile(r'^\s*(?:import\s+)?(?P<alias>[A-Za-z_]\w*)\s+"log"\s*(?://.*)?$', re.MULTILINE)
+_LOG_IMPORT_ALIAS = re.compile(r'^\s*(?:import\s+)?(?P<alias>[A-Za-z_]\w*)\s+"log"\s*(?://[^\n]*|/\*.*?\*/)?\s*$', re.MULTILINE)
 
 
 def _log_aliases(text):
     """Return the non-default names a file binds to the standard log package
     (import x "log"). The default name log and dot imports are not listed: a
     dot import calls SetOutput unqualified and is not resolved here. A
-    trailing line comment after the import is tolerated (R8-C9)."""
+    trailing comment after the import is tolerated in both forms, a line
+    comment and a block comment (R8-C9)."""
     return [match.group('alias') for match in _LOG_IMPORT_ALIAS.finditer(text)]
 
 
