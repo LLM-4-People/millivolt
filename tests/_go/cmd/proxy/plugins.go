@@ -1837,7 +1837,13 @@ func TestAdminPluginInboxBoundDocMatchesOwner(t *testing.T) {
 	}
 	want := fmt.Sprintf("| Inbox entries | %d; a directory holding more is refused whole |", maxInboxEntries)
 	if !strings.Contains(string(raw), want) {
-		t.Fatalf("the inbox bounds row does not state the owner's cap %d", maxInboxEntries)
+		t.Errorf("the inbox bounds row does not state the owner's cap %d", maxInboxEntries)
+	}
+	// The prose sentence of the management section states the same cap. It
+	// wraps, so it is read whitespace-collapsed.
+	prose := fmt.Sprintf("holds more than %d entries of any kind", maxInboxEntries)
+	if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, prose) {
+		t.Errorf("the inbox prose does not state the owner's cap %d", maxInboxEntries)
 	}
 }
 
