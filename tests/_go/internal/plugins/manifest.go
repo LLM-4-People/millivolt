@@ -454,6 +454,30 @@ func TestPluginCapabilityCountGuidesMatchOwner(t *testing.T) {
 	}
 }
 
+// TestDemoOverflowBucketGuideMatchesOwner pins the demo README's overflow
+// bucket figure to maxModels, the unexported constant in the demo's nested
+// module that bounds the per-plugin totals table. No package here can import
+// it, so the constant is read from usage.go as text. The sentence wraps
+// across lines, so the README is read whitespace-collapsed.
+func TestDemoOverflowBucketGuideMatchesOwner(t *testing.T) {
+	raw, err := os.ReadFile("../../demo-plugins/opencode-usage-limits/usage.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`(?m)^\s*maxModels\s*=\s*(\d+)\s*$`).FindSubmatch(raw)
+	if match == nil {
+		t.Fatal("demo-plugins/opencode-usage-limits/usage.go does not declare maxModels = <n>")
+	}
+	want := "overflow bucket beyond " + string(match[1]) + " models"
+	readme, err := os.ReadFile("../../demo-plugins/opencode-usage-limits/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(strings.Fields(string(readme)), " "); !strings.Contains(text, want) {
+		t.Errorf("demo-plugins/opencode-usage-limits/README.md does not state %q", want)
+	}
+}
+
 // TestPluginIDBoundGuideMatchesOwner pins the id length sentence of the
 // authoring guide to pluginIDMaxBytes, the constant the id pattern and the
 // refusal text are derived from.

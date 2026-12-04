@@ -56,7 +56,7 @@ FIGURE_SCOPE = (
     ("demo-plugins/opencode-usage-limits/README.md", None),
 )
 _FIGURE_UNITS = (r"(?:MiB|KiB|GiB|bytes?|characters|entries|modules?|fields?|guests?|capabilities"
-                 r"|tools?|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms)")
+                 r"|tools?|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms|models?)")
 FIGURE_DIGIT = re.compile(rf"(?<![\w.`/\-#])(\d[\d,_]*)\s*{_FIGURE_UNITS}\b(?![\w/])")
 # The number words the census reads as figures, in counting order: the
 # regex alternative and the mutation gate's "next word" share this one table.
@@ -83,6 +83,7 @@ FIGURE_REGISTRY = (
     ("docs/plugin-ecosystem.md", r"the nine boot-bound configuration fields", "pinned", "TestPluginSchemaFieldCountGuidesMatchOwner"),
     ("docs/plugin-ecosystem.md", r"six capabilities", "pinned", "TestPluginCapabilityCountGuidesMatchOwner"),
     ("demo-plugins/opencode-usage-limits/README.md", r"all six v1 capabilities", "pinned", "TestPluginCapabilityCountGuidesMatchOwner"),
+    ("demo-plugins/opencode-usage-limits/README.md", r"overflow bucket beyond 64 models", "pinned", "TestDemoOverflowBucketGuideMatchesOwner"),
     ("docs/plugin-system.md", r"8 MiB of linear memory per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("docs/architecture.md", r"a hard 8 MiB linear-memory ceiling", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
     ("SECURITY.md", r"Linear memory is capped at 8 MiB per guest", "pinned", "TestPluginContainersAndGuidesMemoryFiguresMatchOwner"),
@@ -97,6 +98,7 @@ FIGURE_REGISTRY = (
     # Not server facts: counts of producers and tools, and figures owned
     # by a non-plugin boundary.
     ("docs/plugin-authoring.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
+    ("docs/plugin-authoring.md", r"one model name", "not-a-fact", "the last_model field holds one value; not a count or a limit"),
     ("docs/plugin-package.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
     ("docs/dashboard.md", r"two modules", "not-a-fact", "an example pair of names, not a server value"),
     ("demo-plugins/dashboard-focus/README.md", r"two loaded modules", "not-a-fact", "the two demo plugins installed together, not a server value"),
