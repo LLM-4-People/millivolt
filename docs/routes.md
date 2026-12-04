@@ -64,6 +64,8 @@ intentionally. Debug is the exception: starting a session answers 503 because
 with no store every matched request would retain bodies for a sidecar that
 could never be fetched.
 
+Every plugin management outcome writes one audit line to the process log with `outcome="ok"` or `outcome="refused"` and the action name: `plugin_disabled`, `plugin_manage`, `plugin_verify`, `plugin_pin`, `plugin_install`, `plugin_install_inbox`, `plugin_uninstall`, `plugin_updates_check`, `plugin_update`, `plugin_rollback`. Each value is quoted with Go string escaping. These lines are the plugin management trail; they are not a general request log.
+
 ### MCP transport
 
 The gate admits the session cookie on gated paths, but this endpoint refuses a

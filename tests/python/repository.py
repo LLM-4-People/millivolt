@@ -1761,6 +1761,25 @@ class PublishedContracts(unittest.TestCase):
         ]
         self.assertEqual(offenders, [], "an inline Allow header must go through rejectUnless or rejectUnlessJSON")
 
+    def test_plugin_audit_action_names_are_documented(self):
+        """Every plugin management audit action the code writes is named in
+        docs/routes.md, and the document names no action the code does not
+        write (both directions). The audit trail is what an operator reads
+        after the fact, so an undocumented action is invisible there."""
+        paragraph = re.search(
+            r"(?ms)^Every plugin management outcome writes one audit line.*?^\n",
+            self.read("docs/routes.md"),
+        )
+        self.assertIsNotNone(paragraph, "docs/routes.md no longer documents the plugin audit actions")
+        documented = set(re.findall(r"`(plugin_[a-z_]+)`", paragraph.group(0)))
+        written = set(re.findall(r'auditLog\("(plugin_[a-z_]+)"', self.read("cmd/proxy/plugins.go")))
+        self.assertEqual(
+            documented - written, set(), "docs/routes.md names an audit action the code never writes"
+        )
+        self.assertEqual(
+            written - documented, set(), "a plugin audit action is missing from docs/routes.md"
+        )
+
     def test_plugin_runtime_constructions_use_the_shared_fixture(self):
         """The cmd/proxy plugin tests build one runtime fixture,
         newPluginTestRuntime. An inline plugins.NewRuntime beside it is a
