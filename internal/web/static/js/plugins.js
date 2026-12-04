@@ -548,14 +548,19 @@ let pluginCandidates = new Map();
 // Per-report validators: deny by default, each accepts only its own report's
 // key fields. mutateOperator uses these (request.valid) instead of the status
 // gate, because a mutation report is not a status document.
+// isReportList admits a report's list value only when every element is an
+// object: the success callbacks dereference each element, so a null element
+// that passed an array check would throw out of the busy gate's finally and
+// leave the pane busy.
+const isReportList = list => Array.isArray(list) && list.every(item => !!item && typeof item === 'object');
 const pluginInstallValid = st => !!st && typeof st.id === 'string' && st.id !== '' && typeof st.version === 'string';
-const pluginInboxValid = st => !!st && isCount(st.scanned) && Array.isArray(st.installed);
+const pluginInboxValid = st => !!st && isCount(st.scanned) && isReportList(st.installed) && (st.failed === undefined || isReportList(st.failed));
 const pluginUninstallValid = st => !!st && typeof st.id === 'string' && st.id !== '' && st.restart_required === true;
 const pluginUpdateValid = st => !!st && typeof st.id === 'string' && typeof st.to_version === 'string';
 const pluginRollbackValid = st => !!st && typeof st.id === 'string' && typeof st.version === 'string';
-const pluginVerifyValid = st => !!st && typeof st.ok === 'boolean' && Array.isArray(st.modules);
+const pluginVerifyValid = st => !!st && typeof st.ok === 'boolean' && isReportList(st.modules);
 const pluginPinValid = st => !!st && Array.isArray(st.pinned) && st.restart_required === true;
-const pluginCheckValid = st => !!st && Array.isArray(st.candidates);
+const pluginCheckValid = st => !!st && isReportList(st.candidates);
 
 // pluginBusyFocus carries the focused control's identity across the busy gate's
 // disable -> enable cycle. Chromium asynchronously blurs a focused control when
@@ -771,9 +776,7 @@ async function pluginMutate(body, after, request) {
     onError: message => pluginReceipt(message, false, true),
   });
   syncPluginControls();
-  const ok = await pending;
-  syncPluginControls();
-  return ok;
+  try { return await pending; } finally { syncPluginControls(); }
 }
 
 function renderPluginCandidates() {

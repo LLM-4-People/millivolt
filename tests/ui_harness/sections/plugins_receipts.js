@@ -119,6 +119,75 @@ module.exports = async function pluginsReceipts(H) {
     } finally { sw.ocConfirm = originalConfirm; sw.close(); }
   }
 
+  // ---- a 2xx report with a list element that is not an object is refused on
+  // the receipt (R12-C1): the success callbacks dereference list elements, so
+  // a null element that passed a list-is-array check threw out of the busy
+  // gate's finally and left the pane busy with every control disabled. Each
+  // of the three list-bearing reports is refused by name, the pane is released
+  // and a later action still posts. A non-object element is refused the same
+  // way; an empty list and a report that omits an optional list stay valid
+  // successes. ----
+  const paneState = sd => ({
+    busy: sd.getElementById('view-plugins').getAttribute('aria-busy'),
+    disabled: sd.querySelectorAll('#view-plugins [data-operator]:disabled').length,
+  });
+  for (const [kind, element, route, report, control, refusal] of [
+    ['verify', 'null', '/admin/plugins', body => body.action === 'verify' ? { ok: false, modules: [null] } : { ok: true, modules: [] },
+      'plugin-verify', 'could not verify the plugins'],
+    ['inbox failed', 'null', '/admin/plugins/install', { scanned: 1, installed: [], failed: [null], restart_required: false },
+      'plugin-inbox', 'could not scan the plugin inbox'],
+    ['inbox installed', 'null', '/admin/plugins/install', { scanned: 1, installed: [null], restart_required: false },
+      'plugin-inbox', 'could not scan the plugin inbox'],
+    ['check', 'null', '/admin/plugins/updates/check', { candidates: [null] },
+      'plugin-check', 'could not check for plugin updates'],
+    ['verify', 'non-object', '/admin/plugins', body => body.action === 'verify' ? { ok: false, modules: ['x'] } : { ok: true, modules: [] },
+      'plugin-verify', 'could not verify the plugins'],
+  ]) {
+    const state = { reports: { [route]: report } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-operator="' + control + '"]').click();
+      await settleUntil(() => status(sd).dataset.tone === 'err');
+      check('a ' + element + ' element in a 2xx ' + kind + ' report is refused on the receipt',
+        status(sd).textContent === refusal && status(sd).dataset.tone === 'err');
+      check('the ' + kind + ' ' + element + '-element refusal releases the pane',
+        paneState(sd).busy === 'false' && paneState(sd).disabled === 0);
+      const posted = postsTo(state, '/admin/plugins').length;
+      state.reports['/admin/plugins'] = { ok: true, modules: [] };
+      sd.querySelector('[data-operator="plugin-verify"]').click();
+      await settleUntil(() => status(sd).textContent === 'Verified 0 modules: all ok');
+      check('a later verify still posts after the ' + kind + ' ' + element + '-element refusal',
+        postsTo(state, '/admin/plugins').length === posted + 1);
+    } finally { sw.ocConfirm = originalConfirm; sw.close(); }
+  }
+  {
+    const state = { reports: { '/admin/plugins': { ok: true, modules: [] } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    try {
+      sd.querySelector('[data-operator="plugin-verify"]').click();
+      await settleUntil(() => status(sd).textContent === 'Verified 0 modules: all ok');
+      check('an empty module list is still a verify success that releases the pane',
+        status(sd).dataset.tone === 'ok' && paneState(sd).busy === 'false' && paneState(sd).disabled === 0);
+    } finally { sw.close(); }
+  }
+  {
+    // The server omits an empty failed list (json:"failed,omitempty"), so a
+    // real success may carry no failed key at all.
+    const state = { reports: { '/admin/plugins/install': { scanned: 2, installed: [{ id: 'a', version: '1' }], restart_required: true } } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-operator="plugin-inbox"]').click();
+      await settleUntil(() => status(sd).textContent.includes('Inbox scan'));
+      check('an inbox report that omits the failed list is still a success that releases the pane',
+        status(sd).textContent === 'Inbox scan: 1 installed, 0 failed of 2 scanned · restart required to load' &&
+        status(sd).dataset.tone === 'warn' && paneState(sd).busy === 'false' && paneState(sd).disabled === 0);
+    } finally { sw.ocConfirm = originalConfirm; sw.close(); }
+  }
+
   // ---- a long server message renders complete on the receipt line ----
   {
     const long = 'the refusal reason is long: ' + 'x'.repeat(400);
