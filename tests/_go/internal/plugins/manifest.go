@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -367,5 +368,48 @@ func TestPluginManifestHostContract(t *testing.T) {
 	}
 	if strings.Join(documented, ",") != strings.Join(wantFields, ",") {
 		t.Errorf("docs field list = %v, the contract pins %v", documented, wantFields)
+	}
+}
+
+// TestPluginPackageBoundsTableMatchesOwners pins every numeric row of the
+// bounds table in docs/plugin-package.md to the Go constant that enforces it
+// (R7-C12), the same way the manifest field list is pinned above, so a hand
+// edit of the table cannot state a limit the code does not enforce.
+func TestPluginPackageBoundsTableMatchesOwners(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/plugin-package.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		cells := strings.Split(line, "|")
+		if len(cells) != 4 { // | item | limit |
+			continue
+		}
+		rows[strings.TrimSpace(cells[1])] = strings.TrimSpace(cells[2])
+	}
+	for _, tc := range []struct {
+		item string
+		want string
+	}{
+		{"Archive file", fmt.Sprintf("%d MiB", MaxPackageArchiveBytes>>20)},
+		{"Uncompressed `module.wasm`", fmt.Sprintf("%d MiB", maxModuleBytes>>20)},
+		{"Archive entries", fmt.Sprintf("%d", maxPackageEntries)},
+		{"Manifest", fmt.Sprintf("%d KiB", MaxManifestBytes>>10)},
+		{"Active plugins", fmt.Sprintf("%d,", MaxPluginFiles)},
+		{"Trust keys", fmt.Sprintf("%d", maxTrustKeys)},
+		{"Digest pins", fmt.Sprintf("%d", maxPinFiles)},
+		// "Previous archives per plugin" has no count constant: the one
+		// retained rollback artifact is the fixed name <id>.mvplugin plus
+		// previousArchiveSuffix, overwritten by every commit, so the row is
+		// pinned to that owner and must stay at 1.
+		{"Previous archives per plugin", "1"},
+	} {
+		if got := rows[tc.item]; !strings.HasPrefix(got, tc.want) {
+			t.Errorf("bounds row %q = %q, its Go owner states %q", tc.item, got, tc.want)
+		}
+	}
+	if got := previousArchiveName("id"); got != "id.mvplugin"+previousArchiveSuffix {
+		t.Errorf("the previous archive is one fixed name, got %q", got)
 	}
 }

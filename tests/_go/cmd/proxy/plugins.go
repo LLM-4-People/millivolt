@@ -1726,3 +1726,18 @@ func TestPluginDocumentRevisionAndOmission(t *testing.T) {
 		t.Fatalf("the drop total did not ride the document: %+v vs %+v", afterDrop.Delivery, beforeDrop.Delivery)
 	}
 }
+
+// TestAdminPluginInboxBoundDocMatchesOwner pins the inbox row of the bounds
+// table in docs/plugin-package.md to maxInboxEntries, the cmd/proxy constant
+// that enforces it (R7-C12); the other rows live in internal/plugins and are
+// pinned beside the manifest contract.
+func TestAdminPluginInboxBoundDocMatchesOwner(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/plugin-package.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("| Inbox entries | %d; a directory holding more is refused whole |", maxInboxEntries)
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("the inbox bounds row does not state the owner's cap %d", maxInboxEntries)
+	}
+}
