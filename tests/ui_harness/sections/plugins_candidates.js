@@ -96,7 +96,7 @@ module.exports = async function pluginsCandidates(H) {
   // ever posts an empty source the server would re-resolve to a different
   // release than the one the check verified. ----
   {
-    const noSource = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0' };
+    const noSource = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: '' };
     const state = {
       doc: twoModules(),
       reports: { '/admin/plugins/updates/check': perIdCheck([noSource]) },

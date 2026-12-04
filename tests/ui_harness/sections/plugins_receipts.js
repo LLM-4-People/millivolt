@@ -142,6 +142,19 @@ module.exports = async function pluginsReceipts(H) {
       'plugin-check', 'could not check for plugin updates'],
     ['verify', 'non-object', '/admin/plugins', body => body.action === 'verify' ? { ok: false, modules: ['x'] } : { ok: true, modules: [] },
       'plugin-verify', 'could not verify the plugins'],
+    // An object with a missing field is refused the same way (R13-C2): the
+    // callbacks render each element's fields, so a key-less element would
+    // print "undefined" on the receipt or the candidate row.
+    ['verify', 'missing-field', '/admin/plugins', body => body.action === 'verify' ? { ok: false, modules: [{}] } : { ok: true, modules: [] },
+      'plugin-verify', 'could not verify the plugins'],
+    ['inbox failed', 'missing-field', '/admin/plugins/install', { scanned: 1, installed: [], failed: [{}], restart_required: false },
+      'plugin-inbox', 'could not scan the plugin inbox'],
+    ['inbox installed', 'missing-field', '/admin/plugins/install', { scanned: 1, installed: [{}], restart_required: false },
+      'plugin-inbox', 'could not scan the plugin inbox'],
+    ['check', 'missing-field', '/admin/plugins/updates/check', { candidates: [{}] },
+      'plugin-check', 'could not check for plugin updates'],
+    ['check', 'source-less', '/admin/plugins/updates/check', { candidates: [{ id: 'example-plugin', current_version: '1.0.0', version: '1.1.0' }] },
+      'plugin-check', 'could not check for plugin updates'],
   ]) {
     const state = { reports: { [route]: report } };
     const { sw, sd } = await pluginControlsReady(H, state);
@@ -160,6 +173,25 @@ module.exports = async function pluginsReceipts(H) {
       await settleUntil(() => status(sd).textContent === 'Verified 0 modules: all ok');
       check('a later verify still posts after the ' + kind + ' ' + element + '-element refusal',
         postsTo(state, '/admin/plugins').length === posted + 1);
+    } finally { sw.ocConfirm = originalConfirm; sw.close(); }
+  }
+  // A real element may carry an empty string (the server encodes zero-valued
+  // fields without omitempty), so the field rule is a type test, not a
+  // non-empty one.
+  for (const [kind, route, report, control, expected] of [
+    ['verify', '/admin/plugins', { ok: false, modules: [{ file: '', ok: false }] }, 'plugin-verify', 'Verified 1 module: 1 failed ()'],
+    ['inbox installed', '/admin/plugins/install', { scanned: 1, installed: [{ id: '', version: '' }], restart_required: false }, 'plugin-inbox', 'Inbox scan: 1 installed, 0 failed of 1 scanned'],
+    ['inbox failed', '/admin/plugins/install', { scanned: 1, installed: [], failed: [{ file: '', error: '' }], restart_required: false }, 'plugin-inbox', 'Inbox scan: 0 installed, 1 failed of 1 scanned (: )'],
+  ]) {
+    const state = { reports: { [route]: report } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-operator="' + control + '"]').click();
+      await settleUntil(() => status(sd).textContent === expected);
+      check('a ' + kind + ' element with empty string fields is still a success that releases the pane',
+        status(sd).textContent === expected && paneState(sd).busy === 'false' && paneState(sd).disabled === 0);
     } finally { sw.ocConfirm = originalConfirm; sw.close(); }
   }
   {
