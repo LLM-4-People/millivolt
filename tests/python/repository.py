@@ -1465,9 +1465,15 @@ class PublishedContracts(unittest.TestCase):
                          "Intro.\n\nThe inbox refuses more than 17 entries of\nany kind here.\n")
         self.assertEqual(self._figure_mutated("has six capabilities.", 0, re.compile(r"six capabilities")),
                          "has seven capabilities.")
-        for row in (r"the 99 MiB archive cap plus", r"sixteen entries", r"the 32 MiB"):
+        # "any kind here" is present in the fixture and holds no number: the
+        # found-but-unchangeable refusal. The absent rows above leave through
+        # a different branch, so on their own they never reach it.
+        for row in (r"the 99 MiB archive cap plus", r"sixteen entries", r"the 32 MiB", r"any kind here"):
             with self.subTest(row=row):
                 self.assertIsNone(self._figure_mutated(document, 0, re.compile(row)))
+        # A figure whose only number word is the last word of the table has
+        # no next word and is refused the same way.
+        self.assertIsNone(self._figure_mutated("holds sixteen entries.", 0, re.compile(r"sixteen entries")))
         # The section window bounds the search: the same row spelled before
         # the scoped heading is not the row's target (docs/mcp.md states its
         # band in the preamble and again inside the scoped section).
