@@ -1883,11 +1883,16 @@ class PublishedContracts(unittest.TestCase):
             def __init__(self, count):
                 self.count = count
                 self.waits = []
+                self.pauses = []
+                self.state = ""
 
             async def evaluate(self, expression, arg=None):
                 if "document.getAnimations().length" in expression:
                     return self.count
                 return None
+
+            async def wait_for_timeout(self, milliseconds):
+                self.pauses.append(milliseconds)
 
             async def wait_for_function(self, expression, *, arg=None, timeout=None):
                 self.waits.append((expression, timeout))
@@ -1903,8 +1908,9 @@ class PublishedContracts(unittest.TestCase):
         settled = Page(0)
         asyncio.run(docs_capture.apply_mode(settled, "dark"))
         self.assertEqual(settled.state, "ready:true")
-        self.assertEqual(settled.waits[-1][1], docs_capture.READY_TIMEOUT)
+        self.assertEqual(settled.pauses, [])
         self.assertIn("document.getAnimations().length", settled.waits[-1][0])
+        self.assertEqual(settled.waits[-1][1], docs_capture.READY_TIMEOUT)
 
         # It rejects with a message carrying the animation count when the page
         # keeps reporting animations past the timeout.
