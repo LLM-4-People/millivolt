@@ -1182,6 +1182,9 @@ class RepositoryChecks(unittest.TestCase):
             # either comment form.
             ('import xlog "log" // reason\nxlog.SetOutput(io.Discard)\n', 2),
             ('import xlog "log" /* reason */\nxlog.SetOutput(io.Discard)\n', 2),
+            # R10-C12: a block comment followed by a line comment is a run
+            # of trailing comments, not one comment plus code.
+            ('import xlog "log" /* reason */ // note\nxlog.SetOutput(io.Discard)\n', 2),
         ):
             with self.subTest(text=text):
                 self.assertEqual(check.raw_log_capture_errors(
