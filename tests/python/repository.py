@@ -1400,6 +1400,10 @@ class PublishedContracts(unittest.TestCase):
         # A row that names only one of two figures leaves the other unregistered.
         self.assertEqual(self._figure_errors("docs/containers.md", sentence, rows[1:], sources)[0],
                          "docs/containers.md: unregistered figure '32 MiB' (add its pin or declare it not a server fact)")
+        # A row that overlaps a figure without spanning it does not cover it.
+        partial = [(re.compile(r"16 x 32"), "pinned", "TestAdminPluginContainersGuideMatchesOwners", "16 x 32")]
+        self.assertIn("docs/containers.md: unregistered figure '32 MiB' (add its pin or declare it not a server fact)",
+                      self._figure_errors("docs/containers.md", "The budget is 16 x 32 MiB for guests.\n", partial, sources))
 
     @staticmethod
     def _figure_mutated(document, section_start, figure):
