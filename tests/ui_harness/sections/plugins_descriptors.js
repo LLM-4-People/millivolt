@@ -143,6 +143,31 @@ module.exports = async function pluginsDescriptors(H) {
     sw.close();
   }
 
+  // ---- vt-routed labels keep their ellipsis-plus-title contract (R9-C5a):
+  // the module file and the tool description render through vt(), whose span
+  // is nowrap with an ellipsis and carries the whole text in its title. A
+  // wrap rule on the parent cannot act on a nowrap child and only contradicts
+  // the stylesheet's own comment, so the parent must not declare one. ----
+  {
+    const module = 'm'.repeat(128) + '.mvplugin';
+    const description = 'd'.repeat(128);
+    const doc = pluginDocFixture({ status: {
+      modules: [neutralModule('example-plugin', { module })],
+      descriptors: [descriptor([panel('p', { note: 'ok' })], [{ name: 'tool', description, capability: 'log' }])],
+    } });
+    const { sw, sd } = await renderDoc(H, {}, doc);
+    for (const sel of ['#plugin-modules .plug-file', '#plugin-descriptors .plug-tool-desc']) {
+      const parent = sd.querySelector(sel);
+      const label = parent && parent.querySelector('.vt');
+      check(`${sel} keeps the ellipsis-plus-title contract through vt`,
+        !!label && sw.getComputedStyle(parent).overflowWrap !== 'anywhere' &&
+        sw.getComputedStyle(label).whiteSpace === 'nowrap' &&
+        sw.getComputedStyle(label).textOverflow === 'ellipsis' &&
+        label.title === label.textContent);
+    }
+    sw.close();
+  }
+
   // ---- oversized module identity labels wrap or recover through vt (R2-C19):
   // the version pattern and license field carry no length cap at the trust
   // boundary, so the display must wrap or recover every unbounded label ----

@@ -123,29 +123,35 @@ async def uninject_plugin_doc(page):
 
 
 async def plugins_wrap_checks(page, results):
-    """M13: long guest text wraps inside the pane at a narrow viewport.
+    """M13: long guest text stays inside the pane and is recoverable at a
+    narrow viewport.
 
-    A 128-byte unbroken tool description, a 300-byte module path and a
-    receipt carrying a 200-byte unbroken inbox file name must not grow the
-    pane's scroll width or clip unrecoverably, on their own element and on
-    the card that holds them (the tool description sits in a .plug-panel, the
-    module path in a .plug-module), at the desktop and mobile viewports
-    (R8-C11).
+    The module file and the tool description render through the bounded vt
+    owner: their span is nowrap with an ellipsis and carries the whole text
+    in its title, so a long value is clipped, never allowed to grow the card,
+    and an operator recovers it through the tooltip. The receipt and the
+    status line wrap anywhere. Each is measured at the desktop and the mobile
+    viewports, on the element's card: the tool description sits in a
+    .plug-descriptor (a tool is never inside a .plug-panel), the module file
+    in a .plug-module. (R8-C11 was a false positive on its mechanism;
+    R9-C5a corrected it.)
     """
     saved_hash = await page.evaluate('location.hash')
     saved_viewport = page.viewport_size
+    file_name = 'm' * 288 + '.mvplugin'
+    description = 'd' * 128
     doc = fixture_doc(
         status={
             'modules': [{
                 'id': 'example-plugin', 'version': '1.0.0', 'abi': 'v1',
-                'module': 'm' * 288 + '.mvplugin', 'license': 'MIT',
+                'module': file_name, 'license': 'MIT',
                 'capabilities': ['log'], 'failures': 0, 'denials': 0,
                 'metrics': [], 'managed': True,
             }],
             'descriptors': [{
                 'plugin_id': 'example-plugin',
                 'tools': [{'name': 'tool', 'capability': 'log',
-                           'description': 'd' * 128}],
+                           'description': description}],
                 'panels': [],
             }],
         })
@@ -164,27 +170,40 @@ async def plugins_wrap_checks(page, results):
                 const pane = document.getElementById('view-plugins');
                 const el = sel => document.querySelector(sel);
                 const over = node => node ? node.scrollWidth - node.clientWidth : null;
-                const cardOver = sel => {
-                    const node = el(sel);
-                    const card = node && node.closest('.plug-panel, .plug-module');
+                const cardOver = (sel, cardSel) => {
+                    const card = el(sel) && el(sel).closest(cardSel);
                     return card ? over(card) : null;
+                };
+                const vtState = sel => {
+                    const label = el(sel + ' .vt');
+                    if (!label) return null;
+                    const style = getComputedStyle(label);
+                    return {
+                        nowrap: style.whiteSpace === 'nowrap',
+                        ellipsis: style.textOverflow === 'ellipsis',
+                        recoverable: label.title === label.textContent,
+                    };
                 };
                 return {
                     width: window.innerWidth,
                     pane: pane.scrollWidth - pane.clientWidth,
                     status: over(el('#plugin-status')),
-                    desc: over(el('.plug-tool-desc')),
-                    file: over(el('.plug-file')),
-                    descCard: cardOver('.plug-tool-desc'),
-                    fileCard: cardOver('.plug-file'),
-                    descWhole: el('.plug-tool-desc').textContent === 'd'.repeat(128),
+                    descCard: cardOver('.plug-tool-desc', '.plug-descriptor'),
+                    fileCard: cardOver('.plug-file', '.plug-module'),
+                    descVt: vtState('.plug-tool-desc'),
+                    fileVt: vtState('.plug-file'),
+                    descWhole: el('.plug-tool-desc').textContent === ''' + json.dumps(description) + ''',
                     statusWhole: document.getElementById('plugin-status').textContent.length === ''' + str(len(receipt)) + ''',
-                    fileWhole: el('.plug-file').textContent === 'm'.repeat(288) + '.mvplugin',
+                    fileWhole: el('.plug-file').textContent === ''' + json.dumps(file_name) + ''',
                 };
             }''')
             require(state['descWhole'] and state['statusWhole'] and state['fileWhole'], state)
-            for key in ('pane', 'status', 'desc', 'file', 'descCard', 'fileCard'):
+            for key in ('pane', 'status', 'descCard', 'fileCard'):
                 require(state[key] is not None and state[key] <= 1, {key: state[key], 'state': state})
+            for key in ('descVt', 'fileVt'):
+                vt = state[key]
+                require(vt is not None and vt['nowrap'] and vt['ellipsis'] and vt['recoverable'],
+                        {key: vt, 'state': state})
             wrap_state.append(state)
         results.append({'plugins_wrap': wrap_state})
     finally:
