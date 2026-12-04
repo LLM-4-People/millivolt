@@ -716,10 +716,11 @@ func TestAdminPluginUploadOversizedRefused(t *testing.T) {
 // cap (32 MiB) before the body cap (archive cap plus multipart overhead) is
 // consulted, so deleting the body cap left that test green. Here every part
 // stays far under the file cap and only the multipart envelope pushes the body
-// past the body cap, so the refusal can come from the body cap alone.
+// past the body cap, so the refusal can come from the body cap alone. The cap
+// refuses before any file part is staged, so no temp file can exist here; the
+// staged-file leak protection is owned by TestAdminPluginUploadCleanupOnRefusal.
 func TestAdminPluginUploadBodyCapRefused(t *testing.T) {
 	cfg := pluginDirConfig(t)
-	before := pluginUploadTempFiles(t, cfg.PluginDir)
 	pr, pw := io.Pipe()
 	writer := multipart.NewWriter(pw)
 	go func() {
@@ -754,9 +755,6 @@ func TestAdminPluginUploadBodyCapRefused(t *testing.T) {
 	// answers "invalid plugin upload" with the same 400.
 	if !strings.Contains(rec.Body.String(), "request body too large") {
 		t.Fatalf("over-cap body must report the body cap: %s", rec.Body.String())
-	}
-	if after := pluginUploadTempFiles(t, cfg.PluginDir); len(after) != len(before) {
-		t.Fatalf("over-cap body leaked temp files: %v", after)
 	}
 }
 
