@@ -586,17 +586,22 @@ function pluginRestoreFocus(token) {
 // drift. The reason is '' when the control is available.
 // Availability mirrors every route's full config-level gate chain, so a
 // control is enabled exactly when each config gate on its route passes
-// (R2-C18, V2-1): requirePluginStorage (dir + lock_file) guards every
-// install-mode dispatch, the core Update and Rollback refuse empty storage
-// as well, the remote check, remote install and update require downloads
-// plus the boot-loaded trust policy's configured fact (trust_configured in
-// the document), Pin adds the boot-bound runtime-existence gate (enabled
-// mirrors plugins_enabled at boot; a disabled platform leaves the runtime
-// nil and Pin refuses) and the core dir gate to the handler's lock gate,
-// and Verify accepts an empty dir with an empty ok report. Filesystem and
-// content state (inbox contents, installed ids, signatures, network) remain
-// honest server refusals the document cannot carry.
+// (R2-C18, V2-1). The platform switch comes first (R7-C2): with
+// plugins_enabled false the server's registration gate refuses every
+// mutation before any storage or body check, so every control is
+// unavailable with the platform reason, which therefore wins over any
+// missing storage setting. Past it, requirePluginStorage (dir + lock_file)
+// guards every install-mode dispatch, the core Update and Rollback refuse
+// empty storage as well, the remote check, remote install and update
+// require downloads plus the boot-loaded trust policy's configured fact
+// (trust_configured in the document), and Pin adds the core dir gate to the
+// handler's lock gate. Filesystem and content state (inbox contents,
+// installed ids, signatures, network) remain honest server refusals the
+// document cannot carry.
 function plugControlGate(action, cfg, module, install) {
+  if (!cfg.enabled) {
+    return { unavailable: true, reason: 'unavailable: plugins are disabled; set plugins_enabled and restart' };
+  }
   if (plugInstallError()) {
     return { unavailable: true, reason: 'unavailable: committed install state is unknown' };
   }
@@ -614,7 +619,7 @@ function plugControlGate(action, cfg, module, install) {
   else if (action === 'plugin-install-source' || action === 'plugin-update') { remote(); storage(); }
   else if (action === 'plugin-inbox') { if (!cfg.inbox_dir) missing.push('plugin_inbox_dir'); storage(); }
   else if (action === 'plugin-upload' || action === 'plugin-uninstall' || action === 'plugin-rollback') storage();
-  else if (action === 'plugin-pin') { if (!cfg.enabled) missing.push('plugins_enabled'); storage(); }
+  else if (action === 'plugin-pin') storage();
   if (module && PLUG_MODULE_ACTIONS.has(action)) {
     if (install && install.staged === 'unload') stateReason = 'unavailable: restart to unload this module';
     else if (module.managed === false) stateReason = 'unavailable: this module has no install record';

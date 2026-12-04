@@ -267,15 +267,18 @@ module.exports = async function pluginsView(H) {
   // ---- config-driven availability mirrors every route's full config gate
   // chain (R2-C18, V2-1): a control is enabled exactly when every config gate
   // on its route passes, including the core refusals the handler guards do
-  // not name. Update and Rollback refuse empty storage, InstallSource and
-  // Update refuse unconfigured trust, Pin needs the boot-bound enabled gate
-  // (the runtime exists only when plugins_enabled was true at boot) plus the
-  // dir on top of the handler's lock gate, and Verify accepts an empty dir
-  // with an empty ok report. Each row is one documented config state and the
-  // disabled set must match exactly, so an over-disabling mirror reddens
-  // too. Every disabled control must also explain itself from the same gate
-  // facts (F11): a title and a visually-hidden described-by hint naming the
-  // missing settings, while an available control carries neither. ----
+  // not name. With plugins_enabled false the server's registration gate
+  // refuses every mutation before any storage or body check (R7-C2), so the
+  // platform switch is the first gate and its reason wins over any missing
+  // storage setting. Update and Rollback refuse empty storage, InstallSource
+  // and Update refuse unconfigured trust, Pin adds the dir on top of the
+  // handler's lock gate, and Verify requires the configured storage like
+  // every POST on the management route. Each row is one documented config
+  // state and the disabled set must match exactly, so an over-disabling
+  // mirror reddens too. Every disabled control must also explain itself from
+  // the same gate facts (F11): a title and a visually-hidden described-by
+  // hint naming the missing settings, while an available control carries
+  // neither. ----
   {
     const control = (sd, action) => sd.querySelector(`[data-operator="${action}"]`);
     const actions = ['plugin-check', 'plugin-install-source', 'plugin-inbox', 'plugin-upload',
@@ -283,6 +286,7 @@ module.exports = async function pluginsView(H) {
     const storage = ['plugin-install-source', 'plugin-inbox', 'plugin-upload',
       'plugin-uninstall', 'plugin-rollback'];
     const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' };
+    const platformReason = 'unavailable: plugins are disabled; set plugins_enabled and restart';
     const rows = [
       { name: 'fully configured', config: {}, disabled: [], updateDisabled: false },
       { name: 'dir-empty lock-set', config: { dir: '' }, disabled: [...storage, 'plugin-pin'], updateDisabled: true, reason: 'unavailable: set plugin_dir' },
@@ -291,11 +295,13 @@ module.exports = async function pluginsView(H) {
       { name: 'downloads disabled', config: { downloads_enabled: false }, disabled: ['plugin-check', 'plugin-install-source'], reason: 'unavailable: set plugin_downloads_enabled' },
       { name: 'trust unconfigured', config: { trust_configured: false }, disabled: ['plugin-check', 'plugin-install-source'], reason: 'unavailable: set plugin_trust_file' },
       { name: 'inbox unconfigured', config: { inbox_dir: '' }, disabled: ['plugin-inbox'], reason: 'unavailable: set plugin_inbox_dir' },
-      // The boot-bound runtime-existence gate (R3-C4): with the platform
-      // disabled but storage configured, only Pin refuses (the boot left the
-      // runtime nil); every package-level action stays available. The exact
-      // set reddens over-disabling too.
-      { name: 'platform disabled', config: { enabled: false }, disabled: ['plugin-pin'], reason: 'unavailable: set plugins_enabled' },
+      // The platform switch is the registration gate: with the platform
+      // disabled every management control refuses, whatever else is
+      // configured (R7-C2). The exact set reddens over-disabling too.
+      { name: 'platform disabled', config: { enabled: false }, disabled: [...actions], reason: platformReason },
+      // The platform reason wins over a missing storage setting, which is
+      // the server's order: the registration gate runs before the handler.
+      { name: 'platform disabled wins over storage', config: { enabled: false, dir: '' }, disabled: [...actions], reason: platformReason },
       // Several gates missing at once: each control names exactly its own
       // missing subset, in the route's gate order, never the whole category.
       { name: 'remote and storage unconfigured', config: { downloads_enabled: false, trust_configured: false, dir: '' },
