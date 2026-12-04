@@ -77,7 +77,7 @@ func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetche
 	if !ok {
 		return nil, errPluginNotInstalled(id)
 	}
-	if !strings.HasPrefix(state.Source, "github:") {
+	if !strings.HasPrefix(state.Source, sourceSchemeGitHub) {
 		return []UpdateCandidate{}, nil
 	}
 	ref, err := latestSource(state.Source)

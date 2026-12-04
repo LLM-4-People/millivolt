@@ -21,6 +21,10 @@ const (
 	sourceTimeout        = 30 * time.Second
 	sourceMaxRedirects   = 5
 	sourceMaxReleaseJSON = 256 << 10
+
+	// sourceSchemeGitHub is the one spelling of the GitHub source scheme
+	// prefix every accepted form composes from or recognizes (R7-C18).
+	sourceSchemeGitHub = "github:"
 )
 
 var (
@@ -110,7 +114,7 @@ func (s *GitHubSource) Fetch(ctx context.Context, ref string) (FetchedPlugin, er
 	if err != nil {
 		return FetchedPlugin{}, err
 	}
-	source := "github:" + parsed.owner + "/" + parsed.repo + "@" + tag
+	source := sourceSchemeGitHub + parsed.owner + "/" + parsed.repo + "@" + tag
 	return FetchedPlugin{
 		Raw:             raw,
 		Source:          source,
@@ -148,7 +152,7 @@ func parseGitHubRef(raw string) (ref githubRef, err error) {
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return githubRef{}, fmt.Errorf("invalid plugin source")
 	}
-	if strings.HasPrefix(raw, "github:") {
+	if strings.HasPrefix(raw, sourceSchemeGitHub) {
 		return parseGitHubShort(raw)
 	}
 	parsed, err := url.Parse(raw)
@@ -184,7 +188,7 @@ func parseGitHubShort(raw string) (ref githubRef, err error) {
 			err = NewRefusal(err)
 		}
 	}()
-	rest := strings.TrimPrefix(raw, "github:")
+	rest := strings.TrimPrefix(raw, sourceSchemeGitHub)
 	at := strings.LastIndexByte(rest, '@')
 	if at <= 0 || at == len(rest)-1 {
 		return githubRef{}, fmt.Errorf("plugin source must include owner/repo@tag")
@@ -340,7 +344,7 @@ func latestSource(source string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "github:" + ref.owner + "/" + ref.repo + "@latest", nil
+	return sourceSchemeGitHub + ref.owner + "/" + ref.repo + "@latest", nil
 }
 
 // InstallSource fetches one signed remote archive and installs it through the

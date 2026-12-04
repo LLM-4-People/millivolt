@@ -439,6 +439,9 @@ func TestCoreRefusalVocabularyHasOneOwner(t *testing.T) {
 		// all-failures join line (strings.Join names every restore failure;
 		// a re-spelled firstErr-only wrap beside it reddens the pin, R3-C7).
 		"restore failed": "strings.Join",
+		// The github: source scheme prefix is one fact with one spelling
+		// (R7-C18); a sixth literal reddens this pin.
+		`"github:"`: "sourceSchemeGitHub",
 	})
 }
 
