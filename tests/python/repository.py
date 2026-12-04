@@ -1968,20 +1968,21 @@ class PublishedContracts(unittest.TestCase):
         the supported-platform, local-filesystem, shared-lock, alias and
         drain-straggler limits visible instead of reviving the false claim
         that the lock document has no cross-process fence (L13)."""
-        operations = re.sub(r"\s+", " ", self.read("docs/operations.md"))
-        section = operations.split("### Boot-bound loading and recovery", 1)[1].split("### ", 1)[0]
-        for phrase in (
-            "exclusive, nonblocking kernel claim on `plugin_dir`",
-            "Linux, Darwin, DragonFly, FreeBSD, NetBSD, OpenBSD and illumos",
-            "requires a local filesystem",
-            "single-writer requirement remains an operator convention",
-            "Different plugin directories must therefore use different `plugin_lock_file` paths",
-            "does not resolve symlinked parent aliases",
-            "drain-expiry straggler",
-            "takes no claim and refuses every mutation",
+        # Each phrase is pinned to its own sentence: the platform list spans
+        # two sentences, so it is pinned on the sentence that names illumos.
+        operations = self.read("docs/operations.md")
+        for anchor, phrase in (
+            ("an enabled boot takes an exclusive", "exclusive, nonblocking kernel claim on `plugin_dir`"),
+            ("Linux, Darwin, DragonFly", "illumos use `flock`"),
+            ("The claim requires a local filesystem", "requires a local filesystem"),
+            ("the claim is a no-op", "single-writer requirement remains an operator convention"),
+            ("Different plugin directories must therefore", "different `plugin_lock_file` paths"),
+            ("Absolute-path identity", "does not resolve symlinked parent aliases"),
+            ("A handler that started its mutation before release", "drain-expiry straggler"),
+            ("When `plugins_enabled` is false", "takes no claim and refuses every mutation"),
         ):
-            self.assertIn(phrase, section)
-        self.assertNotIn("lock document has no cross-process fence", section)
+            self.assert_prose(operations, anchor, phrase, "docs/operations.md")
+        self.assertNotIn("lock document has no cross-process fence", operations)
 
     def test_authoring_conformance_excerpt_matches_compiled_demo(self):
         """The authoring excerpt is copied byte-for-byte from a compiled demo
@@ -2002,23 +2003,27 @@ class PublishedContracts(unittest.TestCase):
         """Install prerequisites, the lowercase remote asset grammar, the
         reader/producer archive split and pin's lock-only commit are mechanical
         facts, not optional prose (L7)."""
-        prerequisite = "Both `plugin_dir` and `plugin_lock_file` must be configured"
         for path, heading in (
             ("docs/plugin-authoring.md", "## Install locally"),
             ("docs/plugin-package.md", "## Management surface"),
             ("docs/operations.md", "### Install, update, rollback"),
         ):
-            text = self.read(path)
-            section = re.sub(r"\s+", " ", text.split(heading, 1)[1].split("\n#", 1)[0])
-            self.assertIn(prerequisite, section, path)
+            section = self.read(path).split(heading, 1)[1].split("\n#", 1)[0]
+            self.assert_prose(section, "must be configured before any management",
+                              "Both `plugin_dir` and `plugin_lock_file` must be configured", path)
         authoring = re.sub(r"\s+", " ", self.read("docs/plugin-authoring.md"))
         self.assertIn("`^[a-z0-9][a-z0-9._-]{0,127}\\.mvplugin$`", authoring)
-        package = re.sub(r"\s+", " ", self.read("docs/plugin-package.md"))
-        self.assertIn("The reader accepts `LICENSE` and `README.md` as informational", package)
-        self.assertIn("`WritePackage` emits only `manifest.json` and `module.wasm`", package)
-        architecture = re.sub(r"\s+", " ", self.read("docs/architecture.md"))
-        self.assertIn("Pin commits only the lock document", architecture)
-        self.assertIn("`restart_required: true`", architecture)
+        package = self.read("docs/plugin-package.md")
+        self.assert_prose(package, "The reader accepts",
+                          "`LICENSE` and `README.md` as informational entries, but `WritePackage` emits",
+                          "docs/plugin-package.md")
+        self.assert_prose(package, "The reader accepts", "only `manifest.json` and `module.wasm`",
+                          "docs/plugin-package.md")
+        architecture = self.read("docs/architecture.md")
+        self.assert_prose(architecture, "Pin commits only the lock document", "stages no module files",
+                          "docs/architecture.md")
+        self.assert_prose(architecture, "Pin commits only the lock document", "`restart_required: true`",
+                          "docs/architecture.md")
 
     def assert_prose(self, text, anchor, phrase, label=None, table=False):
         """Assert that one sentence holds both the anchor and the phrase.
@@ -2183,15 +2188,17 @@ class PublishedContracts(unittest.TestCase):
         guest. All three public owners must state the cross-plugin reuse and
         the reserved request credential's exact-host exception (L8)."""
         for path in ("SECURITY.md", "docs/plugin-ecosystem.md", "docs/plugin-authoring.md"):
-            text = re.sub(r"\s+", " ", self.read(path))
-            for phrase in (
-                "credential family is host-wide",
-                "any guest with `http:fetch` can name any `MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>`",
-                "any operator-allowlisted host",
-                "manifest has no per-plugin credential allowlist",
-                "reserved `request` credential remains bound to the tracked request's exact provider host",
+            text = self.read(path)
+            for anchor, phrase in (
+                ("The credential family is host-wide",
+                 "any guest with `http:fetch` can name any `MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID>`"),
+                ("The credential family is host-wide", "attach it to any operator-allowlisted host"),
+                ("The manifest has no per-plugin credential allowlist",
+                 "no per-plugin credential allowlist"),
             ):
-                self.assertIn(phrase, text, path)
+                self.assert_prose(text, anchor, phrase, path)
+            self.assert_prose(text, "The reserved `request` credential remains bound to the tracked request's exact provider host",
+                              "remains bound to the tracked request's exact provider host", path)
 
     def test_plugin_security_and_table_claims_keep_their_scope(self):
         """Rule packs are the control exception, scoped MCP capabilities are
