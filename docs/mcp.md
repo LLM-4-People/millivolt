@@ -519,9 +519,8 @@ its token. Merge the entry into the file's `credentials` array; the raw token
 never enters the file, a log line or the summary.
 
 The credential file stores only a digest, so the boot loader cannot enforce
-this presentation band. A manually provisioned short token can load and match
-at admission, then every MCP request fails with 400 when the request service
-rejects the token.
+this presentation band. A scoped token shorter than the minimum is refused at
+admission on `/mcp`, so a hand-provisioned short entry never authenticates.
 
 The producer strips one trailing LF and an immediately preceding CR. With
 multiple trailing newlines, only one LF is removed and the remaining bytes stay

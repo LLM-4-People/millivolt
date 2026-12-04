@@ -1508,15 +1508,16 @@ class PublishedContracts(unittest.TestCase):
 
     def test_scoped_credential_band_residuals_are_documented(self):
         """The file stores digests, not raw tokens, so boot cannot enforce the
-        presentation band. The guide must name the short-token 400 path and
-        the fail-closed multiple-newline residual beside the band (L9)."""
+        presentation band. The guide must name the short-token admission
+        refusal and the fail-closed multiple-newline residual beside the band
+        (L9, R7-C11)."""
         mcp = re.sub(r"\s+", " ", self.read("docs/mcp.md"))
         section = mcp.split("The token is read from stdin", 1)[1].split("Rotation and revocation", 1)[0]
         for phrase in (
             "operator credential band, 16 to 512 bytes",
             "stores only a digest",
-            "manually provisioned short token",
-            "fails with 400",
+            "refused at admission",
+            "never authenticates",
             "one trailing LF",
             "multiple trailing newlines",
             "cannot authenticate the intended token",
