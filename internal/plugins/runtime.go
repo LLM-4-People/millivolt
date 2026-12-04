@@ -56,8 +56,9 @@ const (
 	// still loads real plugins (M4).
 	pluginLoadLimit = 30 * time.Second
 
-	// maxLogsPerCall bounds one guest call's log lines (ABI v1 MaxLogs) so a
-	// guest cannot flood the process log inside its call window.
+	// maxLogsPerCall bounds one guest call's log lines (ABI v1
+	// max_logs_per_call) so a guest cannot flood the process log inside its
+	// call window.
 	maxLogsPerCall = 64
 	// maxLogBytes bounds one log line (ABI v1 MaxLogBytes).
 	maxLogBytes = 4 << 10
