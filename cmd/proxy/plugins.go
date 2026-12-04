@@ -356,6 +356,7 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 		default:
 			w.Header().Set("Allow", "GET, POST")
 			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "GET or POST")
+			auditLog("plugin_manage", "outcome", "refused", "reason", "GET, POST only (request was "+r.Method+")")
 		}
 	})
 }
@@ -366,9 +367,8 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugins.SourceFetcher) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
-			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "POST")
+		if refusal := rejectUnlessJSON(w, r, http.MethodPost); refusal != "" {
+			auditLog("plugin_install", "outcome", "refused", "reason", refusal)
 			return
 		}
 		if !requirePluginStorage(w, cfg) {
@@ -509,9 +509,8 @@ func scanPluginInbox(cfg *config.Config, trust *plugins.Trust) (inboxInstallRepo
 func handlePluginUninstall(cfg *config.Config) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
-			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "POST")
+		if refusal := rejectUnlessJSON(w, r, http.MethodPost); refusal != "" {
+			auditLog("plugin_uninstall", "outcome", "refused", "reason", refusal)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, pluginActionBodyCap)
@@ -543,9 +542,8 @@ func handlePluginUninstall(cfg *config.Config) http.Handler {
 func handlePluginUpdatesCheck(cfg *config.Config, trust *plugins.Trust, source plugins.SourceFetcher) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", "GET")
-			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "GET")
+		if refusal := rejectUnlessJSON(w, r, http.MethodGet); refusal != "" {
+			auditLog("plugin_updates_check", "outcome", "refused", "reason", refusal)
 			return
 		}
 		if !requirePluginDownloads(w, cfg) {
@@ -577,9 +575,8 @@ func handlePluginUpdatesCheck(cfg *config.Config, trust *plugins.Trust, source p
 func handlePluginUpdate(runtime *plugins.Runtime, cfg *config.Config, trust *plugins.Trust, source plugins.SourceFetcher) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
-			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "POST")
+		if refusal := rejectUnlessJSON(w, r, http.MethodPost); refusal != "" {
+			auditLog("plugin_update", "outcome", "refused", "reason", refusal)
 			return
 		}
 		if !requirePluginDownloads(w, cfg) {
@@ -609,9 +606,8 @@ func handlePluginUpdate(runtime *plugins.Runtime, cfg *config.Config, trust *plu
 func handlePluginRollback(runtime *plugins.Runtime, cfg *config.Config, trust *plugins.Trust) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
-			adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, "POST")
+		if refusal := rejectUnlessJSON(w, r, http.MethodPost); refusal != "" {
+			auditLog("plugin_rollback", "outcome", "refused", "reason", refusal)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, pluginActionBodyCap)

@@ -75,18 +75,41 @@ var (
 	modelCanonMemo config.ModelCanonMemo
 )
 
+// methodRefusal is the one method decision behind rejectUnless and
+// rejectUnlessJSON: it reports whether the request's method is refused and
+// the reason text, which is the audit twin of the answer body, so a refusal
+// and its audit line can never word themselves differently.
+func methodRefusal(r *http.Request, method string) (reason string, refused bool) {
+	if r.Method == method {
+		return "", false
+	}
+	return method + " only (request was " + r.Method + ")", true
+}
+
 // rejectUnless is the RFC 9110 method gate for mux handlers in this
 // file. Mux patterns stay unmethoded so a wrong-method request cannot
-// fall through to the LLM proxy; Allow lists the one supported method. The
-// returned reason is the audit twin of the answer body, so a refusal and its
-// audit line can never word themselves differently.
+// fall through to the LLM proxy; Allow lists the one supported method.
 func rejectUnless(w http.ResponseWriter, r *http.Request, method string) (refusal string) {
-	if r.Method == method {
+	reason, refused := methodRefusal(r, method)
+	if !refused {
 		return ""
 	}
 	w.Header().Set("Allow", method)
 	adminjson.WriteError(w, http.StatusMethodNotAllowed, method+" only")
-	return method + " only (request was " + r.Method + ")"
+	return reason
+}
+
+// rejectUnlessJSON is rejectUnless for the operator surfaces whose error
+// contract is an application/json body (adminjson.WriteErrorJSON): same
+// method decision, same Allow header, same audit twin.
+func rejectUnlessJSON(w http.ResponseWriter, r *http.Request, method string) (refusal string) {
+	reason, refused := methodRefusal(r, method)
+	if !refused {
+		return ""
+	}
+	w.Header().Set("Allow", method)
+	adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, method)
+	return reason
 }
 
 // newHTTPServer builds the proxy's http.Server: the caller-supplied request

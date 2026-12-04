@@ -1206,6 +1206,45 @@ func TestAdminPluginRollbackRefusals(t *testing.T) {
 	}
 }
 
+// TestAdminPluginMethodRefusalsAudited is the R7-C10 regression: every plugin
+// management route answers a wrong-method request with a JSON 405 through the
+// shared method-gate owner, and the refusal writes its audit line like every
+// other refused outcome (docs/routes.md promises it). The status, the Allow
+// header and the JSON content type are asserted unchanged.
+func TestAdminPluginMethodRefusalsAudited(t *testing.T) {
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
+	cfg := pluginHandlerConfig()
+	for _, tc := range []struct {
+		route  string
+		allow  string
+		reason string
+		handle http.Handler
+	}{
+		{"plugin_install", "POST", "POST only (request was DELETE)", handlePluginInstall(cfg, nil, nil)},
+		{"plugin_uninstall", "POST", "POST only (request was DELETE)", handlePluginUninstall(cfg)},
+		{"plugin_updates_check", "GET", "GET only (request was DELETE)", handlePluginUpdatesCheck(cfg, nil, nil)},
+		{"plugin_update", "POST", "POST only (request was DELETE)", handlePluginUpdate(nil, cfg, nil, nil)},
+		{"plugin_rollback", "POST", "POST only (request was DELETE)", handlePluginRollback(nil, cfg, nil)},
+		{"plugin_manage", "GET, POST", "GET, POST only (request was DELETE)", handlePlugins(nil, cfg, nil, nil, nil)},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			tc.handle.ServeHTTP(rec, pluginJSONRequest(http.MethodDelete, "/admin/plugins/x", ""))
+			if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != tc.allow {
+				t.Fatalf("status = %d Allow = %q, want 405 and %q", rec.Code, rec.Header().Get("Allow"), tc.allow)
+			}
+			if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+				t.Fatalf("Content-Type = %q, want application/json", got)
+			}
+			want := fmt.Sprintf(`audit: %s outcome="refused" reason=%q`, tc.route, tc.reason)
+			if !strings.Contains(buf.String(), want) {
+				t.Fatalf("missing audit line %q in:\n%s", want, buf.String())
+			}
+		})
+	}
+}
+
 // TestAdminPluginMutationAuditLines proves every operator plugin mutation
 // emits one audit line through the shared audit owner with action, identity
 // and outcome (R1-27).
