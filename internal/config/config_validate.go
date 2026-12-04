@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -901,6 +903,13 @@ func validatePlugins(c *Config) error {
 		}
 		resolved, err := physpath.ResolveTarget(dir.value)
 		if err != nil {
+			// The kernel resolves at most PATH_MAX-1 bytes of the absolute
+			// spelling, and a relative value is made absolute against the
+			// working directory, so a value inside the byte cap can still be
+			// unresolvable. Name the rule instead of the raw lstat text.
+			if errors.Is(err, syscall.ENAMETOOLONG) {
+				return fmt.Errorf("%s: path is too long to resolve (the absolute path must be under %d bytes)", dir.key, RulePackMaxPathLen)
+			}
 			return fmt.Errorf("%s: %w", dir.key, err)
 		}
 		dirs = append(dirs, pluginDirectory{key: dir.key, value: dir.value, resolved: resolved})

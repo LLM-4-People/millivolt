@@ -228,6 +228,34 @@ func TestPluginPathLengthChecksAreIndependent(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "plugin_lock_file:") || strings.Contains(err.Error(), "plugin_inbox_dir") {
 		t.Fatalf("over-long lock file with a valid inbox: %v", err)
 	}
+
+	// R8-C6: a relative directory value at the cap is inside the byte cap
+	// but unresolvable, because the resolver makes it absolute against the
+	// working directory and the kernel resolves at most PATH_MAX-1 bytes.
+	// The refusal names the key and the real rule, never the raw lstat text.
+	for _, f := range pluginPathFields {
+		if f.key != "plugin_dir" && f.key != "plugin_inbox_dir" {
+			continue
+		}
+		t.Run(f.key+" relative at the cap", func(t *testing.T) {
+			c := Default()
+			f.set(c, longPath(RulePackMaxPathLen))
+			satisfyDeps(c, f.key)
+			err := c.Validate()
+			if err == nil {
+				t.Fatal("a relative directory path at the cap was accepted although it cannot resolve")
+			}
+			if !strings.HasPrefix(err.Error(), f.key+": path is too long to resolve") {
+				t.Fatalf("error must name %s and the resolution rule: %v", f.key, err)
+			}
+			if want := fmt.Sprintf("under %d bytes", RulePackMaxPathLen); !strings.Contains(err.Error(), want) {
+				t.Fatalf("error must state the absolute-path rule %q: %v", want, err)
+			}
+			if strings.Contains(err.Error(), "file name too long") {
+				t.Fatalf("error leaks the raw resolver text: %v", err)
+			}
+		})
+	}
 }
 
 // TestPluginHTTPAllowHostsValidation drives the fetch-boundary shape rules at
