@@ -21,6 +21,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
@@ -1070,6 +1071,19 @@ func TestRuntimeLogRejectsControlChars(t *testing.T) {
 	cleanOffset := controls * 16
 	chunks = append(chunks, dataChunk{Offset: cleanOffset, Bytes: clean})
 	calls = append(calls, callImport(0, cleanOffset, len(clean)))
+	// R7-C5: Unicode format controls (category Cf: bidi overrides, zero-width
+	// characters) are multi-byte and carry no C0 or DEL byte, so the byte
+	// set above cannot see them. The same whole-line refusal covers them.
+	formatLines := [][]byte{
+		[]byte("x\u202E\u202Cy"),
+		[]byte("z\u200Bw"),
+	}
+	formatOffset := cleanOffset + len(clean)
+	for _, line := range formatLines {
+		chunks = append(chunks, dataChunk{Offset: formatOffset, Bytes: line})
+		calls = append(calls, callImport(0, formatOffset, len(line)))
+		formatOffset += 16
+	}
 
 	dir := t.TempDir()
 	code := fixtureModuleWith([]string{"mv_log"}, handleBody(calls...), chunks)
@@ -1079,8 +1093,9 @@ func TestRuntimeLogRejectsControlChars(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.PublishRecord(context.Background(), recordForTest())
-	if denials := r.Denials(); denials != uint64(controls) {
-		t.Fatalf("Denials() = %d, want every one of the %d control bytes refused", denials, controls)
+	if denials := r.Denials(); denials != uint64(controls+len(formatLines)) {
+		t.Fatalf("Denials() = %d, want every one of the %d control bytes and %d format-control lines refused",
+			denials, controls, len(formatLines))
 	}
 	if failures := r.Failures(); failures != 0 {
 		t.Fatalf("Failures() = %d, want 0 (denials are not call failures)", failures)
@@ -1095,6 +1110,11 @@ func TestRuntimeLogRejectsControlChars(t *testing.T) {
 		}
 		if strings.Contains(out, "x"+string(rune(b))+"y") {
 			t.Fatalf("the refused line carrying %#x was logged: %q", b, out)
+		}
+	}
+	for _, line := range formatLines {
+		if strings.Contains(out, string(line)) || strings.ContainsFunc(out, func(r rune) bool { return unicode.Is(unicode.Cf, r) }) {
+			t.Fatalf("a format-control line reached the log: %q in %q", line, out)
 		}
 	}
 	if !strings.Contains(out, "plugin logger: clean line") {

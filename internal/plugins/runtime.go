@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
@@ -114,6 +115,14 @@ const hostDenied = ^uint32(0)
 // terminal an operator tails (F2). The raw-line contract refuses them whole;
 // error text escapes them to visible spellings.
 const guestControlBytes = errtext.ControlBytes
+
+// guestFormatControls reports the Unicode format controls (category Cf:
+// bidi overrides, zero-width characters) that the byte-oriented
+// guestControlBytes set cannot see. A guest text channel refuses them
+// whole for the same reason it refuses C0 and DEL (F2, R7-C5).
+func guestFormatControls(raw []byte) bool {
+	return strings.ContainsFunc(string(raw), func(r rune) bool { return unicode.Is(unicode.Cf, r) })
+}
 
 // guestErrorText neutralizes one guest-derived error before it reaches the
 // process log or a returned boot error, through the one shared escape leaf
@@ -1035,7 +1044,7 @@ func registerHostFunctions(ctx context.Context, rt wazero.Runtime, owner *Runtim
 			return state.deny()
 		}
 		raw, ok := mod.Memory().Read(ptr, length)
-		if !ok || !utf8.Valid(raw) || bytes.ContainsAny(raw, guestControlBytes) {
+		if !ok || !utf8.Valid(raw) || bytes.ContainsAny(raw, guestControlBytes) || guestFormatControls(raw) {
 			return state.deny()
 		}
 		state.logs++
