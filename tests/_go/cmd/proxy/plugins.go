@@ -1216,7 +1216,20 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	cfg, trust, key := trustedPluginUpdateFixture(t)
 	source := pluginFakeSource{fetched: pluginFetchedFixture(t, "fixture", "0.2.0", key)}
 
+	// R7-C9: the check fetches remotely on the operator's behalf, so both of
+	// its outcomes write an audit line like every other mutating arm.
 	rec := httptest.NewRecorder()
+	handlePluginUpdatesCheck(cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins/updates/check?id=fixture", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("updates check: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	handlePluginUpdatesCheck(cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodGet, "/admin/plugins/updates/check?id=missing", ""))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("refused updates check: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
 	handlePluginUpdate(nil, cfg, trust, source).ServeHTTP(rec, pluginJSONRequest(http.MethodPost, "/admin/plugins/update", `{"id":"fixture","source":"github:owner/repo@latest"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
@@ -1250,6 +1263,8 @@ func TestAdminPluginMutationAuditLines(t *testing.T) {
 	logged := buf.String()
 	for _, want := range []string{
 		`audit: plugin_install id="fixture"`,
+		`audit: plugin_updates_check id="fixture" outcome="ok" candidates="1"`,
+		`audit: plugin_updates_check id="missing" outcome="refused"`,
 		`audit: plugin_update id="fixture" from="0.1.0" to="0.2.0" outcome="ok"`,
 		`audit: plugin_rollback id="fixture" version="0.1.0" outcome="ok"`,
 		`audit: plugin_pin outcome="ok"`,

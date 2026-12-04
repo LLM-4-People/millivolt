@@ -562,9 +562,11 @@ func handlePluginUpdatesCheck(cfg *config.Config, trust *plugins.Trust, source p
 		}
 		candidates, err := plugins.CheckUpdates(r.Context(), id, cfg.PluginLockFile, trust, source)
 		if err != nil {
+			auditLog("plugin_updates_check", "id", id, "outcome", "refused", "reason", err.Error())
 			adminjson.WriteErrorJSON(w, pluginMutationStatus(err), err.Error())
 			return
 		}
+		auditLog("plugin_updates_check", "id", id, "outcome", "ok", "candidates", len(candidates))
 		writePluginsJSON(w, struct {
 			Candidates []plugins.UpdateCandidate `json:"candidates"`
 		}{Candidates: candidates})
