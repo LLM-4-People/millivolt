@@ -55,8 +55,12 @@ FIGURE_SCOPE = (
 )
 _FIGURE_UNITS = (r"(?:MiB|KiB|GiB|bytes?|entries|modules?|fields?|guests?|capabilities|tools?"
                  r"|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms)")
-FIGURE_DIGIT = re.compile(rf"(?<![\w.`/\-#])\d[\d,_]*\s*{_FIGURE_UNITS}\b(?![\w/])")
-FIGURE_WORD = re.compile(rf"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen)"
+FIGURE_DIGIT = re.compile(rf"(?<![\w.`/\-#])(\d[\d,_]*)\s*{_FIGURE_UNITS}\b(?![\w/])")
+# The number words the census reads as figures, in counting order: the
+# regex alternative and the mutation gate's "next word" share this one table.
+_NUMBER_WORDS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                 "eleven", "twelve", "sixteen")
+FIGURE_WORD = re.compile(rf"\b({'|'.join(_NUMBER_WORDS)})"
                          rf"\s+(?:[\w-]+\s+){{0,3}}{_FIGURE_UNITS}\b")
 # (path, figure regex, kind, owner). kind "pinned" names the Go test that pins
 # the figure; kind "not-a-fact" gives the reason the number is not a server
@@ -1363,6 +1367,150 @@ class PublishedContracts(unittest.TestCase):
         for path, rows in registered.items():
             errors.extend(f"stale registry entry {path} {figure!r}" for _, _, _, figure in rows)
         self.assertEqual(errors, [])
+
+    @staticmethod
+    def _figure_mutated(document, section_start, figure):
+        """Return the document with the first match of the compiled row
+        figure changed to a different value: a digit run plus one, or the
+        next word in the number-word table. The row is located in the
+        whitespace-collapsed section (a figure may wrap across lines) and
+        the change is spliced into the original text, so nothing but the
+        number differs. None when the row matches nothing in the section or
+        holds no number the gate knows how to change."""
+        collapsed = re.sub(r"\s+", " ", document[section_start:])
+        match = figure.search(collapsed)
+        if not match:
+            return None
+        number = FIGURE_DIGIT.search(collapsed, match.start(), match.end())
+        if number:
+            changed = str(int(number.group(1).replace("_", "").replace(",", "")) + 1)
+        else:
+            number = FIGURE_WORD.search(collapsed, match.start(), match.end())
+            if not number or number.group(1) == _NUMBER_WORDS[-1]:
+                return None
+            changed = _NUMBER_WORDS[_NUMBER_WORDS.index(number.group(1)) + 1]
+        start = PublishedContracts._collapsed_offset(document, section_start, number.start(1))
+        end = PublishedContracts._collapsed_offset(document, start, number.end(1) - number.start(1))
+        return document[:start] + changed + document[end:]
+
+    @staticmethod
+    def _collapsed_offset(document, start, collapsed):
+        """Return the offset in the document that is `collapsed` characters
+        of the whitespace-collapsed text after `start`; a run of whitespace
+        is one collapsed character."""
+        seen = 0
+        position = start
+        while seen < collapsed:
+            if document[position].isspace():
+                if position == start or not document[position - 1].isspace():
+                    seen += 1
+                position += 1
+            else:
+                seen += 1
+                position += 1
+        return position
+
+    def test_figure_mutation_changes_only_the_number_or_refuses(self):
+        """The mutation gate fails closed (R10-C1): a row whose figure the
+        gate cannot find or change is reported as "cannot mutate", never as
+        a pass. The mutation itself changes the number and nothing else, so
+        a red result is owed to the figure and not to a reflowed section."""
+        document = "Intro.\n\nThe inbox refuses more than 16 entries of\nany kind here.\n"
+        self.assertEqual(self._figure_mutated(document, 0, re.compile(r"than 16 entries")),
+                         "Intro.\n\nThe inbox refuses more than 17 entries of\nany kind here.\n")
+        self.assertEqual(self._figure_mutated("has six capabilities.", 0, re.compile(r"six capabilities")),
+                         "has seven capabilities.")
+        for row in (r"the 99 MiB archive cap plus", r"sixteen entries", r"the 32 MiB"):
+            with self.subTest(row=row):
+                self.assertIsNone(self._figure_mutated(document, 0, re.compile(row)))
+        # The section window bounds the search: the same row spelled before
+        # the scoped heading is not the row's target (docs/mcp.md states its
+        # band in the preamble and again inside the scoped section).
+        scoped = "It holds 16 entries up front.\n\n## Scope\nIt holds 16 entries here.\n"
+        window = scoped.index("## Scope")
+        self.assertEqual(self._figure_mutated(scoped, window, re.compile(r"It holds 16 entries")),
+                         "It holds 16 entries up front.\n\n## Scope\nIt holds 17 entries here.\n")
+
+    @unittest.skipUnless(os.environ.get("MILLIVOLT_FIGURE_MUTATION") == "1",
+                         "set MILLIVOLT_FIGURE_MUTATION=1 to run the figure mutation gate")
+    def test_plugin_document_pins_are_load_bearing(self):
+        """A pinned census row is accepted only when its named test reads the
+        figure. The census cannot tell a row that names a test which never
+        opens the document (R10-C1), so this gate changes the figure in a
+        scratch copy of the tree and requires the named test to fail. A row
+        the gate cannot find or change is an error, never a pass."""
+        env = check.git_environment()
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=check.ROOT, env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(head.returncode, 0, head.stderr)
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=check.ROOT, env=env,
+                               capture_output=True, text=True)
+        self.assertEqual(dirty.returncode, 0, dirty.stderr)
+        self.assertEqual(dirty.stdout, "", "the figure mutation gate needs a clean tree")
+        started = time.monotonic()
+        results = []
+        scratch = Path(tempfile.mkdtemp(prefix="millivolt-figure-gate-"))
+        try:
+            cloned = subprocess.run(["git", "clone", "--quiet", "--no-hardlinks", str(check.ROOT), "tree"],
+                                    cwd=scratch, env=env, capture_output=True, text=True)
+            self.assertEqual(cloned.returncode, 0, cloned.stderr)
+            tree = scratch / "tree"
+            cloned_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, env=env,
+                                         capture_output=True, text=True)
+            self.assertEqual(cloned_head.stdout.strip(), head.stdout.strip())
+            self._mutation_sweep(tree, FIGURE_REGISTRY, results, env)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        print(f"\nfigure mutation gate: {len(results)} pinned rows in {time.monotonic() - started:.1f}s")
+        for line in results:
+            print("  " + line)
+        self.assertEqual([line for line in results if not line.startswith("RED")], [],
+                         "pinned rows that are not proven load bearing (RED): the named test "
+                         "does not read the figure (GREEN), or the gate could not run (ERROR, cannot mutate)")
+
+    def _mutation_sweep(self, tree, registry, results, env):
+        """Run the gate over one registry in one scratch tree, appending one
+        result line per pinned row."""
+        for path, figure, kind, owner in registry:
+            if kind != "pinned":
+                continue
+            scope = dict(FIGURE_SCOPE)[path]
+            document = (tree / path).read_text(encoding="utf-8")
+            start = 0 if scope is None else document.index(scope)
+            mutated = self._figure_mutated(document, start, re.compile(figure))
+            if mutated is None:
+                results.append(f"cannot mutate {path} {figure!r}")
+                continue
+            (tree / path).write_text(mutated, encoding="utf-8")
+            results.append(self._mutation_run(tree, path, figure, owner, env))
+            subprocess.run(["git", "checkout", "--", path], cwd=tree, env=env, capture_output=True, check=True)
+
+    @staticmethod
+    def _mutation_run(tree, path, figure, owner, env):
+        """Run the named test in the scratch tree; non-zero is the proof that
+        the test reads the figure."""
+        # The package is the one that declares the named test under tests/_go.
+        declaring = None
+        for source in sorted((tree / "tests/_go").rglob("*.go")):
+            if re.search(rf"(?m)^func {re.escape(owner)}\(", source.read_text(encoding="utf-8")):
+                declaring = source.parent.relative_to(tree / "tests/_go").as_posix()
+                break
+        if declaring is None:
+            return f"cannot mutate {path} {figure!r}: no package declares {owner}"
+        package = "./" + declaring + "/"
+        command = ["python3", "-B", "-m", "tests.go", "test", "-mod=readonly", "-count=1",
+                   "-run", "^" + owner + "$", package]
+        # Each invocation re-proves package parity, so one row costs about
+        # two to three seconds; the gate runs once in core.
+        run = subprocess.run(command, cwd=tree, env=env, capture_output=True, text=True)
+        # Only the named test's own failure line is a proof. A non-zero exit
+        # without it is a runner error (a broken build, a selection that
+        # matched nothing) and must not pass for a reading test.
+        if re.search(rf"(?m)^--- FAIL: {re.escape(owner)} ", run.stdout):
+            return f"RED {path} {figure!r} -> {owner}"
+        if run.returncode:
+            return f"ERROR {path} {figure!r} -> {owner}: {run.stdout.strip().splitlines()[-1:]}"
+        return f"GREEN {path} {figure!r} -> {owner}"
 
     def test_image_tags_name_the_cut_revision(self):
         workflow = self.read(".github/workflows/check.yml")

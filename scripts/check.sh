@@ -33,6 +33,10 @@ case "$mode" in
     }
     python_suites() {
       python3 -B -O -m tests.python.repository
+      # The figure mutation gate (R10-C1): every pinned census row's named
+      # test must fail when its figure changes. One scratch clone per run,
+      # about one minute; opt-in outside core because of that cost.
+      MILLIVOLT_FIGURE_MUTATION=1 python3 -B -O -m tests.python.repository PublishedContracts.test_plugin_document_pins_are_load_bearing
       python3 -B -m tests.repository_check
       python3 -B -O -m tests.python.site
       python3 -B -O -m tests.python.mcp_docs
