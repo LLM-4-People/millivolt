@@ -23,6 +23,18 @@ from .workflows_docs import DOCS_SURFACE_CLASSIFICATION, DOCS_VALIDATION_COMMAND
 MEASURED_UNIT = re.compile(
     r"\b\d[\d,.]*\s*(?:ns|us|µs|ms|s|B/op|allocs(?:/op)?|MB|MiB|KiB|GB|GiB)\b")
 
+# Each document's own sentence that states the inbox rule: above the entry cap
+# the whole inbox is refused and nothing is staged: (anchor, phrase, the claim
+# sits in a table row). The anchor names the sentence and the phrase must sit
+# inside it, so "refused" in some other sentence about the inbox cannot satisfy
+# the pin. A document that spells the rule a new way adds its spelling here.
+INBOX_REFUSAL_SENTENCES = {
+    "docs/plugin-package.md": ("The inbox action", "refuses the whole directory, and stages nothing", False),
+    "docs/routes.md": ("install_inbox", "refused whole, with nothing staged", True),
+    "docs/dashboard.md": ("inbox entry cap", "above which the whole inbox is refused", False),
+    "skills/millivolt-plugin/references/operator-flow.md": ("install_inbox", "refused whole, with nothing staged", True),
+}
+
 
 def measured_offenders(paths) -> list[str]:
     """Files that print a number beside a benchmark name.
@@ -1549,24 +1561,36 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("Pin commits only the lock document", architecture)
         self.assertIn("`restart_required: true`", architecture)
 
+    def assert_prose(self, text, anchor, phrase, label=None, table=False):
+        """Assert that one sentence holds both the anchor and the phrase.
+        A pin that searches the whole document is satisfied by a near copy
+        anywhere (R9-C3): the unrelated "is not reflected in the carrier"
+        satisfied a pin on "reflect", and a table row that summarises a claim
+        satisfied the pin on its prose. So table rows are removed unless the
+        claim itself is stated in one (table=True), and a table row is one
+        sentence. The sentence is found in whitespace-collapsed text, so a
+        wrapped sentence reads as one."""
+        # A prose unit is a block of lines that are not table rows: a
+        # paragraph or one wrapped list item, indented or not.
+        units = r"^\|.*$" if table else r"^(?![ ]*\|)[ ]*\S.*(?:\n(?![ ]*\|)[ ]*\S.*)*"
+        spans = [m.group(0) for m in re.finditer(units, text, flags=re.MULTILINE) if m.group(0).strip()]
+        sentences = [sentence for span in spans for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z`\"(\[])", re.sub(r"\s+", " ", span))]
+        matched = [sentence for sentence in sentences if anchor in sentence]
+        self.assertTrue(matched, f"{label or ''}: anchor sentence not found: {anchor!r}")
+        self.assertTrue(any(phrase in sentence for sentence in matched),
+                        f"{label or ''}: the sentence anchored on {anchor!r} does not state {phrase!r}")
+
     def test_inbox_entry_cap_is_stated_as_a_whole_directory_refusal(self):
         """The server reads maxInboxEntries+1 names and refuses the whole
         scan when the inbox holds more entries than the cap, before anything
         is staged (TestAdminPluginInboxScanBounding). The documents must state
-        that rule and never describe a truncated scan (R7-C3). The refusal
-        must sit within one sentence of the inbox it describes: each of these
-        documents also uses "refused" for unrelated reasons, and the dashboard
-        names the cap without refusing anything in the same breath, so a bare
-        "refused" or "inbox entry cap" anywhere in the document proves
-        nothing (R8-C8)."""
-        for path in (
-            "docs/plugin-package.md",
-            "docs/routes.md",
-            "docs/dashboard.md",
-            "skills/millivolt-plugin/references/operator-flow.md",
-        ):
-            text = re.sub(r"\s+", " ", self.read(path))
-            self.assertRegex(text, r"inbox[^.]{0,200}\brefus(?:ed|es)\b", path)
+        that rule and never describe a truncated scan (R7-C3). Each document is
+        pinned on its own sentence, not on the proximity of "inbox" to
+        "refused": each also uses "refused" for unrelated reasons (R8-C8,
+        R9-C3)."""
+        for path, (anchor, phrase, table) in INBOX_REFUSAL_SENTENCES.items():
+            text = self.read(path)
+            self.assert_prose(text, anchor, phrase, path, table=table)
             for stale in ("16-package cap", "scans at most 16", "at most 16 entries", "Inbox entries scanned"):
                 self.assertNotIn(stale, text, f"{path}: {stale}")
 
@@ -1630,7 +1654,14 @@ class PublishedContracts(unittest.TestCase):
                      "docs/plugin-system.md", "sdk/abi/v1/contract.md"):
             text = re.sub(r"\s+", " ", self.read(path))
             self.assertIn("host-side attachment", text, path)
-            self.assertIn("reflect", text, path)
+            # The claim is that an allowlisted destination can echo the
+            # attached header back to the guest. The word "reflect" alone is
+            # satisfied by the unrelated "is not reflected in the carrier".
+            # The five documents open that sentence with the same stem.
+            self.assert_prose(
+                self.read(path), "host-side attachment guarantee",
+                "can reflect the forwarded header in its response body", path,
+            )
             self.assertNotRegex(
                 text,
                 r"(?i)\b(?:credential values?|the (?:secret )?value)\s+never\s+enter(?:s)?\s+guest memory\b",
@@ -1646,9 +1677,25 @@ class PublishedContracts(unittest.TestCase):
         runtime = re.sub(r"\s+", " ", self.read("internal/plugins/runtime.go"))
         for phrase in ("does not decoder-cap Max", "absent Max", "no aggregate"):
             self.assertIn(phrase, runtime)
-        mcp = re.sub(r"\s+", " ", self.read("docs/mcp.md"))
-        self.assertIn("`conversation_id` labels", mcp)
-        self.assertIn("not `client_ip`", mcp)
+        # The claim sits in the prose that explains the exception. The two
+        # phrases alone were also satisfied by the read:metrics table row.
+        self.assert_prose(self.read("docs/mcp.md"), "dim=conversation` stays metrics-class",
+                          "returning `conversation_id` labels, not `client_ip`", "docs/mcp.md")
+
+    def test_assert_prose_needs_anchor_and_phrase_in_one_sentence(self):
+        """The anchored pin must fail when the anchor and the phrase sit in
+        different sentences, which is the near-copy shape it exists to
+        refuse."""
+        table_copy = "| `read:metrics` | returns `conversation_id` labels, not `client_ip`. |\n`dim=conversation` stays metrics-class. It returns rows."
+        with self.assertRaises(AssertionError):
+            self.assert_prose(table_copy, "dim=conversation` stays metrics-class",
+                              "`conversation_id` labels, not `client_ip`")
+        split = "The labels are returned as `conversation_id` labels. `dim=conversation` stays metrics-class, not `client_ip`."
+        with self.assertRaises(AssertionError):
+            self.assert_prose(split, "dim=conversation` stays metrics-class", "`conversation_id` labels")
+        # A reworded sentence that keeps both the anchor and the phrase stays green.
+        self.assert_prose(split.replace("stays metrics-class, not", "stays metrics-class while it returns rows, not"),
+                          "dim=conversation` stays metrics-class", "not `client_ip`")
 
     @staticmethod
     def _prose_without_comment_markers(text):
