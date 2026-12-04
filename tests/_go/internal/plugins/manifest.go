@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/LLM-4-People/millivolt"
+	"github.com/LLM-4-People/millivolt/internal/config"
 )
 
 // fixtureMinMillivolt is the one floor literal for the plugins test package;
@@ -409,6 +410,12 @@ func TestPluginPackageBoundsTableMatchesOwners(t *testing.T) {
 			t.Errorf("bounds row %q = %q, its Go owner states %q", tc.item, got, tc.want)
 		}
 	}
+	// The rule pack cap is a config owner. The sentence wraps, so it is read
+	// whitespace-collapsed.
+	want := fmt.Sprintf("the same %d KiB cap the boot merge enforces", config.RulePackMaxBytes>>10)
+	if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, want) {
+		t.Errorf("docs/plugin-package.md does not state %q", want)
+	}
 	if got := previousArchiveName("id"); got != "id.mvplugin"+previousArchiveSuffix {
 		t.Errorf("the previous archive is one fixed name, got %q", got)
 	}
@@ -420,28 +427,33 @@ func TestPluginPackageBoundsTableMatchesOwners(t *testing.T) {
 // never imports, so the value is named here once.
 const wasmPageSize = 64 << 10
 
-// TestPluginContainersGuideMemoryFiguresMatchOwner pins the two guest memory
-// figures in docs/containers.md to the constant that enforces them
-// (maxMemoryPages, applied per guest as the linear memory limit): the
-// per-guest cap and the sum over the module count. The archive and ingress
-// figures of the same paragraph are pinned in cmd/proxy, the package that
-// owns pluginUploadBodyCap.
-func TestPluginContainersGuideMemoryFiguresMatchOwner(t *testing.T) {
-	raw, err := os.ReadFile("../../docs/containers.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(raw)
+// TestPluginContainersAndGuidesMemoryFiguresMatchOwner pins the per-guest
+// linear memory figure in every document that states it to the constant that
+// enforces it (maxMemoryPages, applied per guest as the linear memory limit),
+// and the sum over the module count in docs/containers.md. The documents wrap,
+// so each is read whitespace-collapsed. The archive and ingress figures of the
+// same paragraph are pinned in cmd/proxy, the package that owns
+// pluginUploadBodyCap.
+func TestPluginContainersAndGuidesMemoryFiguresMatchOwner(t *testing.T) {
 	guestMiB := maxMemoryPages * wasmPageSize >> 20
-	for _, want := range []string{
-		fmt.Sprintf("linear memory is capped at %d MiB", guestMiB),
-		// The sentence wraps between the guest count and the sum, so each
-		// half is pinned on its own line.
-		fmt.Sprintf("so %d guests add up to", MaxPluginFiles),
-		fmt.Sprintf("%d MiB on top of the documented steady state", MaxPluginFiles*guestMiB),
+	for _, tc := range []struct{ path, want string }{
+		{"docs/containers.md", fmt.Sprintf("linear memory is capped at %d MiB", guestMiB)},
+		{"docs/plugin-ecosystem.md", fmt.Sprintf("Memory is capped at %d MiB per guest", guestMiB)},
+		{"docs/plugin-system.md", fmt.Sprintf("(%d MiB of linear memory per guest)", guestMiB)},
+		{"SECURITY.md", fmt.Sprintf("Linear memory is capped at %d MiB per guest", guestMiB)},
+		{"docs/architecture.md", fmt.Sprintf("a hard %d MiB linear-memory ceiling", guestMiB)},
+		// The sum sentence wraps between the guest count and the sum; the
+		// collapsed read joins the two halves.
+		{"docs/containers.md", fmt.Sprintf("so %d guests add up to %d MiB on top of the documented steady state", MaxPluginFiles, MaxPluginFiles*guestMiB)},
 	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("docs/containers.md does not state %q", want)
-		}
+		t.Run(tc.path+" "+tc.want, func(t *testing.T) {
+			raw, err := os.ReadFile("../../" + tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, tc.want) {
+				t.Errorf("%s does not state %q", tc.path, tc.want)
+			}
+		})
 	}
 }

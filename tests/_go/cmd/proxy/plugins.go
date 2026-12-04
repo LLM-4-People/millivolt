@@ -1860,9 +1860,13 @@ func TestAdminPluginContainersGuideMatchesOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(raw)
+	text := strings.Join(strings.Fields(string(raw)), " ")
 	for _, want := range []string{
 		fmt.Sprintf("capped at %d MiB", plugins.MaxPackageArchiveBytes>>20),
+		// The sentence wraps between the two figures; the collapsed read
+		// joins them, and each figure is pinned on its own.
+		fmt.Sprintf("the %d MiB archive cap plus", plugins.MaxPackageArchiveBytes>>20),
+		fmt.Sprintf("named %d MiB multipart overhead", pluginMultipartOverhead>>20),
 		fmt.Sprintf("at most %d active modules", plugins.MaxPluginFiles),
 		fmt.Sprintf("%d x %d MiB", plugins.MaxPluginFiles, plugins.MaxPackageArchiveBytes>>20),
 		fmt.Sprintf("at least %d MiB request", pluginUploadBodyCap>>20),

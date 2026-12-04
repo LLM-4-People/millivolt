@@ -163,3 +163,18 @@ func TestCredentialVocabularyMatchesTheMCPOwner(t *testing.T) {
 		}
 	}
 }
+
+// TestCredentialsGuideEntryCapFigureMatchesOwner pins the credentials file
+// entry cap stated in SECURITY.md to CredentialsMaxEntries, the constant that
+// enforces it. The sentence wraps between the figure and its unit, so the
+// document is read whitespace-collapsed.
+func TestCredentialsGuideEntryCapFigureMatchesOwner(t *testing.T) {
+	raw, err := os.ReadFile("../../SECURITY.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("holds at most %d entries", CredentialsMaxEntries)
+	if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, want) {
+		t.Errorf("SECURITY.md does not state %q", want)
+	}
+}

@@ -606,6 +606,34 @@ func TestPluginSchemaMetadata(t *testing.T) {
 	}
 }
 
+// TestPluginSchemaFieldCountGuidesMatchOwner pins the spelled-out count of
+// plugin configuration fields in the two documents that state it to the
+// number of plugins-category fields in Schema(). The documents spell the
+// number in words, so the words are this test's own table.
+func TestPluginSchemaFieldCountGuidesMatchOwner(t *testing.T) {
+	count := 0
+	for _, field := range Schema() {
+		if field.Category == "plugins" {
+			count++
+		}
+	}
+	words := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+		"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen"}
+	if count >= len(words) {
+		t.Fatalf("plugins category holds %d fields; extend the number words table", count)
+	}
+	for _, path := range []string{"docs/plugin-ecosystem.md", "docs/dashboard.md"} {
+		text := strings.Join(strings.Fields(repositoryText(t, path)), " ")
+		want := fmt.Sprintf("holds the %s boot-bound configuration fields", words[count])
+		if path == "docs/dashboard.md" {
+			want = fmt.Sprintf("holds the %s configuration fields", words[count])
+		}
+		if !strings.Contains(text, want) {
+			t.Errorf("%s does not state %q (%d plugins fields in Schema())", path, want, count)
+		}
+	}
+}
+
 // TestPluginsCategoryHelpDerivedFromSchema pins the M1 summary derivation:
 // the category's reload sentence classifies every plugins key exactly as the
 // per-field HotReload flag does, never a hand-picked subset. While every
