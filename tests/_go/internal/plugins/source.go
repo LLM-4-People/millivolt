@@ -255,8 +255,11 @@ func TestGitHubSourceTransportFailureIsStatic(t *testing.T) {
 			name: "tls", transport: tlsFailure,
 			wantText: "plugin source certificate is not trusted", wantReqURL: true,
 		},
-		// The three x509 types isTLSFailure names, bare: each prints only its
-		// own fixed local text, so no stronger row exists for them.
+		// The three x509 types isTLSFailure names. UnknownAuthorityError prints
+		// fixed local text; HostnameError prints its Host and
+		// CertificateInvalidError prints its Detail, so those two rows carry
+		// the remote marker where their Error() prints it. They are the
+		// strongest rows that exist for these types; keep the markers.
 		{
 			name: "tls_unknown_authority", transport: x509.UnknownAuthorityError{},
 			wantText: "plugin source certificate is not trusted", wantReqURL: true,
