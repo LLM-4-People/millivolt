@@ -1245,6 +1245,129 @@ func TestAdminPluginMethodRefusalsAudited(t *testing.T) {
 	}
 }
 
+// TestAdminPluginRefusalAuditLines is the R8-C2 regression: every
+// transport-level plugin refusal (a malformed request shape or an unmet
+// precondition) writes exactly one audit line naming its route with the same
+// static reason the JSON body carries, so docs/routes.md's "every outcome"
+// promise holds for the request-shape arms too. Each row drives one handler
+// call under its own log capture.
+func TestAdminPluginRefusalAuditLines(t *testing.T) {
+	overCap := strings.Repeat("a", pluginActionBodyCap+1)
+	storage := pluginHandlerConfig()
+	storage.PluginDir, storage.PluginLockFile = t.TempDir(), filepath.Join(t.TempDir(), "locks.json")
+	plain := pluginHandlerConfig()
+	// storage has a configured trust and downloads enabled, so the rows that
+	// reach a later arm (the check's id arm, the download guards' far side)
+	// are answered by that arm and not by the guard before it. noDownloads
+	// shares the trust and leaves downloads off for the three guard rows.
+	storage.PluginDownloadsEnabled = true
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage.PluginTrustFile = writePluginTrust(t, key.Public().(ed25519.PublicKey))
+	trusted, err := plugins.LoadTrust(storage.PluginTrustFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noDownloads := *storage
+	noDownloads.PluginDownloadsEnabled = false
+	for _, tc := range []struct {
+		name    string
+		route   string
+		status  int
+		method  string
+		target  string
+		body    string
+		message string
+		cfg     *config.Config
+		trust   *plugins.Trust
+		handle  func(cfg *config.Config, trust *plugins.Trust) http.Handler
+	}{
+		// POST /admin/plugins (manage).
+		{"manage invalid json", "plugin_manage", http.StatusBadRequest, http.MethodPost, "/admin/plugins", "{", "invalid plugin request", plain, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePlugins(nil, cfg, nil, nil, nil) }},
+		{"manage over cap body", "plugin_manage", http.StatusBadRequest, http.MethodPost, "/admin/plugins", overCap, "invalid plugin request", plain, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePlugins(nil, cfg, nil, nil, nil) }},
+		{"manage unknown action", "plugin_manage", http.StatusBadRequest, http.MethodPost, "/admin/plugins", `{"action":"purge"}`, "action must be verify or pin", plain, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePlugins(nil, cfg, nil, nil, nil) }},
+		{"manage unknown field", "plugin_manage", http.StatusBadRequest, http.MethodPost, "/admin/plugins", `{"action":"verify","extra":1}`, "invalid plugin request", plain, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePlugins(nil, cfg, nil, nil, nil) }},
+		{"manage pin without lock file", "plugin_manage", http.StatusBadRequest, http.MethodPost, "/admin/plugins", `{"action":"pin"}`, "plugin_lock_file is not configured", plain, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePlugins(nil, cfg, nil, nil, nil) }},
+		// POST /admin/plugins/install.
+		{"install invalid json", "plugin_install", http.StatusBadRequest, http.MethodPost, "/admin/plugins/install", "{", "invalid plugin request", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginInstall(cfg, nil, nil) }},
+		{"install empty body", "plugin_install", http.StatusBadRequest, http.MethodPost, "/admin/plugins/install", "", "invalid plugin request", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginInstall(cfg, nil, nil) }},
+		{"install over cap body", "plugin_install", http.StatusBadRequest, http.MethodPost, "/admin/plugins/install", overCap, "invalid plugin request", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginInstall(cfg, nil, nil) }},
+		{"install unknown action", "plugin_install", http.StatusBadRequest, http.MethodPost, "/admin/plugins/install", `{"action":"purge"}`, "unknown plugin action", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginInstall(cfg, nil, nil) }},
+		{"install source and action together", "plugin_install", http.StatusBadRequest, http.MethodPost, "/admin/plugins/install", `{"action":"install_inbox","source":"github:o/r@1.0.0"}`, "source and action are mutually exclusive", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginInstall(cfg, nil, nil) }},
+		{"install empty source", "plugin_install", http.StatusBadRequest, http.MethodPost, "/admin/plugins/install", `{"source":""}`, "source is required", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginInstall(cfg, nil, nil) }},
+		{"install storage unconfigured", "plugin_install", http.StatusBadRequest, http.MethodPost, "/admin/plugins/install", `{"source":"github:o/r@1.0.0"}`, pluginStorageUnconfiguredMsg, plain, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginInstall(cfg, nil, nil) }},
+		{"install downloads disabled", "plugin_install", http.StatusForbidden, http.MethodPost, "/admin/plugins/install", `{"source":"github:o/r@1.0.0"}`, pluginDownloadsDisabledMsg, &noDownloads, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginInstall(cfg, nil, nil) }},
+		// POST /admin/plugins/uninstall.
+		{"uninstall invalid json", "plugin_uninstall", http.StatusBadRequest, http.MethodPost, "/admin/plugins/uninstall", "{", "id is required", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginUninstall(cfg) }},
+		{"uninstall missing id", "plugin_uninstall", http.StatusBadRequest, http.MethodPost, "/admin/plugins/uninstall", `{}`, "id is required", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginUninstall(cfg) }},
+		{"uninstall storage unconfigured", "plugin_uninstall", http.StatusBadRequest, http.MethodPost, "/admin/plugins/uninstall", `{"id":"fixture"}`, pluginStorageUnconfiguredMsg, plain, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginUninstall(cfg) }},
+		// GET /admin/plugins/updates/check.
+		{"check downloads disabled", "plugin_updates_check", http.StatusForbidden, http.MethodGet, "/admin/plugins/updates/check?id=fixture", "", pluginDownloadsDisabledMsg, &noDownloads, nil,
+			func(cfg *config.Config, trust *plugins.Trust) http.Handler {
+				return handlePluginUpdatesCheck(cfg, trust, nil)
+			}},
+		{"check trust file missing", "plugin_updates_check", http.StatusForbidden, http.MethodGet, "/admin/plugins/updates/check?id=fixture", "", "plugin_trust_file is required for remote plugin checks", storage, nil,
+			func(cfg *config.Config, trust *plugins.Trust) http.Handler {
+				return handlePluginUpdatesCheck(cfg, trust, nil)
+			}},
+		{"check missing id", "plugin_updates_check", http.StatusBadRequest, http.MethodGet, "/admin/plugins/updates/check", "", "id is required", storage, trusted,
+			func(cfg *config.Config, trust *plugins.Trust) http.Handler {
+				return handlePluginUpdatesCheck(cfg, trust, nil)
+			}},
+		// POST /admin/plugins/update.
+		{"update invalid json", "plugin_update", http.StatusBadRequest, http.MethodPost, "/admin/plugins/update", "{", "id is required", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginUpdate(nil, cfg, nil, nil) }},
+		{"update missing id", "plugin_update", http.StatusBadRequest, http.MethodPost, "/admin/plugins/update", `{}`, "id is required", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginUpdate(nil, cfg, nil, nil) }},
+		{"update downloads disabled", "plugin_update", http.StatusForbidden, http.MethodPost, "/admin/plugins/update", `{"id":"fixture"}`, pluginDownloadsDisabledMsg, &noDownloads, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginUpdate(nil, cfg, nil, nil) }},
+		// POST /admin/plugins/rollback.
+		{"rollback invalid json", "plugin_rollback", http.StatusBadRequest, http.MethodPost, "/admin/plugins/rollback", "{", "id is required", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginRollback(nil, cfg, nil) }},
+		{"rollback missing id", "plugin_rollback", http.StatusBadRequest, http.MethodPost, "/admin/plugins/rollback", `{}`, "id is required", storage, nil,
+			func(cfg *config.Config, _ *plugins.Trust) http.Handler { return handlePluginRollback(nil, cfg, nil) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf, restore := logtest.Capture()
+			defer restore()
+			rec := httptest.NewRecorder()
+			tc.handle(tc.cfg, tc.trust).ServeHTTP(rec, pluginJSONRequest(tc.method, tc.target, tc.body))
+			if rec.Code != tc.status {
+				t.Errorf("status = %d, want %d: %s", rec.Code, tc.status, rec.Body.String())
+			}
+			wantBody := fmt.Sprintf(`{"error":%q}`, tc.message)
+			if got := strings.TrimSpace(rec.Body.String()); got != wantBody {
+				t.Errorf("body = %s, want %s", got, wantBody)
+			}
+			want := fmt.Sprintf(`audit: %s outcome="refused" reason=%q`, tc.route, tc.message)
+			if lines := strings.Count(buf.String(), "audit:"); lines != 1 {
+				t.Errorf("audit lines = %d, want exactly 1 (%q)", lines, want)
+			}
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("missing audit line %q in:\n%s", want, buf.String())
+			}
+		})
+	}
+}
+
 // TestAdminPluginMutationAuditLines proves every operator plugin mutation
 // emits one audit line through the shared audit owner with action, identity
 // and outcome (R1-27).

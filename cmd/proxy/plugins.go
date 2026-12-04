@@ -128,17 +128,29 @@ func registerPluginAdminRoutes(mux *http.ServeMux, runtime *plugins.Runtime, cfg
 	}
 }
 
-func requirePluginStorage(w http.ResponseWriter, cfg *config.Config) bool {
+// refusePluginRequest is the one owner of a transport-level plugin refusal:
+// it writes the audit line and the JSON error in one call, so every refused
+// request shape is as visible as a commit. The reason is always one of the
+// static messages named at the call site, never request bytes.
+func refusePluginRequest(w http.ResponseWriter, route string, status int, message string) {
+	auditLog(route, "outcome", "refused", "reason", message)
+	adminjson.WriteErrorJSON(w, status, message)
+}
+
+// requirePluginStorage and requirePluginDownloads are the two shared plugin
+// precondition guards. Each takes its route's audit action name so the
+// refusal is written here once, not at every call site.
+func requirePluginStorage(w http.ResponseWriter, cfg *config.Config, route string) bool {
 	if cfg.PluginDir == "" || cfg.PluginLockFile == "" {
-		adminjson.WriteErrorJSON(w, http.StatusBadRequest, pluginStorageUnconfiguredMsg)
+		refusePluginRequest(w, route, http.StatusBadRequest, pluginStorageUnconfiguredMsg)
 		return false
 	}
 	return true
 }
 
-func requirePluginDownloads(w http.ResponseWriter, cfg *config.Config) bool {
+func requirePluginDownloads(w http.ResponseWriter, cfg *config.Config, route string) bool {
 	if !cfg.PluginDownloadsEnabled {
-		adminjson.WriteErrorJSON(w, http.StatusForbidden, pluginDownloadsDisabledMsg)
+		refusePluginRequest(w, route, http.StatusForbidden, pluginDownloadsDisabledMsg)
 		return false
 	}
 	return true
@@ -317,7 +329,7 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 				Action string `json:"action"`
 			}
 			if err := adminjson.Decode(w, r, &request); err != nil {
-				adminjson.WriteErrorJSON(w, http.StatusBadRequest, "invalid plugin request")
+				refusePluginRequest(w, "plugin_manage", http.StatusBadRequest, "invalid plugin request")
 				return
 			}
 			switch request.Action {
@@ -332,7 +344,7 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 				writePluginsJSON(w, report)
 			case "pin":
 				if cfg.PluginLockFile == "" {
-					adminjson.WriteErrorJSON(w, http.StatusBadRequest, "plugin_lock_file is not configured")
+					refusePluginRequest(w, "plugin_manage", http.StatusBadRequest, "plugin_lock_file is not configured")
 					return
 				}
 				pinned, err := runtime.Pin(cfg.PluginDir, cfg.PluginLockFile)
@@ -351,7 +363,7 @@ func handlePlugins(runtime *plugins.Runtime, cfg *config.Config, delivery *plugi
 					RestartRequired bool     `json:"restart_required"`
 				}{Pinned: pinned, RestartRequired: true})
 			default:
-				adminjson.WriteErrorJSON(w, http.StatusBadRequest, "action must be verify or pin")
+				refusePluginRequest(w, "plugin_manage", http.StatusBadRequest, "action must be verify or pin")
 			}
 		default:
 			w.Header().Set("Allow", "GET, POST")
@@ -371,7 +383,7 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 			auditLog("plugin_install", "outcome", "refused", "reason", refusal)
 			return
 		}
-		if !requirePluginStorage(w, cfg) {
+		if !requirePluginStorage(w, cfg, "plugin_install") {
 			return
 		}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
@@ -393,12 +405,12 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 			Action string `json:"action"`
 		}
 		if err := adminjson.Decode(w, r, &request); err != nil {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "invalid plugin request")
+			refusePluginRequest(w, "plugin_install", http.StatusBadRequest, "invalid plugin request")
 			return
 		}
 		if request.Action == "install_inbox" {
 			if request.Source != "" {
-				adminjson.WriteErrorJSON(w, http.StatusBadRequest, "source and action are mutually exclusive")
+				refusePluginRequest(w, "plugin_install", http.StatusBadRequest, "source and action are mutually exclusive")
 				return
 			}
 			report, err := scanPluginInbox(cfg, trust)
@@ -413,14 +425,14 @@ func handlePluginInstall(cfg *config.Config, trust *plugins.Trust, source plugin
 			return
 		}
 		if request.Action != "" {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "unknown plugin action")
+			refusePluginRequest(w, "plugin_install", http.StatusBadRequest, "unknown plugin action")
 			return
 		}
 		if request.Source == "" {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "source is required")
+			refusePluginRequest(w, "plugin_install", http.StatusBadRequest, "source is required")
 			return
 		}
-		if !requirePluginDownloads(w, cfg) {
+		if !requirePluginDownloads(w, cfg, "plugin_install") {
 			return
 		}
 		report, err := plugins.InstallSource(r.Context(), request.Source, cfg.PluginDir, cfg.PluginLockFile, trust, source)
@@ -518,10 +530,10 @@ func handlePluginUninstall(cfg *config.Config) http.Handler {
 			ID string `json:"id"`
 		}
 		if err := adminjson.Decode(w, r, &request); err != nil || request.ID == "" {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "id is required")
+			refusePluginRequest(w, "plugin_uninstall", http.StatusBadRequest, "id is required")
 			return
 		}
-		if !requirePluginStorage(w, cfg) {
+		if !requirePluginStorage(w, cfg, "plugin_uninstall") {
 			return
 		}
 		if err := plugins.Uninstall(cfg.PluginDir, cfg.PluginLockFile, request.ID); err != nil {
@@ -546,16 +558,16 @@ func handlePluginUpdatesCheck(cfg *config.Config, trust *plugins.Trust, source p
 			auditLog("plugin_updates_check", "outcome", "refused", "reason", refusal)
 			return
 		}
-		if !requirePluginDownloads(w, cfg) {
+		if !requirePluginDownloads(w, cfg, "plugin_updates_check") {
 			return
 		}
 		if !trust.Configured() {
-			adminjson.WriteErrorJSON(w, http.StatusForbidden, "plugin_trust_file is required for remote plugin checks")
+			refusePluginRequest(w, "plugin_updates_check", http.StatusForbidden, "plugin_trust_file is required for remote plugin checks")
 			return
 		}
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "id is required")
+			refusePluginRequest(w, "plugin_updates_check", http.StatusBadRequest, "id is required")
 			return
 		}
 		candidates, err := plugins.CheckUpdates(r.Context(), id, cfg.PluginLockFile, trust, source)
@@ -579,13 +591,13 @@ func handlePluginUpdate(runtime *plugins.Runtime, cfg *config.Config, trust *plu
 			auditLog("plugin_update", "outcome", "refused", "reason", refusal)
 			return
 		}
-		if !requirePluginDownloads(w, cfg) {
+		if !requirePluginDownloads(w, cfg, "plugin_update") {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, pluginActionBodyCap)
 		var request plugins.UpdateRequest
 		if err := adminjson.Decode(w, r, &request); err != nil || request.ID == "" {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "id is required")
+			refusePluginRequest(w, "plugin_update", http.StatusBadRequest, "id is required")
 			return
 		}
 		report, err := plugins.Update(r.Context(), request, cfg.PluginDir, cfg.PluginLockFile, trust, source)
@@ -615,7 +627,7 @@ func handlePluginRollback(runtime *plugins.Runtime, cfg *config.Config, trust *p
 			ID string `json:"id"`
 		}
 		if err := adminjson.Decode(w, r, &request); err != nil || request.ID == "" {
-			adminjson.WriteErrorJSON(w, http.StatusBadRequest, "id is required")
+			refusePluginRequest(w, "plugin_rollback", http.StatusBadRequest, "id is required")
 			return
 		}
 		report, err := plugins.Rollback(cfg.PluginDir, cfg.PluginLockFile, request.ID, trust)
