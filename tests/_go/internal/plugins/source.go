@@ -4,11 +4,16 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -200,21 +205,59 @@ func TestGitHubSourceRedirectRejections(t *testing.T) {
 // Location header after CheckRedirect refuses a hop and quotes an unparsable
 // Location into the text, so no byte the remote sent may reach the error. A
 // redirect refusal is the policy's own static text; a transport failure names
-// only the validated request URL.
+// only the validated request URL and one static cause class chosen by a type
+// predicate. Every typed row carries the marker ATTACKER in the field an
+// operator-facing message would be tempted to quote. A class replaces its
+// cause, so only the timeout class answers a typed predicate: errors.Is for
+// the context sentinel, and for the net deadline on a dial timeout.
 func TestGitHubSourceTransportFailureIsStatic(t *testing.T) {
 	assetURL := "https://github.com/owner/repo/releases/download/0.1.0/millivolt-fixture.mvplugin"
 	longLocation := "https://github.com/" + strings.Repeat("a", 3000)
+	dnsFailure := &net.OpError{Op: "dial", Err: &net.DNSError{Err: "ATTACKER", Name: "ATTACKER"}}
+	tlsFailure := &net.OpError{Op: "remote error", Err: &tls.CertificateVerificationError{
+		Err:                    x509.UnknownAuthorityError{},
+		UnverifiedCertificates: []*x509.Certificate{{Raw: []byte("ATTACKER")}},
+	}}
 	for _, tc := range []struct {
 		name       string
 		location   string
 		transport  error
 		wantText   string
 		wantReqURL bool
+		keeps      func(error) bool
 	}{
 		{name: "userinfo", location: "https://user:secret-value@github.com/x", wantText: "plugin source redirect is not allowed"},
 		{name: "unparsable", location: "https://github.com/%zz", wantText: "plugin source transport failed", wantReqURL: true},
 		{name: "long", location: longLocation, wantText: "too many plugin source redirects"},
-		{name: "timeout", transport: context.DeadlineExceeded, wantText: "context deadline exceeded", wantReqURL: true},
+		{
+			name: "timeout", transport: context.DeadlineExceeded,
+			wantText: "context deadline exceeded: plugin source transport timed out", wantReqURL: true,
+			keeps: func(err error) bool { return errors.Is(err, context.DeadlineExceeded) },
+		},
+		{
+			name: "dial_timeout", transport: &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded},
+			wantText: "context deadline exceeded: plugin source transport timed out", wantReqURL: true,
+			keeps: func(err error) bool {
+				return errors.Is(err, context.DeadlineExceeded) && errors.Is(err, os.ErrDeadlineExceeded)
+			},
+		},
+		{
+			name: "dns", transport: dnsFailure,
+			wantText: "plugin source host did not resolve", wantReqURL: true,
+		},
+		{
+			name: "tls", transport: tlsFailure,
+			wantText: "plugin source certificate is not trusted", wantReqURL: true,
+		},
+		{
+			name: "refused", transport: &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED},
+			wantText: "plugin source connection was refused", wantReqURL: true,
+		},
+		{
+			name: "canceled", transport: context.Canceled,
+			wantText: "plugin source request was canceled", wantReqURL: true,
+		},
+		{name: "other", transport: errors.New("ATTACKER"), wantText: "plugin source transport failed", wantReqURL: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := NewGitHubSourceWithTransport(sourceRoundTrip(func(req *http.Request) (*http.Response, error) {
@@ -227,7 +270,7 @@ func TestGitHubSourceTransportFailureIsStatic(t *testing.T) {
 			if err == nil {
 				t.Fatal("fetch accepted a refused transport")
 			}
-			for _, remote := range []string{"secret-value", "user:", "%zz", strings.Repeat("a", 100)} {
+			for _, remote := range []string{"secret-value", "user:", "%zz", "ATTACKER", strings.Repeat("a", 100)} {
 				if strings.Contains(err.Error(), remote) {
 					t.Errorf("error text carries remote-chosen bytes %q: %v", remote, err)
 				}
@@ -238,8 +281,8 @@ func TestGitHubSourceTransportFailureIsStatic(t *testing.T) {
 			if got := strings.Contains(err.Error(), assetURL); got != tc.wantReqURL {
 				t.Errorf("error = %q, names the request URL = %v, want %v", err, got, tc.wantReqURL)
 			}
-			if tc.transport != nil && !errors.Is(err, tc.transport) {
-				t.Errorf("transport cause lost: %v", err)
+			if tc.keeps != nil && !tc.keeps(err) {
+				t.Errorf("error %v does not keep the typed cause of its class", err)
 			}
 		})
 	}

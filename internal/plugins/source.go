@@ -2,14 +2,19 @@ package plugins
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	millivolt "github.com/LLM-4-People/millivolt"
@@ -319,26 +324,65 @@ func (s *GitHubSource) fetchBytes(ctx context.Context, rawURL string, limit int)
 	return raw, nil
 }
 
-// transportRefusal maps every client failure to a static class. net/http
+// transportRefusal maps every client failure to one static cause class. net/http
 // overwrites a *url.Error's URL with the remote-chosen Location header after
 // CheckRedirect refuses a hop and quotes an unparsable Location into the error
 // text, so the raw client error must not leave this package. The only URL the
 // result can carry is the validated initial URL of the request it names, and
-// a timeout keeps its context cause for the 500 mapping.
+// a class is chosen only by an errors.Is or errors.As predicate: no field of
+// the client error is read, formatted or wrapped. A timeout keeps its context
+// cause for the 500 mapping and for errors.Is callers.
 func (s *GitHubSource) transportRefusal(req *http.Request, err error) error {
 	var refusal *RefusalError
 	if errors.As(err, &refusal) {
 		return refusal
 	}
 	cause := errors.New("plugin source transport failed")
-	if errors.Is(err, context.DeadlineExceeded) {
-		cause = context.DeadlineExceeded
+	var dnsErr *net.DNSError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded):
+		cause = &timeoutCause{dial: errors.Is(err, os.ErrDeadlineExceeded)}
+	case errors.As(err, &dnsErr):
+		cause = errors.New("plugin source host did not resolve")
+	case isTLSFailure(err):
+		cause = errors.New("plugin source certificate is not trusted")
+	case errors.Is(err, syscall.ECONNREFUSED):
+		cause = errors.New("plugin source connection was refused")
+	case errors.Is(err, context.Canceled):
+		cause = errors.New("plugin source request was canceled")
 	}
 	var uerr *url.Error
 	if errors.As(err, &uerr) {
 		return &url.Error{Op: uerr.Op, URL: req.URL.String(), Err: cause}
 	}
 	return cause
+}
+
+// timeoutCause is the timeout class. It always answers errors.Is for the
+// context sentinel the 500 mapping and callers test, and a dial timeout (which
+// reports the net deadline, not the context) also answers for os.ErrDeadlineExceeded.
+type timeoutCause struct {
+	dial bool
+}
+
+func (c *timeoutCause) Error() string {
+	return "context deadline exceeded: plugin source transport timed out"
+}
+
+func (c *timeoutCause) Is(target error) bool {
+	return target == context.DeadlineExceeded || (c.dial && target == os.ErrDeadlineExceeded)
+}
+
+// isTLSFailure reports a certificate verification failure in the transport
+// error chain. Every arm is a type predicate, so the class carries no text
+// from the peer's certificate.
+func isTLSFailure(err error) bool {
+	var verifyErr *tls.CertificateVerificationError
+	var authorityErr x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var invalidErr x509.CertificateInvalidError
+	return errors.As(err, &verifyErr) || errors.As(err, &authorityErr) ||
+		errors.As(err, &hostErr) || errors.As(err, &invalidErr)
 }
 
 // checkSourceRedirect applies the same host policy to every redirect hop as
