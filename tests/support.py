@@ -1212,14 +1212,17 @@ def tracked_plugin_binary_errors(root):
     .gitignore keeps them out of normal adds, but a force-add tracks one
     silently; the tracked listing is the only place a force-added binary
     shows. Outside a Git checkout there is no index and nothing tracked, so
-    the probe answers clean."""
+    the probe answers clean. A checkout whose index cannot be read raises
+    instead: an unreadable index must never read as a clean one."""
+    if not (root / ".git").exists():
+        return []
     env = git_environment()
     result = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z"],
         env=env, capture_output=True, text=True,
     )
     if result.returncode:
-        return []
+        raise RuntimeError("git tracked listing failed: " + result.stderr.strip())
     return [f"{name}: tracked plugin binary - producer output is never source"
             for name in sorted(filter(None, result.stdout.split("\0")))
             if name.endswith(PLUGIN_BINARY_SUFFIXES)]

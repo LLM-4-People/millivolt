@@ -1169,6 +1169,14 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(forced.returncode, 0, "the force-add mechanism changed")
             self.assertEqual(check.tracked_plugin_binary_errors(root),
                              ["module.wasm: tracked plugin binary - producer output is never source"])
+        # A checkout whose index cannot be read raises: the probe's failure
+        # answer must never equal its clean answer.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / ".git").mkdir()
+            (root / ".git" / "index").write_bytes(b"\x00\xffnot an index")
+            with self.assertRaisesRegex(RuntimeError, "git tracked listing failed"):
+                check.tracked_plugin_binary_errors(root)
         # Outside a checkout there is no index: the probe answers clean.
         with tempfile.TemporaryDirectory() as temp:
             self.assertEqual(check.tracked_plugin_binary_errors(Path(temp)), [])
