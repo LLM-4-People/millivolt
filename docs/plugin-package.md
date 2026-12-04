@@ -247,13 +247,18 @@ Both `plugin_dir` and `plugin_lock_file` must be configured before any
 management mutation; otherwise the route refuses with 400.
 
 Install accepts a multipart file, a JSON `source`, or JSON
-`{"action":"install_inbox"}`. The inbox action refuses the whole directory, and stages nothing, when it holds more than 16 entries of any kind; regular files only are installed and symlinks are never followed. A committed install consumes its inbox file right after the ok-audit receipt, so a
-rescan reports no new work instead of already-installed failures and the entry
-cap never accumulates consumed archives; a failed removal is a logged warning,
-never a failed install. Invalid archives stay in place with a per-file failure
-report. The other routes use bounded JSON. Every route inherits the `/admin/`
-operator gate, and no route accepts plugin-supplied HTML, JavaScript or CSS.
-[Routes](routes.md) documents each method and confirmation.
+`{"action":"install_inbox"}`. The other routes use bounded JSON. Every route
+inherits the `/admin/` operator gate, and no route accepts plugin-supplied
+HTML, JavaScript or CSS. [Routes](routes.md) documents each method and
+confirmation.
+
+The inbox action refuses the whole directory, and stages nothing, when it
+holds more than 16 entries of any kind; regular files only are installed and
+symlinks are never followed. A committed install consumes its inbox file right
+after the ok-audit receipt, so a rescan reports no new work instead of
+already-installed failures and the entry cap never accumulates consumed
+archives; a failed removal is a logged warning, never a failed install.
+Invalid archives stay in place with a per-file failure report.
 
 ## Non-goals
 
