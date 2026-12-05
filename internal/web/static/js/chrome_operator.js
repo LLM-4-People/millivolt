@@ -287,12 +287,13 @@ const operatorState = {
   debug: { revision: 0, busy: false, valid: st => st?.ok === true && Array.isArray(st.sessions), apply: applyDebugState },
   throttle: { revision: 0, busy: false, valid: st => st?.ok === true && Array.isArray(st.throttles), apply: applyThrottleState },
   // The plugins gate validates the management status document (GET /admin/plugins
-  // and the bootstrap Plugins section). apply delegates to plugins.js, which
-  // loads after this module; the arrow resolves it at call time. Mutation
-  // reports are not status documents, so they fail this shape check and their
-  // receipt is rendered by the mutation callback instead. Kept on one line like
-  // its siblings so the registry mirror reads only the kind key.
-  plugins: { revision: 0, busy: false, valid: st => !!st && !!st.status && typeof st.status.enabled === 'boolean' && Array.isArray(st.status.modules), apply: (st, revision) => applyPluginState(st, revision) },
+  // and the bootstrap Plugins section). valid and apply both delegate to
+  // plugins.js, which loads after this module; the arrows resolve it at call
+  // time. Mutation reports are not status documents, so they fail this shape
+  // check and their receipt is rendered by the mutation callback instead.
+  // Kept on one line like its siblings so the registry mirror reads only the
+  // kind key.
+  plugins: { revision: 0, busy: false, valid: st => pluginStatusValid(st), apply: (st, revision) => applyPluginState(st, revision) },
 };
 // OPERATOR_ACTIONS is the one [data-operator] registry. The shell's storm and
 // quota actions are authored here; a surface module registers its own through

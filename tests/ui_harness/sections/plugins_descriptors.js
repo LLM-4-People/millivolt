@@ -128,7 +128,7 @@ module.exports = async function pluginsDescriptors(H) {
     const name = 't'.repeat(128);
     const doc = pluginDocFixture({ status: { descriptors: [descriptor(
       [panel('p', { note: 'ok' })],
-      [{ name, capability: 'log' }],
+      [{ name, capability: 'log', description: '' }],
     )] } });
     const { sw, sd } = await renderDoc(H, {}, doc);
     const label = sd.querySelector('#plugin-descriptors .plug-tool-name');

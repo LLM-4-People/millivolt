@@ -565,6 +565,52 @@ const pluginVerifyValid = st => !!st && typeof st.ok === 'boolean' && isReportLi
 const pluginPinValid = st => !!st && Array.isArray(st.pinned) && st.restart_required === true;
 const pluginCheckValid = st => !!st && isReportList(st.candidates, 'id', 'version', 'source');
 
+// The status document's string-shape helpers. A wire document never omits a
+// required string or sends it as null, but the server encodes an empty
+// []string as null and an omitempty list as absent, so an optional value is
+// tested as absent, null or a string (isOptText) or as a list of strings
+// (isOptTexts).
+const isText = value => typeof value === 'string';
+const isOptText = value => value === undefined || value === null || typeof value === 'string';
+const isOptTexts = value => value === undefined || value === null || Array.isArray(value) && value.every(isText);
+
+// pluginStatusValid is the status gate (GET /admin/plugins and the bootstrap
+// Plugins section): deny by default, it names every string the renderers
+// pass through String(). A non-string at one of those sinks used to throw out
+// of renderPluginSurface before the controls synced, which stranded the pane
+// on the pre-document copy behind a summary that claimed the status was
+// read. Booleans, counters, the revision, the install error and the config
+// facts are typed by their own renderers and are not repeated here.
+function pluginStatusValid(st) {
+  const status = st && st.status;
+  if (!status || typeof status.enabled !== 'boolean') return false;
+  if (!isReportList(status.modules, 'id', 'version', 'module', 'license')) return false;
+  if (!Array.isArray(st.installs)) return false;
+  const optList = (list, ...fields) => list === undefined || list === null || isReportList(list, ...fields);
+  for (const m of status.modules) {
+    if (!isOptTexts(m.capabilities) || !optList(m.metrics, 'name')) return false;
+  }
+  for (const i of st.installs) {
+    if (!isReportList([i], 'id', 'version', 'source', 'staged')) return false;
+    if (!isOptText(i.loaded_version) || !isOptText(i.rollback_version)) return false;
+  }
+  if (!optList(status.recoveries, 'id', 'archive', 'version')) return false;
+  if (status.descriptors !== undefined && status.descriptors !== null) {
+    if (!isReportList(status.descriptors, 'plugin_id')) return false;
+    for (const d of status.descriptors) {
+      if (!optList(d.tools, 'name', 'capability', 'description')) return false;
+      if (d.panels !== undefined && d.panels !== null) {
+        if (!isReportList(d.panels, 'id', 'title')) return false;
+        for (const p of d.panels) {
+          if (p.data !== undefined && p.data !== null &&
+            (typeof p.data !== 'object' || !Object.values(p.data).every(isText))) return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 // pluginBusyFocus carries the focused control's identity across the busy gate's
 // disable -> enable cycle. Chromium asynchronously blurs a focused control when
 // it becomes disabled and never refocuses it on re-enable, so the identity is
