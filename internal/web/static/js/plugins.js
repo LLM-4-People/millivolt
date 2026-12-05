@@ -559,11 +559,13 @@ const isReportList = (list, ...fields) => Array.isArray(list) && list.every(item
 const pluginInstallValid = st => !!st && typeof st.id === 'string' && st.id !== '' && typeof st.version === 'string';
 const pluginInboxValid = st => !!st && isCount(st.scanned) && isReportList(st.installed, 'id', 'version') && (st.failed === undefined || isReportList(st.failed, 'file', 'error'));
 const pluginUninstallValid = st => !!st && typeof st.id === 'string' && st.id !== '' && st.restart_required === true;
-const pluginUpdateValid = st => !!st && typeof st.id === 'string' && typeof st.to_version === 'string';
+const pluginUpdateValid = st => !!st && typeof st.id === 'string' && typeof st.from_version === 'string' && typeof st.to_version === 'string' &&
+  (st.capability_changes === undefined || isOptTexts(st.capability_changes.added));
 const pluginRollbackValid = st => !!st && typeof st.id === 'string' && typeof st.version === 'string';
-const pluginVerifyValid = st => !!st && typeof st.ok === 'boolean' && isReportList(st.modules, 'file') && st.modules.every(m => typeof m.ok === 'boolean');
+const pluginVerifyValid = st => !!st && typeof st.ok === 'boolean' && isReportList(st.modules, 'file') &&
+  st.modules.every(m => typeof m.ok === 'boolean' && isOptText(m.detail));
 const pluginPinValid = st => !!st && Array.isArray(st.pinned) && st.restart_required === true;
-const pluginCheckValid = st => !!st && isReportList(st.candidates, 'id', 'version', 'source');
+const pluginCheckValid = st => !!st && isReportList(st.candidates, 'id', 'current_version', 'version', 'source');
 
 // The status document's string-shape helpers. A wire document never omits a
 // required string or sends it as null, but the server encodes an empty
@@ -835,7 +837,7 @@ function renderPluginCandidates() {
   if (!rows.length) { box.innerHTML = ''; syncPluginControls(); return; }
   box.innerHTML = rows.map(c => {
     const id = escapeHtml(String(c.id));
-    const from = escapeHtml(String(c.current_version || ''));
+    const from = escapeHtml(String(c.current_version));
     const to = escapeHtml(String(c.version || ''));
     return `<div class="plug-candidate" data-plugin-id="${id}"><span class="plug-id">${id}</span>` +
       `<span class="plug-ver">${from} → ${to}</span>` +

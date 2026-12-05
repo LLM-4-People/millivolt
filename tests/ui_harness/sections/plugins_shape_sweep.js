@@ -1,9 +1,13 @@
-// Plugins status-document shape sweep (R14-C1): one malformed value per
-// reachable render site of the plugin status document. The status gate
-// refuses the whole document, so the pane stays in its refused pre-document
-// state instead of throwing halfway through a repaint and stranding the
-// regions behind a summary that claimed the status was read.
-const { pluginPage, pluginDocFixture, neutralModule, neutralInstall } = require('../plugin_fixtures');
+// Plugins render-site shape sweep (R14-C1, R14-C2): one malformed value per
+// reachable render site of the plugin status document and of the reports
+// whose callbacks render more fields than their validator named. The status
+// gate refuses the whole document, so the pane stays in its refused
+// pre-document state instead of throwing halfway through a repaint and
+// stranding the regions behind a summary that claimed the status was read.
+// A report the receipt validators refuse is accepted here too: this section
+// asserts only that no site throws and no non-server text renders, while
+// plugins_receipts.js asserts each report's own refusal text.
+const { pluginPage, pluginDocFixture, neutralModule, neutralInstall, pluginControlsReady, postsTo } = require('../plugin_fixtures');
 
 const NO_SERVER_TEXT = ['undefined', '[object Object]', 'NaN'];
 const waitingCopy = 'Waiting for the plugin status document.';
@@ -55,7 +59,7 @@ statusCases.push(
 );
 
 module.exports = async function pluginsShapeSweep(H) {
-  const { check, sleep } = H;
+  const { check, settleUntil, sleep } = H;
 
   // refusedPage is the refused pre-document state: the summary, the module
   // region, no module card, and every control disabled with no explanation.
@@ -93,6 +97,48 @@ module.exports = async function pluginsShapeSweep(H) {
     check('malformed status document install rollback_version object is refused or renders no non-server text',
       refusedPage(sd) && !NO_SERVER_TEXT.some(t => dialog.includes(t)));
     sw.close();
+  }
+
+  // ---- the reports: each staged through a check first, because the Update
+  // control exists only for a verified candidate ----
+  const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' };
+  const updateReport = { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', restart_required: true };
+  const reportCases = [
+    ['verify detail object', '/admin/plugins', { ok: false, modules: [{ file: 'a.mvplugin', ok: false, detail: { evil: 1 } }] }, 'plugin-verify'],
+    ['verify detail number', '/admin/plugins', { ok: false, modules: [{ file: 'a.mvplugin', ok: false, detail: 3 }] }, 'plugin-verify'],
+    ['verify detail array', '/admin/plugins', { ok: false, modules: [{ file: 'a.mvplugin', ok: false, detail: ['a', 'b'] }] }, 'plugin-verify'],
+    ['check current_version object', '/admin/plugins/updates/check', { candidates: [{ ...candidate, current_version: { evil: 1 } }] }, 'plugin-check'],
+    ['check current_version number', '/admin/plugins/updates/check', { candidates: [{ ...candidate, current_version: 3 }] }, 'plugin-check'],
+    ['update from_version absent', '/admin/plugins/update', { to_version: '1.1.0', restart_required: true }, 'plugin-update'],
+    ['update from_version object', '/admin/plugins/update', { ...updateReport, from_version: { evil: 1 } }, 'plugin-update'],
+    ['update capability_changes.added object element', '/admin/plugins/update', { ...updateReport, capability_changes: { added: ['a', { evil: 1 }] } }, 'plugin-update'],
+    ['update capability_changes.added numeric element', '/admin/plugins/update', { ...updateReport, capability_changes: { added: ['a', 3] } }, 'plugin-update'],
+  ];
+  for (const [site, route, report, control] of reportCases) {
+    const state = { reports: { [route]: report } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      if (control === 'plugin-update') {
+        state.reports['/admin/plugins/updates/check'] = { candidates: [candidate] };
+        sd.querySelector('[data-focus-key="check-example-plugin"]').click();
+        await settleUntil(() => sd.querySelector('#plugin-candidates [data-operator="plugin-update"]'));
+        state.reports['/admin/plugins/updates/check'] = { candidates: [] };
+      }
+      sd.querySelector(control === 'plugin-update'
+        ? '#plugin-candidates [data-operator="plugin-update"]'
+        : '[data-operator="' + control + '"]').click();
+      await settleUntil(() => sd.getElementById('plugin-status').textContent !== '' || postsTo(state, route).length > 0, 1500);
+      await sleep(40);
+      const text = sd.getElementById('plugin-status').textContent + ' ' +
+        sd.getElementById('plugin-candidates').textContent + ' ' +
+        (sd.getElementById('operator-dialog') || { textContent: '' }).textContent;
+      // The read must be non-empty: a case whose click never reached a
+      // renderer would otherwise pass without examining anything.
+      check('malformed report ' + site + ' renders no non-server text',
+        text.trim() !== '' && !NO_SERVER_TEXT.some(t => text.includes(t)));
+    } finally { sw.ocConfirm = originalConfirm; sw.close(); }
   }
 
   // ---- a real document: the server encodes an empty capability list as null

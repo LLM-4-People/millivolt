@@ -155,6 +155,15 @@ module.exports = async function pluginsReceipts(H) {
       'plugin-check', 'could not check for plugin updates'],
     ['check', 'source-less', '/admin/plugins/updates/check', { candidates: [{ id: 'example-plugin', current_version: '1.0.0', version: '1.1.0' }] },
       'plugin-check', 'could not check for plugin updates'],
+    // The check row renders current_version, so a non-string there is refused
+    // before it can print "[object Object]" or a number (R14-C2).
+    ['check', 'numeric-current_version', '/admin/plugins/updates/check', { candidates: [{ id: 'example-plugin', current_version: 3, version: '1.1.0', source: 'github:owner/repo@v1.1.0' }] },
+      'plugin-check', 'could not check for plugin updates'],
+    // The verify receipt prints each failed module's detail, an omitempty
+    // string: absent is allowed, a non-string is refused (R14-C2).
+    ['verify', 'object-detail', '/admin/plugins', body => body.action === 'verify'
+      ? { ok: false, modules: [{ file: 'a.mvplugin', ok: false, detail: { evil: 1 } }] } : { ok: true, modules: [] },
+      'plugin-verify', 'could not verify the plugins'],
   ]) {
     const state = { reports: { [route]: report } };
     const { sw, sd } = await pluginControlsReady(H, state);
@@ -173,6 +182,52 @@ module.exports = async function pluginsReceipts(H) {
       await settleUntil(() => status(sd).textContent === 'Verified 0 modules: all ok');
       check('a later verify still posts after the ' + kind + ' ' + element + '-element refusal',
         postsTo(state, '/admin/plugins').length === posted + 1);
+    } finally { sw.ocConfirm = originalConfirm; sw.close(); }
+  }
+  // The update receipt prints from_version and joins capability_changes.added
+  // (R14-C2). Each refused report is staged through a check first, because
+  // the Update control exists only for a verified candidate.
+  for (const [element, report] of [
+    ['from_version-less', { id: 'example-plugin', to_version: '1.1.0', restart_required: true }],
+    ['object-from_version', { id: 'example-plugin', from_version: { evil: 1 }, to_version: '1.1.0', restart_required: true }],
+    ['object-added', { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', restart_required: true, capability_changes: { added: ['a', { evil: 1 }] } }],
+    ['numeric-added', { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', restart_required: true, capability_changes: { added: ['a', 3] } }],
+  ]) {
+    const state = { reports: {
+      '/admin/plugins/updates/check': { candidates: [{ id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' }] },
+      '/admin/plugins/update': report,
+    } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-focus-key="check-example-plugin"]').click();
+      await settleUntil(() => sd.querySelector('#plugin-candidates [data-operator="plugin-update"]'));
+      sd.querySelector('#plugin-candidates [data-operator="plugin-update"]').click();
+      await settleUntil(() => status(sd).dataset.tone === 'err');
+      check('a ' + element + ' element in a 2xx update report is refused on the receipt',
+        status(sd).textContent === 'could not update the plugin' && status(sd).dataset.tone === 'err');
+      check('the update ' + element + '-element refusal releases the pane',
+        paneState(sd).busy === 'false' && paneState(sd).disabled === 0);
+    } finally { sw.ocConfirm = originalConfirm; sw.close(); }
+  }
+  {
+    // The server omits an empty added list (json:"added,omitempty"), so a real
+    // success may carry no added key at all.
+    const state = { reports: {
+      '/admin/plugins/updates/check': { candidates: [{ id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' }] },
+      '/admin/plugins/update': { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', restart_required: true },
+    } };
+    const { sw, sd } = await pluginControlsReady(H, state);
+    const originalConfirm = sw.ocConfirm;
+    sw.ocConfirm = () => Promise.resolve(true);
+    try {
+      sd.querySelector('[data-focus-key="check-example-plugin"]').click();
+      await settleUntil(() => sd.querySelector('#plugin-candidates [data-operator="plugin-update"]'));
+      sd.querySelector('#plugin-candidates [data-operator="plugin-update"]').click();
+      await settleUntil(() => status(sd).textContent === 'Updated example-plugin 1.0.0 → 1.1.0 · restart required to load');
+      check('an update report that omits the added list is still a success that releases the pane',
+        status(sd).dataset.tone === 'warn' && paneState(sd).busy === 'false' && paneState(sd).disabled === 0);
     } finally { sw.ocConfirm = originalConfirm; sw.close(); }
   }
   // A real element may carry an empty string (the server encodes zero-valued
