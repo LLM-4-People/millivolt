@@ -596,10 +596,12 @@ function kpiBlend(e) { return kpiNum('per Mtok', e.cost_per_mtok != null ? fmtMo
 function nodeKpis(dim, e) {
   switch (dim) {
     case 'error':
-      // Identity of a failure: HTTP status, how many requests it touched
-      // (headline is failure events), when it last fired. Never perf -
-      // ttft/tps are empty on fast-rejects and many timeouts.
-      return kpiNum('status', e.code ? escapeHtml(e.code) : '-')
+      // Identity of a failure: its error code, how many requests it touched
+      // (headline is failure events), when it last fired. The server fills an
+      // empty code with the final HTTP status, so the value is a code whenever
+      // the record carries one and a status only when it does not. Never
+      // perf - ttft/tps are empty on fast-rejects and many timeouts.
+      return kpiNum('code', e.code ? escapeHtml(e.code) : '-')
         + kpiNum('requests', fmt(e.n))
         + kpiNum('last seen', e.last_ms ? new Date(e.last_ms).toLocaleTimeString() : '-');
     case 'status':

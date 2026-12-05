@@ -164,6 +164,12 @@ module.exports = async function renderLive(H) {
         !card.querySelector('.xp-node-kpis').textContent.includes('errors'));
     }
     for(const dim of ['status','key']) check(`${dim} retains its error-rate KPI`,renderCard(dim).querySelector('.xp-node-kpis').textContent.includes('err rate'));
+    // The error card's first KPI is the record's error code, which the
+    // server fills with the final HTTP status only when the record carries
+    // none, so the label is a code and never a status (R14-C3).
+    check('the error card labels its code KPI as a code, never as a status',
+      renderCard('error',{code:'E42'}).querySelector('.xp-node-kpis').textContent.includes('code E42') &&
+      !renderCard('error',{code:'E42'}).querySelector('.xp-node-kpis').textContent.includes('status E42'));
     // The conversation card renders the wire's per-group tool-call sum with
     // the tool dimension's exact KPI: a chat-only conversation keeps the real 0
     // (never a fabricated gap), a missing field keeps the shared '-'
