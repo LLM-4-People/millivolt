@@ -1701,6 +1701,14 @@ class PublishedContracts(unittest.TestCase):
             "cleanup()", "trap cleanup EXIT", "scripts/dev.sh stop", "rm -f -- proxy.db",
             "DEV_DB-shm", "DEV_DB-wal", "DEV_DB.redaction", "PLUGIN_LOCK_FILE",
             "PLUGIN_INBOX_DIR", "rm -rf -- \"$scratch\"",
+            # The cleanup guard: the occupied-path refusal, each ownership
+            # flag's assignment after its creation succeeded, and each
+            # removal's guard. A cleanup that removed a path it did not
+            # create would delete another run's state.
+            "gallery scratch path already exists", 'if [ -e "$path" ] || [ -L "$path" ]',
+            "plugin_dir_owned=1", "inbox_owned=1", "symlink_owned=1",
+            'if [ "$plugin_dir_owned" = 1 ]; then', 'if [ "$inbox_owned" = 1 ]',
+            'if [ "$symlink_owned" = 1 ]',
         )
         for token in required:
             with self.subTest(token=token):
