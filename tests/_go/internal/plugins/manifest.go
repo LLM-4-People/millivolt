@@ -427,30 +427,88 @@ func TestPluginPackageBoundsTableMatchesOwners(t *testing.T) {
 // never imports, so the value is named here once.
 const wasmPageSize = 64 << 10
 
+// numberWords spells the small counts the documents state in prose. The
+// table is shared by every guide test below, so one count reads the same
+// word everywhere and a count past the table is refused, never mis-spelled.
+var numberWords = [...]string{"zero", "one", "two", "three", "four", "five", "six", "seven",
+	"eight", "nine", "ten", "eleven", "twelve"}
+
+// numberWord spells count as a document does.
+func numberWord(t *testing.T, count int) string {
+	t.Helper()
+	if count >= len(numberWords) {
+		t.Fatalf("count %d has no number word in the test table", count)
+	}
+	return numberWords[count]
+}
+
+// documentStates reports whether the document at path, read
+// whitespace-collapsed because the guides wrap, contains want.
+func documentStates(t *testing.T, path, want string) bool {
+	t.Helper()
+	raw, err := os.ReadFile("../../" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Contains(strings.Join(strings.Fields(string(raw)), " "), want)
+}
+
 // TestPluginCapabilityCountGuidesMatchOwner pins the capability count in the
 // documents that state it to len(PluginCapabilities), the list that owns it.
 // A count spelled by hand goes stale the day a capability is added, and no
-// other test reads these two sentences: the ABI mirror compares names, not
-// the count. Both documents wrap, so each is read whitespace-collapsed.
+// other test reads these sentences: the ABI mirror compares names, not the
+// count. Each document wraps, so it is read whitespace-collapsed.
 func TestPluginCapabilityCountGuidesMatchOwner(t *testing.T) {
-	words := [...]string{"zero", "one", "two", "three", "four", "five", "six", "seven",
-		"eight", "nine", "ten", "eleven", "twelve"}
-	if len(PluginCapabilities) >= len(words) {
-		t.Fatalf("capability count %d has no number word in the test table", len(PluginCapabilities))
-	}
+	word := numberWord(t, len(PluginCapabilities))
 	for _, tc := range []struct{ path, want string }{
-		{"docs/plugin-ecosystem.md", fmt.Sprintf("has %s capabilities", words[len(PluginCapabilities)])},
-		{"demo-plugins/opencode-usage-limits/README.md", fmt.Sprintf("all %s v1 capabilities", words[len(PluginCapabilities)])},
+		{"docs/plugin-ecosystem.md", fmt.Sprintf("has %s capabilities", word)},
+		{"demo-plugins/opencode-usage-limits/README.md", fmt.Sprintf("all %s v1 capabilities", word)},
+		{"docs/plugin-system.md", fmt.Sprintf("vocabulary of %s capabilities gating those imports", word)},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			raw, err := os.ReadFile("../../" + tc.path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if text := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(text, tc.want) {
+			if !documentStates(t, tc.path, tc.want) {
 				t.Errorf("%s does not state %q", tc.path, tc.want)
 			}
 		})
+	}
+}
+
+// TestPluginHostImportCountGuidesMatchOwner pins the host import count in
+// every document that states it to len(hostImports), the list that owns it.
+// The authoring guide states it in a table row, which the figure census
+// skips by design, so this test is that row's only reader.
+func TestPluginHostImportCountGuidesMatchOwner(t *testing.T) {
+	word := numberWord(t, len(hostImports))
+	for _, tc := range []struct{ path, want string }{
+		{"docs/plugin-system.md", fmt.Sprintf("%s bounded host imports", word)},
+		{"docs/architecture.md", fmt.Sprintf("the %s capability-gated host imports", word)},
+		{"docs/plugin-authoring.md", fmt.Sprintf("binding the %s host imports", word)},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			if !documentStates(t, tc.path, tc.want) {
+				t.Errorf("%s does not state %q", tc.path, tc.want)
+			}
+		})
+	}
+}
+
+// TestPluginLifecycleExportCountGuideMatchesOwner pins the authoring guide's
+// lifecycle method count to len(lifecycleExports), the list that owns it.
+func TestPluginLifecycleExportCountGuideMatchesOwner(t *testing.T) {
+	want := fmt.Sprintf("A guest implements %s lifecycle methods", numberWord(t, len(lifecycleExports)))
+	if !documentStates(t, "docs/plugin-authoring.md", want) {
+		t.Errorf("docs/plugin-authoring.md does not state %q", want)
+	}
+}
+
+// TestPluginStagingBoundGuideMatchesOwner pins the package guide's staging
+// bound to maxUninstallStagingFiles, expressed per active plugin as the
+// document states it.
+func TestPluginStagingBoundGuideMatchesOwner(t *testing.T) {
+	want := fmt.Sprintf("More staging entries than the bound (%s per active plugin cap)",
+		numberWord(t, maxUninstallStagingFiles/MaxPluginFiles))
+	if !documentStates(t, "docs/plugin-package.md", want) {
+		t.Errorf("docs/plugin-package.md does not state %q", want)
 	}
 }
 

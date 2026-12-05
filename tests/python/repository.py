@@ -38,7 +38,11 @@ INBOX_REFUSAL_SENTENCES = {
 # The figure census (R9-C2's class): every numeric claim in the plugin
 # documents must be either pinned by a Go test or declared not to be a server
 # value. Python cannot read a Go constant, so the pins stay in Go; this
-# registry owns completeness only. Scope is the four plugin-only documents and
+# registry owns completeness only. A figure is a number or number word
+# followed by a unit noun _FIGURE_UNITS names; a count that states a server
+# value under a new noun gets its noun added there, because the census never
+# reads a number word on its own (prose is full of them) nor a hyphenated
+# compound nor a table row. Scope is the four plugin-only documents and
 # the two demo READMEs in full, plus the plugin sections of the shared
 # documents. A section ends at the next heading of the same or higher level.
 FIGURE_SCOPE = (
@@ -56,7 +60,7 @@ FIGURE_SCOPE = (
     ("demo-plugins/opencode-usage-limits/README.md", None),
 )
 _FIGURE_UNITS = (r"(?:MiB|KiB|GiB|bytes?|characters|entries|modules?|fields?|guests?|capabilities"
-                 r"|tools?|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms|models?)")
+                 r"|tools?|scopes?|signers?|keys?|pins?|seconds?|minutes?|ms|models?|imports?|methods?|panels?|cap)")
 FIGURE_DIGIT = re.compile(rf"(?<![\w.`/\-#])(\d[\d,_]*)\s*{_FIGURE_UNITS}\b(?![\w/])")
 # The number words the census reads as figures, in counting order: the
 # regex alternative and the mutation gate's "next word" share this one table.
@@ -95,6 +99,11 @@ FIGURE_REGISTRY = (
     ("docs/mcp.md", r"at most 64 KiB", "pinned", "TestCredentialsGuideEntryCapFigureMatchesOwner"),
     ("docs/mcp.md", r"at most 128 bytes", "pinned", "TestCredentialsGuideEntryCapFigureMatchesOwner"),
     ("docs/mcp.md", r"16 to 512 bytes", "pinned", "TestScopedCredentialPresentationBandOwners"),
+    ("docs/plugin-system.md", r"six bounded host imports", "pinned", "TestPluginHostImportCountGuidesMatchOwner"),
+    ("docs/plugin-system.md", r"vocabulary of six capabilities gating those imports", "pinned", "TestPluginCapabilityCountGuidesMatchOwner"),
+    ("docs/architecture.md", r"the six capability-gated host imports", "pinned", "TestPluginHostImportCountGuidesMatchOwner"),
+    ("docs/plugin-authoring.md", r"three lifecycle methods", "pinned", "TestPluginLifecycleExportCountGuideMatchesOwner"),
+    ("docs/plugin-package.md", r"two per active plugin cap", "pinned", "TestPluginStagingBoundGuideMatchesOwner"),
     # Not server facts: counts of producers and tools, and figures owned
     # by a non-plugin boundary.
     ("docs/plugin-authoring.md", r"the one tool", "not-a-fact", "a count of producers, not a server value"),
@@ -104,6 +113,9 @@ FIGURE_REGISTRY = (
     ("demo-plugins/dashboard-focus/README.md", r"two loaded modules", "not-a-fact", "the two demo plugins installed together, not a server value"),
     ("SECURITY.md", r"25 tools", "not-a-fact", "the MCP tool count, owned by the MCP document's own pin"),
     ("docs/mcp.md", r"25 tools", "not-a-fact", "the MCP tool count, owned by the MCP document's own pin"),
+    ("demo-plugins/dashboard-focus/README.md", r"eight core-rendered panels", "not-a-fact", "the demo's own panel rows, not a server value"),
+    ("demo-plugins/dashboard-focus/README.md", r"eight panels", "not-a-fact", "the demo's own panel rows, not a server value"),
+    ("demo-plugins/opencode-usage-limits/README.md", r"one core-rendered panel", "not-a-fact", "the demo's own panel rows, not a server value"),
 )
 
 
@@ -1375,8 +1387,11 @@ class PublishedContracts(unittest.TestCase):
 
     def test_plugin_document_figures_are_registered(self):
         """Every numeric claim in the plugin documents is either pinned by a
-        Go test or declared not to be a server value (R9-C2's class). The
-        census owns completeness: a new figure in scope is red until it is
+        Go test or declared not to be a server value (R9-C2's class). A
+        figure is a number or number word followed by a unit noun
+        _FIGURE_UNITS names; a count stating a server value under a new noun
+        gets its noun added there. The census owns completeness: a new
+        figure in scope is red until it is
         registered, and a registry row that matches nothing is red, so a
         deleted or reworded figure cannot leave a dead row. A pinned row must
         name a test that exists under tests/_go."""

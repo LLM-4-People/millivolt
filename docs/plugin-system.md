@@ -85,7 +85,7 @@ generated [wire types](../sdk/abi/v1/messages.go) and
 - one event, `request.recorded`, carrying a redacted `Record`;
 - six bounded host imports: `mv_read_input`, `mv_write_output`, `mv_log`,
   `mv_emit_metric`, `mv_http_fetch_request` and `mv_http_fetch_response`;
-- a closed six-capability vocabulary gating those imports.
+- a closed vocabulary of six capabilities gating those imports.
 
 The install manifest never crosses the guest wire: it is a host-owned install
 declaration in `internal/plugins/manifest.go`, pinned by a host contract test
