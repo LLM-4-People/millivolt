@@ -700,7 +700,9 @@ Before startup, `dev.sh` derives a new metrics-only database: identifiers are
 replaced, content/headers/debug data are removed, and recorded timing, token and
 cost values are retained. The derivation runs the freshly built binary's
 `-migrate-db` pass before sealing the publication, so every migration and
-one-time repair is already applied. The source is opened read-only by the
+one-time repair is already applied.
+
+The source is opened read-only by the
 online-backup helper, the raw online snapshot is temporary and never served, and
 the redaction sidecar is revalidated before and after capture. Treat even the
 derived database as sensitive; retained usage and timestamps can reveal activity

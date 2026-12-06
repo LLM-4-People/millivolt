@@ -67,7 +67,7 @@ the zero placeholders below are computed at packaging time):
   "id": "opencode-usage-limits",
   "version": "0.7.1",
   "abi": "v1",
-  "min_millivolt": "0.4.26",
+  "min_millivolt": "0.4.29",
   "capabilities": [
     "log",
     "emit_metric",
