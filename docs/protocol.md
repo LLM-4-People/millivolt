@@ -519,9 +519,12 @@ in-band on the 200 is retried the same way while nothing content-bearing was
 relayed: the same availability and timeout vocabulary the status path treats
 as retryable (500 `server_error`, the 503 overloaded/unavailable family, the
 timeout spellings, the equivalent Anthropic/gateway spellings including
-`bad_gateway`, `gateway_timeout` and `upstream_error`, and the
-`engine_overloaded` capacity code) is dropped before the wire and the request
-re-sent, so the client never sees the failure.
+`bad_gateway`, `gateway_timeout` and `upstream_error`, the reseller
+`upstream_rate_limited` spelling, and the `engine_overloaded` capacity code) is
+dropped before the wire and the request re-sent, so the client never sees the
+failure. A reseller's `upstream_rate_limited` names its own upstream window -
+the same envelope arrives as a 503 with `Retry-After` while headers are free -
+so it is availability, not the in-band rate-limit deny that follows.
 
 A specific capacity code
 overrides the generic

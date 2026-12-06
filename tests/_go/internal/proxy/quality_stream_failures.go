@@ -410,6 +410,60 @@ func TestStreamProviderErrorNotDoubleSignaled(t *testing.T) {
 	}
 }
 
+// TestInBandUpstreamRateLimitedIsRetried pins the reseller failure shape the
+// live open-design.ai route reports: the same capacity condition arrives as an
+// HTTP 503 with Retry-After while headers are still free, and as an in-band
+// error event after a committed 200 when they are not. The in-band twin must be
+// recognized as the transient availability class the status path already
+// retries, dropped before the wire and re-sent - not relayed as an unknown
+// provider spelling. Request 06H4LQL9N30J7J9L2GDM4P69K0 hit exactly this
+// shape while the 503 twin of the same envelope was being retried.
+func TestInBandUpstreamRateLimitedIsRetried(t *testing.T) {
+	errChunk := `data: {"error":{"message":"[code=upstream_rate_limited] The service is temporarily busy. Please retry later.","type":"upstream_rate_limited","code":"upstream_rate_limited"}}` + "\n\n"
+	fresh := `data: {"id":"2","choices":[{"delta":{"role":"assistant"}}]}` + "\n\n" +
+		`data: {"id":"2","choices":[{"delta":{"content":"hello"}}]}` + "\n\n" +
+		`data: {"id":"2","choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		if calls.Add(1) == 1 {
+			w.Write([]byte(errChunk))
+		} else {
+			w.Write([]byte(fresh))
+		}
+		w.(http.Flusher).Flush()
+	}))
+	defer upstream.Close()
+
+	buf := metrics.NewBuffer(100)
+	srv := httptest.NewServer(New(config.Default(), buf))
+	defer srv.Close()
+
+	status, got := streamRequest(t, srv, upstream)
+	if status != 200 {
+		t.Fatalf("client status = %d, want 200", status)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("upstream calls = %d, want 2 (the in-band availability error is re-sent)", n)
+	}
+	if got != "\n"+fresh {
+		t.Fatalf("client body = %q, want the dropped error frame then the fresh stream %q", got, fresh)
+	}
+	recs := waitForRecord(t, buf, 1)
+	rec := recs[0]
+	if rec.IsError() || rec.ErrorType != "" {
+		t.Fatalf("the recovered request must be a clean success: %+v", rec)
+	}
+	if rec.Retries != 1 || len(rec.Attempts) != 1 {
+		t.Fatalf("Retries = %d, attempts = %d, want the one absorbed in-band attempt", rec.Retries, len(rec.Attempts))
+	}
+	if at := rec.Attempts[0]; at.StatusCode != 200 || at.ErrorType != "upstream_rate_limited" {
+		t.Fatalf("absorbed attempt must keep the provider envelope: %+v", at)
+	}
+}
+
 // TestResponsesAPIStreamHealthy: a Responses-API stream (no [DONE], terminal
 // response.completed event) is never misclassified as a void.
 func TestResponsesAPIStreamHealthy(t *testing.T) {

@@ -437,6 +437,13 @@ var retryableClasses = map[string]bool{
 	"upstream_error":            true, // millivolt's own transient class
 	"bad_gateway":               true,
 	"gateway_timeout":           true,
+	// A reseller's own upstream capacity failure. The same envelope arrives as
+	// an HTTP 503 with Retry-After while headers are free and in-band on a
+	// committed 200 when they are not, so the spelling belongs to the
+	// availability family the status path already retries, not to the in-band
+	// rate-limit deny: it names the provider's upstream window, never this
+	// client's request budget.
+	"upstream_rate_limited": true,
 }
 
 // timeoutClasses are the spellings that denote a timeout specifically, so the

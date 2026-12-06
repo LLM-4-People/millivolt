@@ -151,6 +151,7 @@ func TestInBandRetryable(t *testing.T) {
 		{"overloaded_error", "", true},
 		{"timeout_error", "", true},
 		{"engine_overloaded", "", true},
+		{"upstream_rate_limited", "", true},
 		{"invalid_request_error", "engine_overloaded", true},
 		{"invalid_request_error", "internal_error", false},
 		{"authentication_error", "server_error", false},
