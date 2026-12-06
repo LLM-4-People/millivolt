@@ -477,9 +477,9 @@ def check_release(checks: dict, errors: list[str]) -> None:
     for needle in publish_missing:
         errors.append(f"check.yml: publish guard is missing {needle}")
     publish_testing = jobs.get("publish-testing") or {}
-    if publish_testing.get("needs") != ["unit", "browser", "container"]:
-        errors.append("check.yml: publish-testing must still wait for unit, browser "
-                      "and container")
+    if publish_testing.get("needs") != ["static", "unit", "browser", "container"]:
+        errors.append("check.yml: publish-testing must still wait for static, unit, "
+                      "browser and container")
     publish_testing_if = " ".join(str(publish_testing.get("if", "")).split())
     publish_testing_missing = missing_needles(publish_testing_if, PUBLISH_TESTING_GUARD_NEEDLES)
     for needle in publish_testing_missing:

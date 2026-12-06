@@ -42,10 +42,10 @@ from .workflows_support import (
 REQUIRED_GATE_IF = (
     "always() && (contains(needs.*.result, 'failure') || "
     "contains(needs.*.result, 'cancelled') || "
-    "((needs.unit.result == 'skipped' || needs.browser.result == 'skipped' || "
-    "needs.container.result == 'skipped') && "
-    "!(needs.unit.result == 'skipped' && needs.browser.result == 'skipped' && "
-    "needs.container.result == 'skipped' && "
+    "((needs.static.result == 'skipped' || needs.unit.result == 'skipped' || "
+    "needs.browser.result == 'skipped' || needs.container.result == 'skipped') && "
+    "!(needs.static.result == 'skipped' && needs.unit.result == 'skipped' && "
+    "needs.browser.result == 'skipped' && needs.container.result == 'skipped' && "
     "((github.event_name == 'push' && github.ref == 'refs/heads/main') || "
     "(github.event_name == 'pull_request' && github.base_ref == 'main' && "
     "(github.event.action == 'closed' && github.event.pull_request.merged == true || "
@@ -244,6 +244,7 @@ def required_gate_failure(gate_if: str, needs: dict[str, str], event: dict) -> b
 
 
 GATE_SUITE_SUCCESS = {
+    "static": "success",
     "unit": "success",
     "browser": "success",
     "container": "success",
@@ -251,6 +252,7 @@ GATE_SUITE_SUCCESS = {
 }
 ALL_JOBS_SUCCESS = {**GATE_SUITE_SUCCESS, "escalation-proof": "success"}
 ALL_GATE_JOBS_SKIPPED = {
+    "static": "skipped",
     "unit": "skipped",
     "browser": "skipped",
     "container": "skipped",
@@ -269,6 +271,8 @@ CLOSED_TESTING_PR = gate_event("pull_request", base_ref="testing", action="close
                                merged=True, user="writer")
 REQUIRED_GATE_SCENARIOS = (
     ("every gate job succeeds", TESTING_PUSH, GATE_SUITE_SUCCESS, False),
+    ("a skipped static leg fails", TESTING_PUSH,
+     {**GATE_SUITE_SUCCESS, "static": "skipped"}, True),
     ("a skipped unit leg fails", TESTING_PUSH, {**GATE_SUITE_SUCCESS, "unit": "skipped"}, True),
     ("a skipped browser leg fails", TESTING_PUSH,
      {**GATE_SUITE_SUCCESS, "browser": "skipped"}, True),
@@ -380,8 +384,9 @@ def escalation_proof_errors(job: dict) -> list[str]:
         'select(.head_branch == "testing")',
         'select(.head_sha == $sha)',
         'select(.check_suite.id == $suite)',
-        'select(.name == "race")',
-        "if $success != 0",
+        'select(.name == "race (0/3)" or .name == "race (1/3)" or .name == "race (2/3)" or .name == "flake")',
+        "unique as $success",
+        "if ($success | length) == 4",
         "for attempt in 1 2 3 4",
         'wait_attempts=200',
         'for attempt in $(seq 1 "$wait_attempts")',
@@ -390,7 +395,7 @@ def escalation_proof_errors(job: dict) -> list[str]:
         'echo "::error::No escalation.yml pull_request run on testing exists for $HEAD_SHA."',
         'echo "::error::The escalation run for $HEAD_SHA was still pending after the bounded wait."',
         'echo "::error::The escalation run for $HEAD_SHA completed as ${run_conclusion:-unknown}."',
-        'echo "::error::The escalation run for $HEAD_SHA succeeded but its race job is $outcome."',
+        'echo "::error::The escalation run for $HEAD_SHA succeeded but its race legs and flake job are $outcome."',
     ):
         if needle not in run:
             errors.append("check.yml: escalation proof is missing " + needle)
@@ -473,7 +478,9 @@ def check_required_gate(checks: dict, errors: list[str]) -> None:
          "required escalation skip test"),
         ("needs.unit.result == 'skipped' || ", "false || ",
          "required unit skip test"),
-        ("!(needs.unit.result == 'skipped' && ", "!(false && ",
+        ("needs.static.result == 'skipped' || ", "false || ",
+         "required static skip test"),
+        ("!(needs.static.result == 'skipped' && ", "!(false && ",
          "required all-gates-skipped exception"),
         ("(github.event_name == 'push' && github.ref == 'refs/heads/main')", "false",
          "required main-push reuse"),
@@ -506,7 +513,10 @@ def check_escalation_proof_job(checks: dict, errors: list[str]) -> None:
             ('select(.check_suite.id == $suite)', "select(true)", "escalation suite boundary"),
             ('select(.status == "completed" and .conclusion == "success")', "select(false)",
              "escalation race success test"),
-            ("if $success != 0", "if true", "escalation race duplicate success test"),
+            ("if ($success | length) == 4", "if true",
+             "escalation duplicate success test"),
+            ('or .name == "flake"', "",
+             "escalation flake selector"),
         ):
             if old not in escalation_run:
                 errors.append(f"workflows self-check: cannot mutate the {label}")
@@ -725,7 +735,7 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
         for needle in (
             'select(.status == "completed" and .conclusion == "success")',
             "| unique as $success",
-            "($success | length) == 4",
+            "($success | length) == 7",
             'select(.status != "completed")',
             'select(.conclusion == "failure" or .conclusion == "cancelled"',
         ):

@@ -339,13 +339,16 @@ let _statusHtml = '';
 let _statusHtmlKey = '';
 // FLIGHT_RAIL_ORDER is the in-flight composition rail's display order and
 // segment class: sending states first, parked states last, so a queued tail
-// reads as one contiguous block. The vocabulary itself stays
-// LIVE_STATUS_FILTERS; this is presentation order only.
+// reads as one contiguous block. The status filter vocabulary stays
+// LIVE_STATUS_FILTERS with one throttled class; the rail splits that class by
+// wait cause (proxy admission vs upstream retry pacing) because the operator
+// needs to know which limit is holding the work. This is presentation only.
 const FLIGHT_RAIL_ORDER = [
   { name: 'streaming', cls: 'fm-streaming' },
   { name: 'pending', cls: 'fm-pending' },
   { name: 'paused', cls: 'fm-paused' },
-  { name: 'throttled', cls: 'fm-throttled' },
+  { name: 'queued', cls: 'fm-queued' },
+  { name: 'retrying', cls: 'fm-retrying' },
 ];
 
 function derive(data) {
@@ -357,6 +360,7 @@ function derive(data) {
   const ctr = data.counters || {};
   const liveBuckets = {};
   for (const name of Object.keys(LIVE_STATUS_FILTERS)) liveBuckets[name] = 0;
+  let retryingLive = 0;
   const liveSeen = new Set();
   const codeSeen = new Set();
   // The unfiltered case is the common one: hand back the ring array itself
@@ -377,6 +381,7 @@ function derive(data) {
     if (r.live) {
       const k = statusClass(r);
       if (k in liveBuckets) liveBuckets[k]++;
+      if (k === 'throttled' && r.retry_wait) retryingLive++;
       liveSeen.add(k);
     }
     if (Number(r.status_code) > 0) codeSeen.add(r.status_code);
@@ -391,19 +396,27 @@ function derive(data) {
   // in-flight tile stays event-live via the counters stream.
   const a = kpiNow();
   const inFlight = ctr.in_flight || 0;
-  // Live composition. "active" requests are sending now; "queued" ones are
-  // parked by the scheduler (429/5xx retry pacing, probe serialization,
-  // provider caps, operator holds). The status names are too wide for a
-  // 140px tile, so the summary keeps only those two totals - each short
-  // enough to survive the narrowest track - and the rail carries the exact
-  // per-state split with its hover/aria label.
+  // Live composition. "active" requests are sending now; the parked family is
+  // split by cause: a proxy admission or protection wait is queued, an
+  // upstream 429/5xx retry pacing wait is retrying, and an operator hold is
+  // paused. The status vocabulary is too wide for a 140px tile, so the summary
+  // names the active total and the largest parked cause; with nothing active
+  // it names the two largest parked causes. The rail carries the exact full
+  // split in its hover/aria label. A parked total is never labelled "queued"
+  // as a whole: that was the defect this split exists to prevent.
   const activeLive = liveBuckets.streaming + liveBuckets.pending;
-  const queuedLive = liveBuckets.throttled + liveBuckets.paused;
-  let flightLeft = '', flightRight = '', flightRightCls = '';
-  if (queuedLive) {
+  const queuedOnly = liveBuckets.throttled - retryingLive;
+  const parkedParts = [
+    { name: 'paused', count: liveBuckets.paused, cls: 'q-paused' },
+    { name: 'queued', count: queuedOnly, cls: 'q-queued' },
+    { name: 'retrying', count: retryingLive, cls: 'q-retrying' },
+  ].filter(part => part.count > 0).sort((a, b) => b.count - a.count);
+  let flightLeft = '', flightRight = '';
+  if (parkedParts.length) {
     if (activeLive) flightLeft = fmt(activeLive) + ' active';
-    flightRight = ocPopulation(queuedLive, OC_POPULATIONS.queued);
-    flightRightCls = liveBuckets.throttled ? 'q-throttled' : 'q-paused';
+    flightRight = parkedParts.slice(0, activeLive ? 1 : 2).map(part =>
+      `<span class="${part.cls}">${ocPopulation(part.count, OC_POPULATIONS[part.name])}</span>`
+    ).join(' · ');
   } else if (activeLive) {
     flightLeft = fmt(activeLive) + ' ' +
       (liveBuckets.streaming && liveBuckets.pending ? 'active'
@@ -411,21 +424,28 @@ function derive(data) {
   } else {
     flightLeft = 'active streams';
   }
+  const railCounts = {
+    streaming: liveBuckets.streaming,
+    pending: liveBuckets.pending,
+    paused: liveBuckets.paused,
+    queued: queuedOnly,
+    retrying: retryingLive,
+  };
   const flightParts = [];
-  for (const name of Object.keys(LIVE_STATUS_FILTERS)) {
-    if (liveBuckets[name]) flightParts.push(liveBuckets[name] + ' ' + name);
+  for (const seg of FLIGHT_RAIL_ORDER) {
+    if (railCounts[seg.name]) flightParts.push(railCounts[seg.name] + ' ' + seg.name);
   }
   const flightTitle = flightParts.length ? flightParts.join(' · ') : 'no in-flight requests';
   // One segment per non-zero state; flex shares keep it proportional while
   // min-width keeps a single parked request visible in a busy stream.
   let flightSegs = '';
   for (const seg of FLIGHT_RAIL_ORDER) {
-    if (liveBuckets[seg.name]) {
-      flightSegs += `<i class="fm-seg ${seg.cls}" style="flex:${liveBuckets[seg.name]}"></i>`;
+    if (railCounts[seg.name]) {
+      flightSegs += `<i class="fm-seg ${seg.cls}" style="flex:${railCounts[seg.name]}"></i>`;
     }
   }
   const flightMix = `<div class="flight-mix" role="img" aria-label="${escapeHtml(flightTitle)}" title="${escapeHtml(flightTitle)}">${flightSegs}</div>`;
-  const flightKey = FLIGHT_RAIL_ORDER.map(s => liveBuckets[s.name]).join(',');
+  const flightKey = FLIGHT_RAIL_ORDER.map(s => railCounts[s.name]).join(',');
   const totalCost = a.cost || 0;
   const cacheTotal = a.cache_read_tokens || 0;
   const inTotal = a.input_tokens || 0;
@@ -446,7 +466,7 @@ function derive(data) {
   if (_kpiHtmlKey !== kpiKey) {
     kpiHtml = `
     <div class="kpi"><h2>Request count</h2><div class="val">${vt(fmt(a.requests))}</div><div class="sub2">all tracked</div></div>
-    <div class="kpi k-flight"><h2>In-flight</h2><div class="val">${vt(fmt(inFlight))}</div><div class="sub2 flight-sub"><span>${flightLeft}</span>${flightRight ? `<span class="${flightRightCls}">${flightRight}</span>` : ''}</div>${flightMix}</div>
+    <div class="kpi k-flight"><h2>In-flight</h2><div class="val">${vt(fmt(inFlight))}</div><div class="sub2 flight-sub"><span class="flight-active">${flightLeft}</span>${flightRight ? `<span class="flight-parked" title="${escapeHtml(flightTitle)}">${flightRight}</span>` : ''}</div>${flightMix}</div>
     <div class="kpi k-cost"><h2>Total cost</h2><div class="val">${vt(fmtMoney(totalCost), 'est USD · ' + fmtMoney(totalCost))}</div><div class="sub2">${costPerReq != null ? vt('~' + fmtMoney(costPerReq) + '/req') : '-'}</div></div>
     <div class="kpi k-cost"><h2>Blended cost</h2><div class="val">${costPerMtok != null ? vt(fmtMoney(costPerMtok)) + '<span class="unit">/Mtok</span>' : '-'}</div><div class="sub2">${costPerMtok != null ? vt('priced in+out', 'blended over cost-reporting requests only') : '-'}</div></div>
     <div class="kpi"><h2>Tokens in/out</h2><div class="val val-duo">${vt(fmt(inTotal), fmtFull(inTotal))}<span class="unit">/</span>${vt(fmt(outTotal), fmtFull(outTotal))}</div><div class="sub2">${reasonTotal > 0 ? vt('reasoning ' + fmt(reasonTotal) + ' tok', 'reasoning ' + fmtFull(reasonTotal) + ' tok') : 'no reasoning'}</div></div>

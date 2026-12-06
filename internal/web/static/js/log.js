@@ -337,14 +337,28 @@ $('tbl-requests').addEventListener('click', e => {
     document.querySelectorAll(`tr.retry-sub[data-retry-of="${CSS.escape(id)}"]`).forEach(tr => { tr.hidden = open; });
     return;
   }
-  // A request row opens its detail drawer. Retry sub-rows carry the parent's
-  // data-id plus data-attempt (the attempt index), so clicking one opens
-  // that exact attempt inside the request's drawer; the request's own row
-  // (no data-attempt) opens the request detail.
+  // A retry sub-row is an inline disclosure: it opens the full retained error
+  // message and the attempt facts in place, without leaving the log. Only the
+  // request's own row opens the drawer.
+  const sub = e.target.closest('tr.retry-sub[data-attempt-key]');
+  if (sub) { toggleRetrySub(sub); return; }
   const tr = e.target.closest('.exp-row[data-id]');
-  if (tr && tr.dataset.attempt !== undefined) openDrawerAttempt(tr.dataset.id, tr.dataset.attempt);
-  else if (tr) openDrawer(tr.dataset.id);
+  if (tr) openDrawer(tr.dataset.id);
 });
+
+// toggleRetrySub opens or closes one absorbed attempt in place. The set is the
+// renderer's one state owner, so a live re-render re-applies it.
+function toggleRetrySub(tr) {
+  const key = tr.dataset.attemptKey;
+  if (!key) return;
+  const open = !retryOpen.has(key);
+  if (open) retryOpen.add(key); else retryOpen.delete(key);
+  tr.classList.toggle('open', open);
+  tr.setAttribute('aria-expanded', String(open));
+  tr.title = (open ? 'hide' : 'show') + ' attempt details';
+  const caret = tr.querySelector('.retry-caret');
+  if (caret) caret.textContent = open ? '▾' : '▸';
+}
 
 // The drawer paints the same live pills in its status row; a pressed pill must
 // act there too, not only in the log.
@@ -362,15 +376,15 @@ $('tbl-requests').addEventListener('click', e => {
   if (e.target.closest('[data-log-clear]')) clearLogScope();
 });
 
-// An attempt sub-row is a row, not a control, so it needs the keyboard press
-// that a row cannot get from the browser. The main rows already carry the
-// focusable opener button; the sub-rows are only reachable if the row itself
-// is a tab stop, which log_rows marks. A press on a nested control stays with
-// that control.
+// An attempt sub-row is a disclosure, not a navigation control, so it needs
+// the keyboard press that a table row cannot get from the browser. The main
+// rows already carry the focusable opener button; the sub-rows are reachable
+// because the row itself is a tab stop, which log_rows marks. A press on a
+// nested control stays with that control.
 $('tbl-requests').addEventListener('keydown', e => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
-  const tr = e.target.closest('tr.retry-sub[data-id]');
+  const tr = e.target.closest('tr.retry-sub[data-attempt-key]');
   if (!tr || e.target !== tr) return;
   e.preventDefault();
-  openDrawerAttempt(tr.dataset.id, tr.dataset.attempt);
+  toggleRetrySub(tr);
 });

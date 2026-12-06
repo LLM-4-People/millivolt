@@ -859,16 +859,22 @@ Chart preset, timeframe, percentile and series visibility persist in browser sto
 These saved views are local browser state, not shared server settings.
 
 The In-flight tile separates work that is sending from work the scheduler is
-parking. Its summary names the two totals that fit the narrowest tile - active
-and queued - and the composition rail under the value splits every live state
-(sending, pending, operator-paused, throttled) by color; hovering the rail, or
-focusing it with assistive technology, reads the exact per-state counts.
+parking. Its summary names the active total and the largest parked cause, and
+when nothing is active it names the two largest parked causes, each in its own
+color, so the narrowest tile never calls a paused or retrying request queued.
+The composition rail under the value splits every live state (sending, pending,
+operator-paused, proxy-queued, retrying) by color. Hovering the rail, or
+focusing it with assistive technology, reads the exact per-state counts,
+including a parked state the summary had no room to name.
 
-A queued request is one the proxy has not sent upstream yet: it can be
-waiting in the admission queue (per-key concurrency, pacing, a provider cap
-or an operator hold) or in the retry send gate behind a 429/5xx pacing
-window. The request table marks the same state with the `throttled` pill, and the
-status selector can filter on it.
+A queued request is one the proxy has not sent upstream yet. The live pill
+splits that family by cause: `queued` means the proxy's own admission or
+protection gate is parking it (per-key concurrency, a provider cap or an
+error-storm gate), `paused` is an operator hold, and `retrying` means the retry
+send gate is
+waiting on an upstream 429/5xx pacing window or the shared probe turn such a
+failure armed. The status selector still treats both as `throttled`, and the
+admission queue and retry gate remain distinct scheduler populations.
 
 Explorer dimensions are Providers, Models, Client, Conversations, Tools, Time,
 Status, Errors and Keys. Their meanings are server-owned: model grouping and
@@ -925,6 +931,9 @@ without spending either budget, so the tail is what explains a long parked
 request.
 Click the detail arrow or a non-link row cell to open its
 drawer; previous/next controls navigate requests without changing the scope.
+A retry sub-row is an inline disclosure: opening it shows the full retained
+provider message and the attempt's own facts in place. It never opens a second
+drawer or replaces the request being read.
 
 The inspector presents available facts in four classified groups.
 
@@ -945,10 +954,16 @@ active group and collapse choices survive live updates.
 
 A typed 429 is flow control, so its reason, code and message stay in the
 rate-limit card instead of the error alert; a rate limit carried by a non-429
-status is a final failure and renders the alert like any other.
+status is a final failure and renders the alert like any other. The card names
+the provider's retry hint, the request's own queue wait and its retry count; a
+scheduler wait is not presented as an upstream rate limit.
+
 An in-band upstream response that arrived after a committed success is disclosed
-in Diagnostics rather than counted as a retry. Live pause and throttle state
-appear as explicit rows while a request is in flight.
+in Diagnostics rather than counted as a retry. Live pause and wait state appear
+as explicit rows while a request is in flight, split into operator pause, proxy
+queue and retry wait. Absorbed attempts expand inside Diagnostics, with the full
+retained message visible immediately and their provider facts and response
+headers one disclosure away.
 
 Copy actions cover the values that matter (identifiers, paths, models, headers,
 error detail and captured bodies), field-list cards and the header's JSON

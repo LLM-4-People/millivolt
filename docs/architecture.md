@@ -50,11 +50,15 @@ goroutines concurrently with test reads, so a raw buffer sink races them.
 
 [version.go](../version.go) owns VERSION validation and SemVer precedence. The
 [workflow](../.github/workflows/check.yml) owns the promotion gate and release
-publication: `unit`, `browser` and `container` run the full gate on all
-`testing` pull requests, non-docs `testing` pushes, and manually pushed `v*`
+publication: `static`, `unit`, `browser` and `container` run the full gate on
+all `testing` pull requests, non-docs `testing` pushes, and manually pushed `v*`
 tags, plus Dependabot's `main` PRs; docs and site-only pushes use `docs.yml`.
 
-The three gate jobs start independently and `required` aggregates them.
+`static` owns the single-run source, Python and jsdom suites. `unit` is a
+three-leg matrix of disjoint Go shards selected by `tests/shard.py`, and every
+leg re-proves the race/plain partition against `go test -list` before it builds.
+
+The four gate jobs start independently and `required` aggregates them.
 `required` reuses that gate for ordinary promotions by requiring the head to
 be the current `testing` tip, `main` to be already merged back into it, a
 successful full-gate record for that exact commit or for the closest gated
@@ -67,12 +71,13 @@ The shipped `LICENSE` and `THIRD_PARTY_NOTICES.md` are docs-filter paths but
 release-bearing; the generated docs index is the reverse exception.
 
 A non-Dependabot promotion also requires a successful
-[escalation](../.github/workflows/escalation.yml) run (forced full-race sweep
-plus the repeated clock-sensitive flake sweep) for the reviewed head; the
-proof fails closed while that run is missing, pending, failed, from another
-workflow, branch or commit. Pending exact check runs get a short bounded wait
-and the proof fails closed if they are still pending; let the `testing` push
-gate finish before opening or re-running a promotion PR.
+[escalation](../.github/workflows/escalation.yml) run (a three-leg forced
+full-race matrix plus the repeated clock-sensitive flake sweep, which runs
+beside the matrix) for the reviewed head; the proof requires every leg and
+fails closed while that run is missing, pending, failed, from another workflow,
+branch or commit. Pending exact check runs get a short bounded wait and the
+proof fails closed if they are still pending; let the `testing` push gate finish
+before opening or re-running a promotion PR.
 
 Docs/site-only promotions skip the VERSION and full-gate proofs and validate
 docs, workflow policy and the site in `required`. The `required` job has a
@@ -212,7 +217,11 @@ tests.
 
 Queue visibility has one owner across both park points: the bounded admission
 FIFO and `WaitSend`'s send gate. Every parked request publishes the live
-queued edge (`Throttled`) for the whole wait and clears it on the grant.
+queued edge (`Throttled`) for the whole wait and clears it on the grant. The
+edge carries `RetryWait` when the send gate is the park point, which is retry
+pacing after an upstream 429/5xx rather than the proxy's own admission limit;
+the dashboard presents that as `retrying` and every admission or protection
+wait as `queued`. The status filter keeps one `throttled` class over both.
 
 `Stats` reports send-gate waiters separately (`SendWaiters`) and the operator
 snapshots add them to the global and per-provider queue totals, so a 429

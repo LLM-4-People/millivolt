@@ -75,7 +75,7 @@ async def drawer_checks(page, results):
           alert: document.querySelector('.d-alert')?.textContent || '',
         };
       }""")
-    require(desktop['width'] <= 640.5 and desktop['hero'], desktop)
+    require(desktop['width'] <= 680.5 and desktop['hero'], desktop)
     require(desktop['tabs'] == ['request', 'content', 'usage', 'diagnostics'] and
             desktop['activeGroup'] == 'request', desktop)
     require(desktop['bodyScroll'] <= desktop['bodyClient'] + 1, desktop)

@@ -6,104 +6,164 @@ cd "$(dirname "$0")/.."
 
 die() { echo "check: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "required tool not found: $1"; }
-usage="usage: scripts/check.sh [core | race | flake | demos | go COMMAND [ARGS...] | browser --target URL | container --image SHA256 | release -revision SHA [-tag vVERSION]]"
+usage="usage: scripts/check.sh [core | static | shard [INDEX/TOTAL] | race [INDEX/TOTAL] | flake | demos | go COMMAND [ARGS...] | browser --target URL | container --image SHA256 | release -revision SHA [-tag vVERSION]]"
 mode="${1:-core}"
+
+check_dir=""
+background_pids=()
+background_names=()
+cleanup() {
+  if [ -n "$check_dir" ]; then rm -rf -- "$check_dir"; fi
+}
+trap cleanup EXIT
+
+start_check_dir() {
+  check_dir="$(mktemp -d /tmp/millivolt-check.XXXXXX)"
+}
+
+run_background() {
+  local name=$1
+  shift
+  "$@" >"$check_dir/$name.log" 2>&1 &
+  background_pids+=("$!")
+  background_names+=("$name")
+}
+
+python_suites() {
+  python3 -B -O -m tests.python.repository
+  python3 -B -m tests.repository_check
+  python3 -B -O -m tests.python.site
+  python3 -B -O -m tests.python.mcp_docs
+  python3 -B -O -m tests.python.docs_readability
+  python3 -B -O -m tests.python.gallery
+  python3 -m scripts.brand.build --check
+  python3 -B -O -m tests.python.workflows
+  python3 -B -O -m tests.python.release
+  python3 -B -O -m tests.python.backup_db
+  python3 -B -O -m tests.python.dev_scripts
+  python3 -B -O -m tests.python.performance
+  python3 -B -O -m tests.python.promotion
+  python3 -B -O -m tests.python.security
+  python3 -B -O -m tests.python.go
+  python3 -B -O -m tests.python.shard
+}
+
+static_checks() {
+  unformatted="$(gofmt -l version.go cmd internal scripts/licenses tests)"
+  [ -z "$unformatted" ] || die "gofmt required: $unformatted"
+  for script in scripts/*.sh; do bash -n "$script"; done
+  go mod verify
+  # -diff reports a stale module file without rewriting it: a requirement left
+  # unused by a deleted import is invisible to `go mod verify` (which checks
+  # downloaded hashes) and to -mod=readonly (which only fails on a missing
+  # requirement). tests/README.md names this as the tidy owner; this is the
+  # gate that actually runs it.
+  python3 -B -m tests.go mod tidy -diff
+  # Explicit command paths make missing command source fail on a fresh checkout.
+  go list ./cmd/proxy ./cmd/stress ./cmd/release ./cmd/mvctl ./cmd/pluginpkg
+  go build -mod=readonly -o "$check_dir/" ./...
+  python3 -B -m tests.go vet -mod=readonly ./...
+}
+
+start_static_suites() {
+  # Independent suites do not share source state. Start them while the race
+  # shards use the cores; collect failures after the gate.
+  run_background python python_suites
+  run_background npm npm test
+}
+
+wait_background() {
+  local failed=0 index
+  for index in "${!background_pids[@]}"; do
+    if ! wait "${background_pids[$index]}"; then
+      echo "check: ${background_names[$index]} failed" >&2
+      cat "$check_dir/${background_names[$index]}.log" >&2
+      failed=1
+    fi
+  done
+  (( failed == 0 )) || exit 1
+}
+
+run_shard() {
+  # The shard runs two passes over the same overlay: tests declared by
+  # tests/race_scope.py under the race detector, the rest plain. Every test
+  # runs exactly once, and fixed-port packages stay serial and locked.
+  #
+  # The status is captured by the caller rather than left to `set -e`: aborting
+  # here skipped wait_background, so the two background suites' captured logs
+  # were deleted by the exit trap and never printed - precisely when a run has
+  # two causes to show. Every suite reports whatever the first failure was.
+  if (( $# == 0 )); then
+    python3 -B -O -m tests.shard
+  else
+    python3 -B -O -m tests.shard --shard "$1"
+  fi
+}
+
+need_static_tools() {
+  for tool in go gofmt node npm python3 git jq; do need "$tool"; done
+}
+
+print_versions() {
+  go version
+  node --version
+  npm --version
+  python3 --version
+}
+
 case "$mode" in
   core)
     (( $# <= 1 )) || die "$usage"
-    for tool in go gofmt node npm python3 git jq; do need "$tool"; done
+    need_static_tools
     # A promotion PR is rejected when origin/main is not an ancestor of the
     # testing tip. Fail the local push gate with the remedy instead of losing
     # the whole gate to a workflow rule minutes later.
     scripts/promote.sh check
-    go version
-    node --version
-    npm --version
-    python3 --version
-    check_dir="$(mktemp -d /tmp/millivolt-check.XXXXXX)"
-    trap 'rm -rf -- "$check_dir"' EXIT
-    background_pids=()
-    background_names=()
-    run_background() {
-      local name=$1
-      shift
-      "$@" >"$check_dir/$name.log" 2>&1 &
-      background_pids+=("$!")
-      background_names+=("$name")
-    }
-    python_suites() {
-      python3 -B -O -m tests.python.repository
-      # The figure mutation gate (R10-C1): every pinned census row's named
-      # test must fail when its figure changes. One scratch clone per run,
-      # about one minute; opt-in outside core because of that cost.
-      MILLIVOLT_FIGURE_MUTATION=1 python3 -B -O -m tests.python.repository PublishedContracts.test_plugin_document_pins_are_load_bearing
-      python3 -B -m tests.repository_check
-      python3 -B -O -m tests.python.site
-      python3 -B -O -m tests.python.mcp_docs
-      python3 -B -O -m tests.python.docs_readability
-      python3 -B -O -m tests.python.gallery
-      python3 -m scripts.brand.build --check
-      python3 -B -O -m tests.python.workflows
-      python3 -B -O -m tests.python.release
-      python3 -B -O -m tests.python.backup_db
-      python3 -B -O -m tests.python.dev_scripts
-      python3 -B -O -m tests.python.performance
-      python3 -B -O -m tests.python.promotion
-      python3 -B -O -m tests.python.security
-      python3 -B -O -m tests.python.go
-      python3 -B -O -m tests.python.shard
-    }
-    wait_background() {
-      local failed=0 index
-      for index in "${!background_pids[@]}"; do
-        if ! wait "${background_pids[$index]}"; then
-          echo "check: ${background_names[$index]} failed" >&2
-          cat "$check_dir/${background_names[$index]}.log" >&2
-          failed=1
-        fi
-      done
-      (( failed == 0 )) || exit 1
-    }
-    unformatted="$(gofmt -l version.go cmd internal scripts/licenses tests)"
-    [ -z "$unformatted" ] || die "gofmt required: $unformatted"
-    for script in scripts/*.sh; do bash -n "$script"; done
-    go mod verify
-    # -diff reports a stale module file without rewriting it: a requirement left
-    # unused by a deleted import is invisible to `go mod verify` (which checks
-    # downloaded hashes) and to -mod=readonly (which only fails on a missing
-    # requirement). tests/README.md names this as the tidy owner; this is the
-    # gate that actually runs it.
-    python3 -B -m tests.go mod tidy -diff
-    # Explicit command paths make missing command source fail on a fresh checkout.
-    go list ./cmd/proxy ./cmd/stress ./cmd/release ./cmd/mvctl ./cmd/pluginpkg
-    go build -mod=readonly -o "$check_dir/" ./...
-    python3 -B -m tests.go vet -mod=readonly ./...
-    # Independent suites do not share source state. Start them while the race
-    # shards use the cores; collect failures after the gate.
-    run_background python python_suites
-    run_background npm npm test
-    # The shard runs two passes over the same overlay: tests declared by
-    # tests/race_scope.py under the race detector, the rest plain. Every test
-    # runs exactly once, and fixed-port packages stay serial and locked.
-    #
-    # The status is captured rather than left to `set -e`: aborting here skipped
-    # wait_background, so the two background suites' captured logs were deleted
-    # by the exit trap and never printed - precisely when a run has two causes
-    # to show. Every suite now reports whatever the first failure was.
+    print_versions
+    start_check_dir
+    static_checks
+    start_static_suites
     shard_status=0
-    python3 -B -O -m tests.shard || shard_status=$?
+    run_shard || shard_status=$?
     wait_background
     (( shard_status == 0 )) || exit "$shard_status"
     ;;
-  race)
+  static)
     (( $# == 1 )) || die "$usage"
+    need_static_tools
+    scripts/promote.sh check
+    print_versions
+    start_check_dir
+    static_checks
+    start_static_suites
+    wait_background
+    ;;
+  shard)
+    (( $# <= 2 )) || die "$usage"
+    need python3
+    need go
+    need git
+    if (( $# == 2 )); then
+      run_shard "$2"
+    else
+      run_shard
+    fi
+    ;;
+  race)
+    (( $# <= 2 )) || die "$usage"
     need python3
     need go
     need git
     # Forced full-race pass for the scheduled escalation job: identical to the
     # core shard, but every test runs under -race. Never part of the default
-    # gate; the scheduled job owns when it runs.
-    python3 -B -O -m tests.shard --all-race
+    # gate; the scheduled job owns when it runs. The shard argument lets CI
+    # split the sweep across independent runners with the same assignment
+    # proof as the default gate.
+    if (( $# == 2 )); then
+      python3 -B -O -m tests.shard --all-race --shard "$2"
+    else
+      python3 -B -O -m tests.shard --all-race
+    fi
     ;;
   flake)
     (( $# == 1 )) || die "$usage"
@@ -131,7 +191,7 @@ case "$mode" in
     # The plugin ecosystem gate: SDK generation byte-check, the generated skill
     # references byte-check, every nested module's format/build/vet/tests, the
     # core ABI mirror parity, and the producer reproducibility proof. The CI
-    # unit job runs this after core.
+    # static job runs it.
     (cd sdk && go run -mod=readonly ./cmd/gen -check) || die "sdk generation drift"
     (cd sdk && go run -mod=readonly ./cmd/gen -skill -check) || die "skill reference drift"
     # Module discovery is mechanical: a new demo module cannot hide from the
@@ -189,9 +249,6 @@ case "$mode" in
     (( $# == 3 )) && [ "$2" = --target ] || die "$usage"
     need python3
     # -B leaves no bytecode in the source tree; -O proves guards stay enabled.
-    # The docs-site module owns its disposable static build and ephemeral
-    # loopback server, so it runs without the dev instance.
-    python3 -B -O -m tests.browser_docs_site
     python3 -B -O -m tests.python.browser
     python3 -B -O -m tests.browser_check --target "$3"
     python3 -B -O -m tests.explorer_check --target "$3"

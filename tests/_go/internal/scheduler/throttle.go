@@ -200,7 +200,10 @@ func TestThrottleOnThrottleHook(t *testing.T) {
 	go func() {
 		r2, err := s.AcquireWith(ctx, "p|k2", 0, WaiterHooks{
 			Provider: "p",
-			OnThrottle: func() {
+			OnThrottle: func(retryWait bool) {
+				if retryWait {
+					t.Errorf("admission OnThrottle reported a retry wait")
+				}
 				throttled.Store(true)
 			},
 			OnUnthrottle: func() {

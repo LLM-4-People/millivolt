@@ -94,6 +94,9 @@ function rowFocusKey(el) {
   const row = `tr.exp-row[data-id="${CSS.escape(id)}"] `;
   if (el.hasAttribute('data-open-req')) return row + 'button[data-open-req]';
   if (el.hasAttribute('data-retry-for')) return row + 'button[data-retry-for]';
+  if (el.hasAttribute('data-attempt-key')) {
+    return `tr.retry-sub[data-attempt-key="${CSS.escape(el.getAttribute('data-attempt-key'))}"]`;
+  }
   if (el.matches('a.ent-link[href]')) return row + `a.ent-link[href="${CSS.escape(el.getAttribute('href'))}"]`;
   return null;
 }
@@ -146,19 +149,34 @@ function debugBadge(r) {
   return ` <button type="button" class="pill debug" data-edit-debug title="full debug capture - click to edit the session">dbg</button>`;
 }
 
+// liveWaitKind is the one presentation split inside the throttled class:
+// "queued" means the proxy's own admission or protection gate is parking the
+// request, while "retrying" means the retry send gate is waiting on an upstream
+// 429/5xx (or the shared probe turn that failure armed). The status filter
+// still treats both as throttled work.
+function liveWaitKind(r) {
+  if (r && r.paused) return 'paused';
+  if (!r || !r.throttled) return '';
+  return r.retry_wait ? 'retrying' : 'queued';
+}
+
 // liveStatusCell is the one owner of the in-flight status pill (log row +
 // drawer). Classification is statusClass(); the retry badge stays outside so
 // reqRow can concatenate it - the drawer's status row carries no retry badge,
 // only the debug pill above. The drawer's status row uses this helper directly.
-// The two actionable pills are buttons, because opening the hold and the
-// throttling rule is otherwise a pointer-only gesture.
+// Paused and queued are actionable buttons, because opening the hold and the
+// throttling rule is otherwise a pointer-only gesture. A retrying request is
+// waiting on the upstream, not on a local rule, so its pill is informational.
 function liveStatusCell(r) {
   const sc = statusClass(r);
   if (sc === 'paused') {
     return `<button type="button" class="pill paused" data-edit-pause title="held by operator pause - click to edit the hold">paused</button>` + debugBadge(r);
   }
   if (sc === 'throttled') {
-    return `<button type="button" class="pill throttled" data-edit-limit title="queued by the proxy - not yet sent upstream; click to edit provider limits">throttled</button>` + debugBadge(r);
+    if (liveWaitKind(r) === 'retrying') {
+      return `<span class="pill throttled retry-wait" title="waiting to retry after an upstream 429 or 5xx - not streaming yet">retrying</span>` + debugBadge(r);
+    }
+    return `<button type="button" class="pill throttled queue-wait" data-edit-limit title="queued by the proxy - waiting for a concurrency, provider or protection slot; click to edit provider limits">queued</button>` + debugBadge(r);
   }
   const title = sc === 'streaming' ? 'request in flight - streaming' : 'request in flight - pending';
   return `<span class="pill live" title="${title}">${sc}</span>` + debugBadge(r);
@@ -255,6 +273,13 @@ function retryOrdinal(r, index) {
   return pos < 0 ? index + 1 : pos + 1;
 }
 
+// retryOpen is the request log's inline attempt disclosure state, keyed by
+// request id and attempts-array index. The table re-renders on live updates,
+// so the renderer re-applies this set instead of letting an open message snap
+// shut. It never navigates: the drawer stays a separate, deliberate action.
+const retryOpen = new Set();
+const retrySubKey = (r, index) => String(r && r.id) + ':' + String(index);
+
 function reqRow(r, sepLabel) {
   const sep = daySepHTML(r.id, sepLabel);
   // In-flight (a "begin" lifecycle record): not yet finalized - no status_code
@@ -342,13 +367,20 @@ function reqRow(r, sepLabel) {
     const asc = attemptPillClass(a);
     const when = a.at ? new Date(a.at).toLocaleTimeString() : '-';
     const label = a.error_type || (a.status_code ? 'http ' + a.status_code : 'transport');
-    // The sub-row is a keyboard stop as well as a click target, so it is
-    // announced as the control it is; the row's own cells stay the reading,
-    // and the name states the attempt and its outcome.
-    return `<tr class="retry-sub exp-row" role="button" aria-label="${escapeHtml(`open attempt ${pos + 1} of ${label} at ${when} - ${a.error_msg || a.error_type || '-'}`)}" data-retry-of="${escapeHtml(r.id)}" data-id="${escapeHtml(r.id)}" data-attempt="${i}" title="open request ${escapeHtml(r.id)} (attempt ${pos + 1})" tabindex="0" hidden>
+    const key = retrySubKey(r, i);
+    const open = retryOpen.has(key);
+    const extras = [];
+    if (a.error_code) extras.push('code ' + a.error_code);
+    if (a.retry_after_ms) extras.push('retry-after ' + fmtDur(a.retry_after_ms));
+    if (a.provider_request_id) extras.push('req ' + a.provider_request_id);
+    if (a.provider_server) extras.push('server ' + a.provider_server);
+    // The sub-row is a keyboard stop as well as a disclosure, so it is
+    // announced as the control it is; the row's own cells stay the reading.
+    // It shows the full retained message when opened, never navigates.
+    return `<tr class="retry-sub exp-row${open ? ' open' : ''}" role="button" aria-expanded="${open ? 'true' : 'false'}" aria-label="${escapeHtml(`${open ? 'hide' : 'show'} attempt ${pos + 1} details for ${label} at ${when} - ${a.error_msg || a.error_type || '-'}`)}" data-retry-of="${escapeHtml(r.id)}" data-id="${escapeHtml(r.id)}" data-attempt-key="${escapeHtml(key)}" title="${open ? 'hide' : 'show'} attempt ${pos + 1} details" tabindex="0" hidden>
       <td>${when}</td>
-      <td colspan="${RETRY_LABEL_COLS}" class="retry-sub-label"><span class="retry-tick">↳</span> attempt ${pos + 1} <span class="pill ${asc}">${a.status_code || '-'}</span> <span>${escapeHtml(label)}</span></td>
-      <td colspan="${REQ_COLS - 1 - RETRY_LABEL_COLS}" class="retry-sub-msg" title="${escapeHtml(a.error_msg || '')}"><span class="retry-sub-text">${escapeHtml(a.error_msg || '-')}</span></td>
+      <td colspan="${RETRY_LABEL_COLS}" class="retry-sub-label"><span class="retry-tick">↳</span> attempt ${pos + 1} <span class="pill ${asc}">${a.status_code || '-'}</span> <span>${escapeHtml(label)}</span> <span class="retry-caret" aria-hidden="true">${open ? '▾' : '▸'}</span></td>
+      <td colspan="${REQ_COLS - 1 - RETRY_LABEL_COLS}" class="retry-sub-msg" title="${escapeHtml(a.error_msg || '')}"><span class="retry-sub-text">${escapeHtml(a.error_msg || '-')}</span>${extras.length ? `<span class="retry-sub-extra">${escapeHtml(extras.join(' · '))}</span>` : ''}</td>
     </tr>`;
   }).join('');
   return sep + main + subs;
@@ -480,6 +512,6 @@ function reqWidthRelevant(prev, rec) {
     prev.model !== rec.model || prev.status_code !== rec.status_code ||
     (prev.attempts?.length || 0) !== (rec.attempts?.length || 0) ||
     !!prev.live !== !!rec.live || !!prev.paused !== !!rec.paused ||
-    !!prev.throttled !== !!rec.throttled || !!prev.stream !== !!rec.stream ||
-    !!prev.debug !== !!rec.debug;
+    !!prev.throttled !== !!rec.throttled || !!prev.retry_wait !== !!rec.retry_wait ||
+    !!prev.stream !== !!rec.stream || !!prev.debug !== !!rec.debug;
 }

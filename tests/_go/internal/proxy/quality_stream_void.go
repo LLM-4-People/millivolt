@@ -299,10 +299,19 @@ func TestStreamRetryStormRejectionSurfacesInBand(t *testing.T) {
 	cfg.MaxRetries = 0      // request 1 surfaces its 503 without any retry
 	cfg.StormMaxRetries = 0 // no storm-budget retry either: the 503 surfaces, the storm stays tripped
 	cfg.QualityRetries = 1
-	// Request 2's first send waits one backoff (15ms <= 20ms max) and passes;
-	// the absorb's quality-failure observation doubles the backoff (30ms), so
-	// the QUALITY RE-SEND's wait is the one that exceeds the max wait.
-	cfg.StormMaxWait = 20 * time.Millisecond
+	// Request 2's first send waits one 5ms backoff and passes with a 95ms
+	// margin under the 100ms max wait. The absorb's quality-failure
+	// observation then multiplies the backoff by 100 (500ms, under the 1s
+	// MaxBackoff), so the QUALITY RE-SEND's wait is the one that exceeds the
+	// max wait, with a 400ms separation between its kick and its deadline.
+	// The margins matter: a keepalive pacer commits 200 SSE on the first
+	// scheduler wait, so a first-send rejection and a re-send rejection
+	// produce the same client-visible stream; only the re-send rejected AFTER
+	// the absorbed attempt exercises this test's accounting.
+	cfg.StormInitialBackoff = 5 * time.Millisecond
+	cfg.StormMaxBackoff = time.Second
+	cfg.StormBackoffMultiplier = 100
+	cfg.StormMaxWait = 100 * time.Millisecond
 	buf := metrics.NewBuffer(100)
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -342,6 +351,65 @@ func TestStreamRetryStormRejectionSurfacesInBand(t *testing.T) {
 		!rej.HasRateLimit() || rej.IsError() || rej.Retries != 1 || len(rej.Attempts) != 1 ||
 		rej.Attempts[0].StatusCode != 200 {
 		t.Fatalf("streaming storm rejection must record the decided 429 with the absorbed attempt: %+v", rej)
+	}
+}
+
+// TestStreamStormQueueRejectionBeforeSendStaysInBand: a stream refused by the
+// storm gate before its first upstream attempt still answers in-band, because
+// the queued request's keepalive pacer committed 200 SSE on the wait itself.
+// No upstream attempt exists, so the record carries no absorbed attempt, but
+// the decided 429 and the storm class must still describe the turn. The
+// backoff outlives the max wait by two orders of magnitude: the gate is
+// closed from the first check, so this path is deterministic.
+func TestStreamStormQueueRejectionBeforeSendStaysInBand(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(503)
+	}))
+	defer upstream.Close()
+
+	cfg := stormTestConfig()
+	cfg.MaxRetries = 0      // request 1 surfaces its 503 without any retry
+	cfg.StormMaxRetries = 0 // no storm-budget retry either: the 503 surfaces, the storm stays tripped
+	cfg.StormInitialBackoff = time.Second
+	cfg.StormMaxBackoff = time.Second
+	cfg.StormMaxWait = 10 * time.Millisecond
+	buf := metrics.NewBuffer(10)
+	srv := httptest.NewServer(New(cfg, buf))
+	defer srv.Close()
+
+	// Request 1 trips the storm (503) and surfaces it.
+	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer sk-k")
+	req.Header.Set("X-Proxy-Base-URL", upstream.URL)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 503 || calls.Load() != 1 {
+		t.Fatalf("storm trip request: status=%d calls=%d", resp.StatusCode, calls.Load())
+	}
+
+	status, got := streamRequest(t, srv, upstream)
+	if status != 200 {
+		t.Fatalf("stream status = %d, want 200 (keepalive-committed rejection must be in-band)", status)
+	}
+	if !strings.Contains(got, `data: {"error"`) || !strings.Contains(got, "error storm protection") {
+		t.Fatalf("storm rejection must surface in-band: %s", got)
+	}
+	if strings.Count(got, "data: [DONE]") != 1 {
+		t.Fatalf("exactly one [DONE] expected: %s", got)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("upstream calls = %d, want 1 (the gate refused the first send)", n)
+	}
+	rej := waitForRecord(t, buf, 2)[1]
+	if rej.StatusCode != 429 || rej.ErrorType != "storm_queue_full" ||
+		!rej.HasRateLimit() || rej.IsError() || rej.Retries != 0 || len(rej.Attempts) != 0 {
+		t.Fatalf("pre-send storm rejection must record the decided 429 without an attempt: %+v", rej)
 	}
 }
 

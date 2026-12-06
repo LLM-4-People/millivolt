@@ -1016,15 +1016,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.publishUpdate(rec)
 			hookMu.Unlock()
 		},
-		OnThrottle: func() {
+		OnThrottle: func(retryWait bool) {
 			hookMu.Lock()
 			rec.Throttled = true
+			rec.RetryWait = retryWait
 			s.publishUpdate(rec)
 			hookMu.Unlock()
 		},
 		OnUnthrottle: func() {
 			hookMu.Lock()
 			rec.Throttled = false
+			rec.RetryWait = false
 			s.publishUpdate(rec)
 			hookMu.Unlock()
 		},

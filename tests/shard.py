@@ -37,9 +37,11 @@ from .go import PARITY_HANDSHAKE, parity_digest
 # A compiled test binary runs with -test.timeout 0 unless told otherwise: the
 # 10-minute default belongs to `go test`, which this module bypasses because it
 # invokes the binaries directly. A wedged test therefore had no local bound at
-# all and only CI's job budget ended it. This matches the unit job's 30-minute
-# allowance so a healthy slow package is never cut off, while a hang still ends.
-TEST_TIMEOUT = "30m"
+# all and only the job budget ended it. This bound sits below every CI job that
+# runs the sharder (20 minutes for a unit leg, 30 for a race leg) so the test
+# names its own hang instead of a generic job cancellation. The longest
+# observed task is about two minutes, so ten minutes never cuts healthy work.
+TEST_TIMEOUT = "10m"
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_LIST = re.compile(r"^(?:Test|Fuzz|Example)\w*$")

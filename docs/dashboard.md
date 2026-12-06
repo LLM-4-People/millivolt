@@ -75,15 +75,20 @@ reads the window and `stale, retrying`, so old buckets are never presented as
 a current reading. Either way the next successful request clears it.
 
 The **In-flight** KPI tile separates sending work from parked work. Its
-summary names two totals that fit the narrowest tile - active and queued - and
-the composition rail under the value splits every live state by color:
-sending, pending, operator-paused and throttled. Hover the rail, or focus it
-with assistive technology, for the exact per-state counts.
+summary names the active total and the largest parked cause, and when nothing
+is active it names the two largest parked causes, each in its own color, so the
+narrowest tile never calls a paused or retrying request queued. The composition
+rail under the value splits every live state by color: sending, pending,
+operator-paused, proxy-queued and retrying. Hover the rail, or focus it with
+assistive technology, for the exact per-state counts, including a parked state
+the summary had no room to name.
 
-Queued covers both the admission queue (per-key concurrency, pacing, provider
-caps, operator holds) and the retry send gate, so a provider's 429 pacing
-window shows its parked requests as queued instead of as idle streams. The
-request table's `throttled` pill marks the same state per row.
+The parked family is split by cause. `queued` is the proxy's own admission or
+protection gate: per-key concurrency, provider caps, pacing or an error-storm
+gate. `retrying` is the retry send gate waiting on an upstream 429/5xx pacing
+window or the shared probe turn such a failure armed, so a provider's retry
+backoff never reads as the proxy's own limit. An operator hold stays `paused`.
+The status selector still folds all three under `throttled`.
 
 ### Overview
 
@@ -329,12 +334,14 @@ timestamps, the adopted attempt's send anchor, throughput, reported cost,
 finish state and transport timing.
 
 Absorbed retry attempts appear under Diagnostics when the selected request has
-them, each with its status, provider error detail, the attempt's own provider
-request id, and captured upstream server, model, processing and rate-limit
-facts. An in-band upstream response that arrived after a committed success is
-disclosed separately rather than presented as a retry. Clicking an absorbed
-attempt, a retry sub-row in the request table or an entry in the drawer's
-retry list opens that attempt's own detail view.
+them, each with its full retained provider message, status, error detail, the
+attempt's own provider request id, and captured upstream server, model,
+processing and rate-limit facts. An in-band upstream response that arrived after
+a committed success is disclosed separately rather than presented as a retry.
+Attempts are disclosures, not navigation: the provider's message is visible
+immediately, and opening the attempt adds its metadata and response headers in
+place. A retry sub-row in the request table expands the same way. No attempt
+opens a second panel or replaces the request being read.
 
 ![Request drawer diagnostics group with queue and rate-limit facts and four absorbed attempts](images/requests/diagnostics.png)
 
