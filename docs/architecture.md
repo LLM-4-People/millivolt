@@ -1028,7 +1028,10 @@ second list in the capture harness or the site build.
 The capture writes `docs/images/capture.json`: per-plate bytes, dimensions and
 SHA-256, the verified record count and a digest of `internal/web/static`. The
 digest is the freshness gate; a dashboard change fails `tests/python/gallery.py`
-until the plates are recaptured. The same run regenerates `docs/gallery.md`.
+until the plates are recaptured. The derivation runs the built binary's
+`-migrate-db` pass before sealing the provenance, so schema migrations and
+one-time repairs are already applied to the published rows. The same run
+regenerates `docs/gallery.md`.
 
 `scripts/site_plates.py` is the one upgrade from a registered image to a plate.
 It serves both a plain Markdown image and the generated page's semantic figure,

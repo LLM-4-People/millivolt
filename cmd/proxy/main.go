@@ -194,6 +194,25 @@ func fatalDrain(format string, args ...any) {
 	os.Exit(1)
 }
 
+// storageOptions is the one translation from configuration to the durable
+// store's runtime options. Serving and the offline -migrate-db mode share it,
+// so a schema-normalizing open uses the same limits as a real boot.
+func storageOptions(cfg *config.Config) storage.Options {
+	return storage.Options{
+		WriteChanCap:  cfg.StorageWriteChanCap,
+		BatchCap:      cfg.StorageBatchCap,
+		FlushInterval: cfg.StorageFlushInterval,
+		QueryTimeout:  cfg.StorageQueryTimeout,
+		QueryMaxBytes: int(cfg.StorageQueryMaxBytes),
+		QueryMaxRows:  cfg.StorageQueryMaxRows,
+		// WriteTrackCap is an internal derivation (2x the ring), not a
+		// config knob: the written-id set must cover every record the
+		// ring can hold so the aggregate merge dedupes exactly.
+		WriteTrackCap: cfg.HistorySize * 2,
+		DebugMaxBytes: int64(cfg.DebugStoreMaxBytes),
+	}
+}
+
 func main() {
 	configPath := flag.String("config", "proxy.yaml", "path to config file (empty for built-in defaults)")
 	printConfig := flag.Bool("print-config", false, "print documented built-in defaults as YAML and exit without loading configuration")
@@ -204,6 +223,11 @@ func main() {
 	// real config. Empty = keep the config-file/default value.
 	listenOverride := flag.String("listen", "", "override listen address (e.g. 127.0.0.1:8081); keeps instances on distinct ports")
 	dbOverride := flag.String("db-path", "", `override storage DB path ("" = config value; "none" = disable durable storage)`)
+	// Offline migration: open the named database, apply every schema migration
+	// and one-time repair, then exit without serving. The documentation-copy
+	// workflow uses it to normalize a derived publication before sealing its
+	// provenance, so the first server boot changes no published fact.
+	migrateDB := flag.String("migrate-db", "", "open this database, apply all migrations and repairs, then exit without serving")
 	// Lets scripts/dev.sh keep tracking the dev instance across UI-triggered
 	// restarts: the handoff child inherits this flag and rewrites the file
 	// with its own pid on boot.
@@ -244,6 +268,25 @@ func main() {
 		}
 		if err := config.WriteYAML(os.Stdout, configuration()); err != nil {
 			log.Fatalf("print config: %v", err)
+		}
+		return
+	}
+	// Offline migration is a standalone mutation: it needs no config file and
+	// serves no HTTP. Run it before any mode that loads configuration or binds
+	// a listener.
+	if *migrateDB != "" {
+		if *healthcheck || *readycheck {
+			log.Fatal("-migrate-db cannot be combined with -healthcheck or -readycheck")
+		}
+		if *migrateDB == "none" {
+			log.Fatal("-migrate-db needs a database path, not \"none\"")
+		}
+		store, err := storage.Open(*migrateDB, storageOptions(config.Default()))
+		if err != nil {
+			log.Fatalf("migrate %s: %v", *migrateDB, err)
+		}
+		if err := store.Close(); err != nil {
+			log.Fatalf("migrate %s: close: %v", *migrateDB, err)
 		}
 		return
 	}
@@ -293,19 +336,7 @@ func main() {
 	var store *storage.Store
 	var rec metrics.Recorder = buf
 	if cfg.DBPath != "" {
-		s, err := storage.Open(cfg.DBPath, storage.Options{
-			WriteChanCap:  cfg.StorageWriteChanCap,
-			BatchCap:      cfg.StorageBatchCap,
-			FlushInterval: cfg.StorageFlushInterval,
-			QueryTimeout:  cfg.StorageQueryTimeout,
-			QueryMaxBytes: int(cfg.StorageQueryMaxBytes),
-			QueryMaxRows:  cfg.StorageQueryMaxRows,
-			// WriteTrackCap is an internal derivation (2x the ring), not a
-			// config knob: the written-id set must cover every record the
-			// ring can hold so the aggregate merge dedupes exactly.
-			WriteTrackCap: cfg.HistorySize * 2,
-			DebugMaxBytes: int64(cfg.DebugStoreMaxBytes),
-		})
+		s, err := storage.Open(cfg.DBPath, storageOptions(cfg))
 		if err != nil {
 			log.Fatalf("storage: %v", err)
 		}

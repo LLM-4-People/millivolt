@@ -381,7 +381,7 @@ if [ "$DEV_DB" != "none" ]; then
   rm -f "$DEV_DB" "$DEV_DB-shm" "$DEV_DB-wal" "$DEV_DB.redaction"
   if [ "$DEV_COPY_DB" != 0 ]; then
     backup_args=()
-    if [ "$DEV_COPY_DB" = redacted ]; then backup_args+=(--docs-safe); fi
+    if [ "$DEV_COPY_DB" = redacted ]; then backup_args+=(--docs-safe --normalize "$BIN"); fi
     python3 scripts/backup_db.py "${backup_args[@]}" proxy.db "$DEV_DB"
     echo "seeded dev DB from a consistent read-only snapshot (mode: $DEV_COPY_DB)"
   fi

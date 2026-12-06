@@ -1081,6 +1081,14 @@ Default `""`
 
 override storage DB path ("" = config value; "none" = disable durable storage)
 
+#### `-migrate-db`
+
+`string`
+
+Default `""`
+
+open this database, apply all migrations and repairs, then exit without serving
+
 #### `-pid-file`
 
 `string`

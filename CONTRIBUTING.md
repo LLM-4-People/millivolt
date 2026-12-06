@@ -565,9 +565,12 @@ From a checkout with browser dependencies installed and that authorized source:
 
 Choose an unused permitted dev port. Before startup, `dev.sh` derives a new
 metrics-only database: identifiers are replaced, content/headers/debug data are
-removed, and recorded timing, token and cost values are retained. The raw online
-snapshot is temporary and never served. Treat even the derived database as
-sensitive; retained usage and timestamps can reveal activity patterns.
+removed, and recorded timing, token and cost values are retained. The
+derivation runs the freshly built binary's `-migrate-db` pass before sealing
+the publication, so every migration and one-time repair is already applied.
+The raw online snapshot is temporary and never served. Treat even the derived
+database as sensitive; retained usage and timestamps can reveal activity
+patterns.
 
 The view list is a registry, not a capture script. `scripts/gallery/data.py`
 declares every plate: its published path, title, description, scene, named
