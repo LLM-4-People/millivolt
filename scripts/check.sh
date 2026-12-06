@@ -31,6 +31,10 @@ run_background() {
 
 python_suites() {
   python3 -B -O -m tests.python.repository
+  # The figure mutation gate: every pinned census row's named test must fail
+  # when its figure changes. One scratch clone per run, about one minute;
+  # opt-in outside core because of that cost.
+  MILLIVOLT_FIGURE_MUTATION=1 python3 -B -O -m tests.python.repository PublishedContracts.test_plugin_document_pins_are_load_bearing
   python3 -B -m tests.repository_check
   python3 -B -O -m tests.python.site
   python3 -B -O -m tests.python.mcp_docs
@@ -249,6 +253,9 @@ case "$mode" in
     (( $# == 3 )) && [ "$2" = --target ] || die "$usage"
     need python3
     # -B leaves no bytecode in the source tree; -O proves guards stay enabled.
+    # The docs-site module owns its disposable static build and ephemeral
+    # loopback server, so it runs without the dev instance.
+    python3 -B -O -m tests.browser_docs_site
     python3 -B -O -m tests.python.browser
     python3 -B -O -m tests.browser_check --target "$3"
     python3 -B -O -m tests.explorer_check --target "$3"
