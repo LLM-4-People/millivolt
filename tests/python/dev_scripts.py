@@ -59,11 +59,33 @@ def run_bash(script, *args):
         capture_output=True, text=True, timeout=30, check=False)
 
 
+# CI runs its gate as a static job and a Go shard matrix. One core invocation
+# runs the static checks itself and then every shard in sequence, so it is
+# the local form of both the static suite and the matrix command. Any other
+# command of those jobs, such as the plugin demos check, keeps its own line.
+CORE_COMMAND = "scripts/check.sh"
+COVERED_BY_CORE = ("bash scripts/check.sh static", "bash scripts/check.sh shard ${{ matrix.shard }}")
+
+# The jobs whose commands one local gate run must cover. CI splits them into
+# a static job and a shard matrix; the local gate runs both in sequence.
+LOCAL_GATE_JOBS = ("static", "unit")
+
+
+def local_gate_commands(commands):
+    """Map CI commands to the lines the local push gate runs for them, in
+    order and without repeats."""
+    local = [CORE_COMMAND if command in COVERED_BY_CORE else command.removeprefix("bash ")
+             for command in commands]
+    return tuple(dict.fromkeys(local))
+
+
 def promote_gate_commands():
-    """The local push gate runs CI's unit-job commands, derived from the one
-    CI-side owner so a new unit command cannot drift past the local gate."""
-    unit = next(commands for job, _, commands in GATE_STEP_COMMANDS if job == "unit")
-    return tuple(command.removeprefix("bash ") for command in unit)
+    """The local push gate runs CI's static and unit commands, derived from
+    the one CI-side owner so a new gate command cannot drift past the local
+    gate."""
+    commands = [command for job, _, job_commands in GATE_STEP_COMMANDS
+                if job in LOCAL_GATE_JOBS for command in job_commands]
+    return local_gate_commands(commands)
 
 
 def promote_gate_errors(text):

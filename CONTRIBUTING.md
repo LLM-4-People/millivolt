@@ -396,7 +396,6 @@ the static checks once and then every shard in sequence, so locally one
 
 ```sh
 scripts/check.sh
-scripts/check.sh shard ${{ matrix.shard }}
 scripts/check.sh demos
 ```
 
