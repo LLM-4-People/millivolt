@@ -194,10 +194,15 @@ function liveStatusCell(r) {
 function finalizedStatusPill(r) {
   const isErr = recordIsError(r);
   const isCancel = !isErr && !!r.client_disconnected;
-  const sc = isErr ? 'err' : (isCancel ? 'cancel' : (r.status_code >= 400 ? 'warn' : 'ok'));
-  const errTitle = r.error_type ? ` title="${escapeHtml(r.error_type)}${r.error_msg ? ': ' + escapeHtml(r.error_msg) : ''}"` : '';
+  const s = recordDisplayStatus(r);
+  const sc = isErr ? 'err' : (isCancel ? 'cancel' : (s >= 400 ? 'warn' : 'ok'));
+  const inBand = Number(r.in_band_status) > 0;
+  const detail = [r.error_type, r.error_msg].filter(Boolean).join(': ');
+  let title = inBand ? `in-band ${s} (client received ${r.status_code})` : '';
+  if (detail) title += (title ? ': ' : '') + detail;
+  const errTitle = title ? ` title="${escapeHtml(title)}"` : '';
   const cancelTitle = isCancel ? ' title="client disconnected - cancelled"' : '';
-  return `<span class="pill ${sc}"${errTitle || cancelTitle}>${isCancel ? '✕' : ''}${r.status_code}</span>` + debugBadge(r);
+  return `<span class="pill ${sc}"${errTitle || cancelTitle}>${isCancel ? '✕' : ''}${s}</span>` + debugBadge(r);
 }
 
 // attemptPillClass is the one class computation for an absorbed
@@ -510,6 +515,7 @@ function reqWidthRelevant(prev, rec) {
   if (!prev || !rec) return true;
   return prev.client !== rec.client || prev.provider !== rec.provider ||
     prev.model !== rec.model || prev.status_code !== rec.status_code ||
+    prev.in_band_status !== rec.in_band_status ||
     (prev.attempts?.length || 0) !== (rec.attempts?.length || 0) ||
     !!prev.live !== !!rec.live || !!prev.paused !== !!rec.paused ||
     !!prev.throttled !== !!rec.throttled || !!prev.retry_wait !== !!rec.retry_wait ||

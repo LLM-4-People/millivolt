@@ -18,7 +18,7 @@ import (
 // is reported as not inserted, so totals can count exactly the rows on disk.
 const insertColumns = `INSERT INTO requests
 		(id, provider, model, key_hash, user_agent, client, client_ip, client_lang,
-		 stream, status_code,
+		 stream, status_code, in_band_status,
 		 started_at, duration_ms, ttft_ms, first_token_at, last_token_at, chunks,
 		 request_bytes, response_bytes, upstream_gzip,
 		 upstream_connect_ms, upstream_tls_ms, upstream_ttfb_ms, upstream_conn_reused,
@@ -265,7 +265,7 @@ func appendRecordValues(dst []any, r *metrics.Record, hdrJSON, toolNamesJSON, at
 	return append(dst,
 		r.ID, r.Provider, r.Model, r.KeyHash, r.UserAgent, r.Client, r.ClientIP,
 		r.ClientLang, boolToInt(r.Stream),
-		r.StatusCode, r.Start.UnixMilli(), r.DurationMs,
+		r.StatusCode, r.InBandStatus, r.Start.UnixMilli(), r.DurationMs,
 		r.TTFTMs, timeToMilli(r.FirstTokenAt), timeToMilli(r.LastTokenAt), r.Chunks,
 		r.RequestBytes, r.ResponseBytes, boolToInt(r.UpstreamGzip),
 		r.UpstreamConnectMs, r.UpstreamTLSMs, r.UpstreamTTFBMs, boolToInt(r.UpstreamConnReused),

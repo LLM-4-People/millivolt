@@ -494,7 +494,7 @@ func TestAuditPhrasesHaveOneOwner(t *testing.T) {
 // text; the runtime checks below pin Validate to the same owners, so the
 // schema cannot be widened into accepting anything the owners refuse.
 func TestScopeSchemaStatesTheOwnerBounds(t *testing.T) {
-	want := fmt.Sprintf("exact HTTP status code %d..%d, or a live class: %s",
+	want := fmt.Sprintf("displayed status: the effective in-band status when a committed success hid a failure, otherwise an exact HTTP status code %d..%d, or a live class: %s",
 		statusCodeMin, statusCodeMax, strings.Join(LiveStatusClasses, ", "))
 
 	session := connect(t, newTestService(t, newFakeProxy(t), Limits{}))

@@ -64,6 +64,12 @@ func TestDocumentationCopyUsesCanonicalSchemaAndSurvivesOpen(t *testing.T) {
 		if i == 3 {
 			record.Attempts = append(record.Attempts, metrics.RetryAttempt{StatusCode: 503, ErrorType: secret, At: start})
 		}
+		// The production writer finalizes every record before handing it to the
+		// store, so a committed 2xx/typed-499 with a structured error carries
+		// its effective status. Build the same coherent shape here: the
+		// documentation copy must preserve published facts without a later
+		// migration backfill changing them.
+		record.InBandStatus = metrics.InBandStatusFor(record.StatusCode, record.ErrorType, record.ErrorCode)
 		store.Record(record)
 	}
 	if err := store.Flush(); err != nil {

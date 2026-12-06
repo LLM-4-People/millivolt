@@ -384,7 +384,8 @@ function derive(data) {
       if (k === 'throttled' && r.retry_wait) retryingLive++;
       liveSeen.add(k);
     }
-    if (Number(r.status_code) > 0) codeSeen.add(r.status_code);
+    const displayStatus = recordDisplayStatus(r);
+    if (displayStatus > 0) codeSeen.add(displayStatus);
     if (!matchAll) {
       if (recordMatchesStatusFilter(r, filters.status) && fs.every(f => recordMatchesDim(r, f.dim, f.id))) scopedRecs.push(r);
     } else if (!ringClean) {

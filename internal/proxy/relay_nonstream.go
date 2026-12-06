@@ -248,13 +248,17 @@ func statusAllowsBody(status int) bool {
 
 // stampCommittedErrorStatus records the outcome of an in-band error written
 // after a keepalive committed the success status line: the client saw 200, so
-// the record reports 200. A 429 is also retained in the attempt history as one
-// in-band entry, because HasRateLimit and its durable SQL mirror are defined by
-// the upstream HTTP status and the committed 200 must not erase the distinct
-// rate-limit count. It is health evidence, not a retry: Retries stays
-// unchanged, retry disclosures exclude it, and the final error entry already
-// owns the failure classification for every other status.
+// the record reports 200 while InBandStatus keeps the exact upstream status
+// the committed line could not relay. A 429 is also retained in the attempt
+// history as one in-band entry, because HasRateLimit and its durable SQL mirror
+// are defined by the upstream HTTP status and the committed 200 must not erase
+// the distinct rate-limit count. It is health evidence, not a retry: Retries
+// stays unchanged, retry disclosures exclude it, and the final error entry
+// already owns the failure classification for every other status.
 func stampCommittedErrorStatus(rec *metrics.Record, upstreamStatus int) {
+	if upstreamStatus != 0 && upstreamStatus != http.StatusOK {
+		rec.InBandStatus = upstreamStatus
+	}
 	rec.StatusCode = http.StatusOK
 	if upstreamStatus != http.StatusTooManyRequests {
 		return

@@ -67,6 +67,16 @@ func TestInternLabelTupleEquivalence(t *testing.T) {
 			wantEnt: 0, // flow control is not an error event and IsError stays false
 		},
 		{
+			name: "in_band_status",
+			rec: &metrics.Record{
+				ID: "in-band-status", Client: "cli", Provider: "prov", Model: "Vendor/Model",
+				KeyHash: "key", ConversationID: "conv", StatusCode: 200, InBandStatus: 429,
+				ErrorType: "upstream_rate_limited", ErrorCode: "upstream_rate_limited",
+				ErrorMsg: "slow down", Start: start,
+			},
+			wantEnt: 1,
+		},
+		{
 			name: "499_with_error_type",
 			rec: &metrics.Record{
 				ID: "client-closed", Client: "cli", Provider: "prov", Model: "Vendor/Model",
@@ -180,10 +190,10 @@ func TestInternLabelTupleEquivalence(t *testing.T) {
 	if !reflect.DeepEqual(lazyDims.errorText, eagerDims.errorText) {
 		t.Fatalf("error text dictionaries differ\neager: %v\n lazy: %v", eagerDims.errorText, lazyDims.errorText)
 	}
-	// The 429-only shape must not enter the error dictionary at all, and the
-	// final/absorbed/499 shapes must: the rail's error membership follows these
-	// counts.
-	if got := len(lazyDims.dict[dimError].ids); got != 3 {
-		t.Fatalf("error dictionary = %d signatures, want 3 (429 and no-error shapes excluded)", got)
+	// The 429-only and no-error shapes must not enter the error dictionary at
+	// all; the final, absorbed, 499 and in-band-status shapes must: the rail's
+	// error membership follows these counts.
+	if got := len(lazyDims.dict[dimError].ids); got != 4 {
+		t.Fatalf("error dictionary = %d signatures, want 4 (429 and no-error shapes excluded)", got)
 	}
 }

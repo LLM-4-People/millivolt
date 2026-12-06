@@ -34,6 +34,7 @@ const RATE_LIMIT_CLASSES = [
   'too_many_requests',
   'too_many_requests_error',
   'tpm_limit_exceeded',
+  'upstream_rate_limited',
 ];
 
 // EFFECTIVE_RATE_LIMIT_CLASSES is the vocabulary classification actually uses:
@@ -57,9 +58,10 @@ function rateLimitClass(typ, code) {
 }
 
 // recordHasRateLimit mirrors metrics.Record.HasRateLimit: the final response,
-// the class, or any attempt.
+// the effective in-band status, the class, or any attempt.
 function recordHasRateLimit(r) {
   if ((r.status_code || 0) === 429) return true;
+  if ((r.in_band_status || 0) === 429) return true;
   if (rateLimitClass(r.error_type, r.error_code)) return true;
   return (r.attempts || []).some(a =>
     (a.status_code || 0) === 429 || rateLimitClass(a.error_type, a.error_code));
@@ -383,6 +385,16 @@ function errorKeyDisplay(key) {
   return parts.some(p => p.includes('|') || p.includes('\\')) ? key : parts.join('|');
 }
 
+// recordDisplayStatus mirrors metrics.Record.EffectiveStatus: the status the
+// dashboard presents. A committed 2xx (or a typed 499) whose real outcome was
+// carried in-band shows the server-derived in-band status; every other record
+// shows its wire status. status_code itself stays the exact client-visible
+// HTTP status and remains the export/purge dimension.
+function recordDisplayStatus(r) {
+  const inBand = Number(r && r.in_band_status) || 0;
+  return inBand || Number(r && r.status_code) || 0;
+}
+
 // statusClass buckets a record's HTTP status into a coarse class. Keep in
 // lockstep with contribStatusClass in aggregate_status.go. Live in-flight rows
 // (the live flag - status_code may already be set after upstream headers)
@@ -400,7 +412,7 @@ function statusClass(r) {
     if (r.stream) return 'streaming';
     return 'pending';
   }
-  const s = r.status_code || 0;
+  const s = recordDisplayStatus(r);
   if (s >= 200 && s < 300) return '2xx';
   if (s === 499) return 'cancel';
   if (s >= 400 && s < 500) return '4xx';
@@ -433,7 +445,7 @@ function recordTools(r) {
 // one predicate.
 function finalErrorEntry(r) {
   if (!recordOutcomeIsError(r.status_code, r.error_type, r.error_code)) return null;
-  const finStatus = r.status_code || 0;
+  const finStatus = recordDisplayStatus(r);
   return {
     type: r.error_type || 'http_' + finStatus,
     code: r.error_code || (finStatus ? String(finStatus) : ''),
@@ -495,9 +507,11 @@ const LIVE_STATUS_FILTERS = { streaming: 1, paused: 1, throttled: 1, pending: 1 
 
 // recordMatchesStatusFilter is the single choke point for the Requests-card
 // status dropdown: named live pills match statusClass(), numeric codes match
-// the exact HTTP status. Used by the log filter.
+// the displayed status (the server-derived in-band status when one exists,
+// otherwise the wire status). Used by the log filter; the durable page's SQL
+// pushdown uses the same effective-status rule.
 function recordMatchesStatusFilter(r, status) {
   if (!status) return true;
   if (LIVE_STATUS_FILTERS[status]) return statusClass(r) === status;
-  return String(r.status_code) === String(status);
+  return String(recordDisplayStatus(r)) === String(status);
 }

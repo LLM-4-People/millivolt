@@ -659,6 +659,14 @@ in-band attempt entry, so the rate-limit count still sees the upstream status
 while the same request counts as an error through its final `error_type`; that
 entry is not a retry and adds no second error entry.
 
+`metrics.FinalizeRecord`
+also derives the record's `in_band_status` once, at the finalization choke
+point: the exact hidden upstream status when the proxy observed one, otherwise
+the canonical status for the provider's error class. `Record.EffectiveStatus`
+is the dashboard's single display owner, so the row pill, status filter,
+explorer facet and chart use the effective outcome while `status_code` stays
+the exact client-visible HTTP status for export and purge.
+
 `metrics.IsNonRetryableQuotaErr` is the fixed durable quota/billing
 classification vocabulary: the retry ladder, storm evidence and in-band
 precedence all consult it, so the account condition never counts as a rate
@@ -1020,7 +1028,10 @@ second list in the capture harness or the site build.
 The capture writes `docs/images/capture.json`: per-plate bytes, dimensions and
 SHA-256, the verified record count and a digest of `internal/web/static`. The
 digest is the freshness gate; a dashboard change fails `tests/python/gallery.py`
-until the plates are recaptured. The same run regenerates `docs/gallery.md`.
+until the plates are recaptured. The derivation runs the built binary's
+`-migrate-db` pass before sealing the provenance, so schema migrations and
+one-time repairs are already applied to the published rows. The same run
+regenerates `docs/gallery.md`.
 
 `scripts/site_plates.py` is the one upgrade from a registered image to a plate.
 It serves both a plain Markdown image and the generated page's semantic figure,

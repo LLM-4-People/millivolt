@@ -65,6 +65,11 @@ var isErrorCorpus = []isErrorRow{
 	// status line the keepalive had already committed, so the request failed
 	// (an error) AND hit a rate limit.
 	{"committed 200 with an in-band 429", Record{StatusCode: 200, ErrorType: "rate_limit_error", Attempts: []RetryAttempt{{StatusCode: 429, InBand: true}}}, true, true},
+	// The effective in-band status is the dashboard's scalar for the same
+	// outcome: it must drive the rate-limit series even before any legacy
+	// attempt entry exists, and a typed 499 uses the same field.
+	{"committed 200 with in-band status only", Record{StatusCode: 200, ErrorType: "upstream_rate_limited", InBandStatus: 429}, true, true},
+	{"typed 499 with in-band rate-limit status", Record{StatusCode: StatusClientClosedRequest, ErrorType: "rate_limit_error", InBandStatus: 429}, true, true},
 	// A rate limit announced by a code on a non-429 status (a gateway answering
 	// `tier_limit_exceeded` with 400) counts in the rate-limit series - the case
 	// a status-only predicate got wrong - while the request itself still failed

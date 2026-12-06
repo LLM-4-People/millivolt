@@ -30,6 +30,8 @@ func TestClassifyDefault(t *testing.T) {
 		{"400 with tier_limit_exceeded type", ErrorFacts{Status: 400, Type: "tier_limit_exceeded"}, ClassRateLimit},
 		{"403 with resource_exhausted code", ErrorFacts{Status: 403, Code: "resource_exhausted"}, ClassRateLimit},
 		{"200 with rate_limit_error", ErrorFacts{Status: 200, Type: "rate_limit_error"}, ClassRateLimit},
+		{"200 with upstream_rate_limited", ErrorFacts{Status: 200, Type: "upstream_rate_limited"}, ClassRateLimit},
+		{"503 with upstream_rate_limited", ErrorFacts{Status: 503, Type: "upstream_rate_limited"}, ClassRateLimit},
 
 		// Durable account/billing conditions outrank transient readings and
 		// are never retryable. The class of a durable 429 is quota even though
@@ -139,7 +141,8 @@ func TestErrorClassPredicates(t *testing.T) {
 
 // TestInBandRetryable pins the in-band rescue composition the streaming and
 // non-streaming rescue sites share, including the engine_overloaded override
-// of the generic invalid_request_error wrapper and the durable-quota deny.
+// of the generic invalid_request_error wrapper, the provider-upstream
+// rate-limit exception, and the durable-quota deny.
 func TestInBandRetryable(t *testing.T) {
 	cases := []struct {
 		typ, code string
@@ -151,6 +154,7 @@ func TestInBandRetryable(t *testing.T) {
 		{"overloaded_error", "", true},
 		{"timeout_error", "", true},
 		{"engine_overloaded", "", true},
+		{"upstream_rate_limited", "", true},
 		{"invalid_request_error", "engine_overloaded", true},
 		{"invalid_request_error", "internal_error", false},
 		{"authentication_error", "server_error", false},
@@ -237,6 +241,7 @@ func TestClassExtensionsAddButNeverMove(t *testing.T) {
 	// the coverage spans every family, not only the three extension lists.
 	for spelling, want := range map[string]string{
 		"tier_limit_exceeded":   "rate_limit",
+		"upstream_rate_limited": "rate_limit",
 		"insufficient_quota":    "quota",
 		"server_error":          "retryable",
 		"bad_gateway":           "retryable",

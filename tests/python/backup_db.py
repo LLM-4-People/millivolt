@@ -76,6 +76,27 @@ class BackupTest(unittest.TestCase):
         subject.backup(self.source, self.destination, docs_safe=True)
         return subject.verify_docs_copy(self.destination)
 
+    def test_normalizer_runs_before_sealing(self):
+        # A derived publication may predate a migration. The canonical binary's
+        # -migrate-db pass must normalize it before the provenance marker is
+        # computed, otherwise the first server boot would change published rows.
+        connection = self.source_db()
+        self.insert(connection, self.record(id='normalize-me', in_band_status=0))
+        fake = self.root / 'normalizer.py'
+        fake.write_text(
+            '#!/usr/bin/env python3\n'
+            'import sqlite3, sys\n'
+            'assert sys.argv[1] == "-migrate-db", sys.argv\n'
+            'connection = sqlite3.connect(sys.argv[2])\n'
+            'connection.execute("UPDATE requests SET in_band_status = 429")\n'
+            'connection.commit()\n',
+            encoding='utf-8')
+        fake.chmod(0o755)
+
+        subject.backup(self.source, self.destination, docs_safe=True, normalize=str(fake))
+        subject.verify_docs_copy(self.destination)
+        self.assertEqual(self.rows()[0]['in_band_status'], 429)
+
     def rows(self):
         with closing(sqlite3.connect(self.destination)) as connection:
             connection.row_factory = sqlite3.Row

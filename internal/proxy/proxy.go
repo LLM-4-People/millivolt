@@ -111,9 +111,11 @@ func isNonRetryableQuotaErr(typ, code string) bool {
 // built-in vocabulary (with the engine_overloaded capacity code overriding the
 // generic invalid_request_error wrapper), and the built-in transient
 // availability vocabulary matches either member. Rate-limit spellings stay
-// false on this path: an in-band rate limit carries no Retry-After and the
-// scheduler owns pacing. Unknown values stay false: verbatim relay, the
-// client's to retry.
+// false on this path, except the provider-upstream exception
+// (upstream_rate_limited): an ordinary in-band rate limit carries no
+// Retry-After and the scheduler owns pacing, while the reseller spelling names
+// the provider's own window and its 503 twin is already retried. Unknown
+// values stay false: verbatim relay, the client's to retry.
 func (s *Server) retryableUpstreamErrorClass(typ, code string) bool {
 	return metrics.InBandRetryable(typ, code)
 }
@@ -292,7 +294,7 @@ func New(cfg *config.Config, rec metrics.Recorder) *Server {
 	if rec == nil {
 		rec = metrics.Noop{}
 	}
-	installClassExtensions(cfg)
+	InstallClassExtensions(cfg)
 	s := &Server{
 		rec:        rec,
 		convos:     NewConversationTracker(cfg.ConversationIdleGap, cfg.ConversationMaxOpen),
@@ -308,17 +310,18 @@ func New(cfg *config.Config, rec metrics.Recorder) *Server {
 	return s
 }
 
-// installClassExtensions publishes the operator's classification extension
-// lists to metrics, the owner of the vocabularies. It is the ONE place the
-// extensions are installed: every vocabulary predicate (Classify,
+// InstallClassExtensions publishes the operator's classification extension
+// lists to metrics, the owner of the vocabularies. It is the ONE function
+// every install path calls: boot (before storage migration, so the one-time
+// in_band_status backfill classifies with the effective vocabulary),
+// construction and every reload. Every vocabulary predicate (Classify,
 // OutcomeIsError, IsRateLimitClass, IsRetryableClass, InBandRetryable,
 // NonRetryableQuotaClass, the published SQL and the dashboard vocabulary)
 // reads the installed value, so the retry ladder, the health counts and the
-// client-facing class cannot disagree about a spelling. Called on
-// construction and on every reload; the caller has passed through config
-// validation, which rejects entries that would move a built-in between
-// classes.
-func installClassExtensions(cfg *config.Config) {
+// client-facing class cannot disagree about a spelling. The caller has passed
+// through config validation, which rejects entries that would move a built-in
+// between classes.
+func InstallClassExtensions(cfg *config.Config) {
 	metrics.InstallClassExtensions(metrics.ClassExtensions{
 		RateLimit: cfg.RateLimitErrorClasses,
 		Quota:     cfg.QuotaErrorClasses,
@@ -397,7 +400,7 @@ func (s *Server) Reload(cfg *config.Config) {
 	// see the new vocabularies with the old snapshot for the microseconds
 	// between the two stores, which is the same best-effort window config
 	// reload has always had.
-	installClassExtensions(cfg)
+	InstallClassExtensions(cfg)
 	// Swap the config snapshot so subsequent reads see it.
 	s.cfgSnap.Store(cfg)
 	// Swap the upstream transport for new requests; drain the old one's idle
