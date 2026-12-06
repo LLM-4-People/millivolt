@@ -491,7 +491,7 @@ def check_escalation_suite(errors: list[str]) -> None:
     for label, mutate in (
         ("dropping the plugin demos mode", lambda text: re.sub(r"(?ms)^  demos\)\n.*?^    ;;\n", "", text)),
         ("emptying the plugin demos mode", lambda text: re.sub(
-            r"(?ms)(^  demos\)\n(?:.*?\n)*?\s*\(cd sdk && go run -mod=readonly \./cmd/gen -skill -check\)[^\n]*\n).*?(^    ;;)",
+            r"(?ms)(^  demos\)\n(?:(?:(?!\n).)*\n)*?\s*\(cd sdk && go run -mod=readonly \./cmd/gen -skill -check\)[^\n]*\n).*?(^    ;;)",
             r"\1\2", text)),
         ("dropping the demos usage word", lambda text: re.sub(r"(?m)^(usage=.*)\| demos ", r"\1", text)),
     ):

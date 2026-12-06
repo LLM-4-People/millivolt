@@ -299,7 +299,16 @@ trust-boundary evidence:
   round the capacity up to the allocator's size class. The payload is bounded by
   the relay's scanner and encoder frame caps and the response-size guard. Input
   is rejected at those bounds before the sized allocation, so neither is an
-  attacker-controlled unbounded size.
+  attacker-controlled unbounded size.- Plugin source fetch (`internal/plugins/source.go`). The `github:` installer sends
+  its requests only to four fixed hosts (`api.github.com`, `github.com`,
+  `objects.githubusercontent.com` and `release-assets.githubusercontent.com`). Before
+  a request is built, the URL must be HTTPS with no user info, query or fragment, and
+  its host must be one of the four. Every redirect hop is checked the same way, with
+  at most five hops. The operator who names a source therefore selects a path on an
+  approved host, never a destination, and the operator gate is already trusted to
+  install plugins. The request-forgery report on this code does not see that guard.
+  The remaining limit is the one recorded above: the host check is by name and does
+  not refuse a private address or pin DNS.
 
 The operator-cookie and integer-conversion findings were true positives and are
 fixed. The operator session cookie now sets `Secure` when the request arrived
