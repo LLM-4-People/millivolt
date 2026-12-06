@@ -34,6 +34,7 @@ const RATE_LIMIT_CLASSES = [
   'too_many_requests',
   'too_many_requests_error',
   'tpm_limit_exceeded',
+  'upstream_rate_limited',
 ];
 
 // EFFECTIVE_RATE_LIMIT_CLASSES is the vocabulary classification actually uses:

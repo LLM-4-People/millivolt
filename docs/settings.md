@@ -471,9 +471,9 @@ Retryable error classes · `strings`
 
 Default `[]` · Accepted - · Hot-reloads
 
-Operator extensions to the built-in retryable in-band error vocabulary: exact type or code strings (case-insensitive) that a provider reports inside a 200 and that authorize a transparent re-send while no generation content was relayed. Built-ins already cover server_error, the 503 overloaded/unavailable family, api_error, overloaded_error, timeout_error and common gateway spellings; list custom gateway spellings here. Entries add to the built-ins and never move one; a durable quota/billing class is rejected at load, and in-band rate limits, unknown classes and errors after relayed content stay verbatim.
+Operator extensions to the built-in retryable in-band error vocabulary: exact type or code strings (case-insensitive) that a provider reports inside a 200 and that authorize a transparent re-send while no generation content was relayed. Built-ins already cover server_error, the 503 overloaded/unavailable family, api_error, overloaded_error, timeout_error and common gateway spellings; list custom gateway spellings here.
 
-Reload applies to new rescue decisions.
+Entries add to the built-ins and never move one; a durable quota/billing class is rejected at load, and in-band rate limits (except the built-in provider-upstream upstream_rate_limited), unknown classes and errors after relayed content stay verbatim. Reload applies to new rescue decisions.
 
 #### `rate_limit_error_classes`
 
@@ -481,9 +481,9 @@ Rate-limit error classes · `strings`
 
 Default `[]` · Accepted - · Hot-reloads
 
-Operator extensions to the built-in transient rate-limit vocabulary (rate_limit_error, rate_limit_exceeded, tier_limit_exceeded, resource_exhausted, rpm/tpm spellings and friends). A gateway that announces its limit under a custom type or code string (case-insensitive) is then retried transparently within the retry budget, counted in the rate-limit series, and classified rate_limit for clients. Unlike a bare 429, a non-429 status carrying the class still counts as a failed request on the health surface. Entries add to the built-ins and never move one; a durable quota/billing spelling is rejected at load.
+Operator extensions to the built-in transient rate-limit vocabulary (rate_limit_error, rate_limit_exceeded, tier_limit_exceeded, resource_exhausted, upstream_rate_limited, rpm/tpm spellings and friends). A gateway that announces its limit under a custom type or code string (case-insensitive) is then retried transparently within the retry budget, counted in the rate-limit series, and classified rate_limit for clients. Unlike a bare 429, a non-429 status carrying the class still counts as a failed request on the health surface.
 
-Reload applies to new classifications and re-reads stored history through the same vocabulary.
+Entries add to the built-ins and never move one; a durable quota/billing spelling is rejected at load. Reload applies to new classifications and re-reads stored history through the same vocabulary.
 
 #### `suppress_client_retries`
 

@@ -39,6 +39,7 @@ func TestRetryableUpstreamErrorClass(t *testing.T) {
 		{name: "case-insensitive code", typ: "weird_gateway", code: "Internal_Server_Error", want: true, why: "the gateway code spelling lowercases"},
 		{name: "unknown class", typ: "model_warming_up", want: false, why: "fail closed: verbatim relay"},
 		{name: "in-band rate limit is flow control", typ: "rate_limit_error", want: false, why: "no in-band Retry-After exists; the scheduler owns pacing"},
+		{name: "reseller upstream rate limit", typ: "upstream_rate_limited", want: true, why: "the provider-upstream exception: its 503 twin is already retried"},
 		{name: "client-fault type", typ: "invalid_request_error", want: false, why: "the request itself is wrong; a re-send repeats it"},
 		{name: "client-fault type with a server-shaped code", typ: "invalid_request_error", code: "internal_error", want: false, why: "the type is the authoritative class field"},
 		{name: "client-fault type with a permanent code", typ: "invalid_request_error", code: "bad_request", want: false, why: "an unknown code fails closed under the wrapper"},

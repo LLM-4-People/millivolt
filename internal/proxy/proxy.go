@@ -111,9 +111,11 @@ func isNonRetryableQuotaErr(typ, code string) bool {
 // built-in vocabulary (with the engine_overloaded capacity code overriding the
 // generic invalid_request_error wrapper), and the built-in transient
 // availability vocabulary matches either member. Rate-limit spellings stay
-// false on this path: an in-band rate limit carries no Retry-After and the
-// scheduler owns pacing. Unknown values stay false: verbatim relay, the
-// client's to retry.
+// false on this path, except the provider-upstream exception
+// (upstream_rate_limited): an ordinary in-band rate limit carries no
+// Retry-After and the scheduler owns pacing, while the reseller spelling names
+// the provider's own window and its 503 twin is already retried. Unknown
+// values stay false: verbatim relay, the client's to retry.
 func (s *Server) retryableUpstreamErrorClass(typ, code string) bool {
 	return metrics.InBandRetryable(typ, code)
 }
