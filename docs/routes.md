@@ -938,7 +938,8 @@ the provider's retry hint, the request's own queue wait and its retry count; a
 scheduler wait is not presented as an upstream rate limit.
 
 An in-band upstream response that arrived after a committed success is disclosed
-in Diagnostics rather than counted as a retry. Live pause and wait state appear
+in Diagnostics rather than counted as a retry, with its effective status and
+the exact status the client received. Live pause and wait state appear
 as explicit rows while a request is in flight, split into operator pause, proxy
 queue and retry wait. Absorbed attempts expand inside Diagnostics, with the full
 retained message visible immediately and their provider facts and response
@@ -1019,6 +1020,9 @@ upstream failures. Rate limits count requests that saw a rate-limit class on
 the final, a retried or an in-band attempt: an HTTP 429, a 429 whose status
 line a committed 200 could not relay, or a provider spelling the classifier
 recognizes (such as `tier_limit_exceeded` on a 400); each request counts once.
+The dashboard presents the derived `in_band_status` for a committed success
+that hid a failure; exact-status scopes match that displayed status, while
+export and purge keep selecting the wire `status_code`.
 
 The two signals can overlap: a bare 429 is not an error, but a non-429 status
 that carries a rate-limit class failed the request and counts in both.

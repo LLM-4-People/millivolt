@@ -642,6 +642,13 @@ signal. The record likewise keeps the committed 200 for every other in-band
 failure, including a failed retry re-send whose wire status never reached the
 client.
 
+The record's own `in_band_status` is the effective outcome the
+dashboard presents: the exact hidden upstream status when one was observed,
+otherwise the canonical status derived from the provider's error class (a
+rate-limit class displays as 429, a gateway/content failure as 502). It is 0
+when the wire status is the whole truth. `status_code` remains the exact HTTP
+status the client received.
+
 Only a 429 mints one; any other in-band provider error stamps the
 record's own type and status instead, and a failed body read behind the commit
 keeps the provider-decided type rather than replacing it.

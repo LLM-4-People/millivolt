@@ -330,7 +330,7 @@ module.exports = async function selectionDrawer(H) {
         at: new Date(1700000104800).toISOString() },
     ];
     fire('end', { record: { ...mkRec('att-inband', 200, 1700000104000),
-      error_type: 'rate_limit_error', error_msg: 'slow down', retries: 1, attempts: atts }, in_flight: 0 });
+      in_band_status: 429, error_type: 'rate_limit_error', error_msg: 'slow down', retries: 1, attempts: atts }, in_flight: 0 });
     await settleUntil(() => !!d.querySelector('#tbl-requests tr.exp-row[data-id="att-inband"]:not(.retry-sub)'));
     const row = d.querySelector('#tbl-requests tr.exp-row[data-id="att-inband"]:not(.retry-sub)');
     const toggle = row && row.querySelector('.retry-toggle');

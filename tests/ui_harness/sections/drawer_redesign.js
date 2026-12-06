@@ -108,14 +108,26 @@ module.exports = async function drawerRedesign(H) {
   const cleanDetail = w.formatDetail({...mkRec('clean-200'), status_code: 200});
   const limitedDetail = w.formatDetail({...mkRec('limited-429'), status_code: 429});
   const inBandDetail = w.formatDetail({...mkRec('inband-200'), status_code: 200,
-    error_type: 'upstream_error', error_msg: 'stream reset'});
+    in_band_status: 502, error_type: 'upstream_error', error_msg: 'stream reset'});
   check('a clean completion and a rate limit alone render no error banner',
     !cleanDetail.includes('class="d-alert"') && !limitedDetail.includes('class="d-alert"'));
-  check('an in-band upstream error still banners on a 200 without an error pill',
+  check('an in-band upstream error banners on a 200 with the effective status',
     inBandDetail.includes('class="d-alert"') &&
     inBandDetail.includes('upstream error') &&
     inBandDetail.includes('stream reset') &&
-    !inBandDetail.includes('<span class="pill err">200</span>'));
+    !inBandDetail.includes('<span class="pill err">200</span>') &&
+    inBandDetail.includes('<span class="pill err">502</span>') &&
+    inBandDetail.includes('client status'));
+  const inBandRec = {status_code: 200, in_band_status: 429, error_type: 'upstream_rate_limited',
+    error_msg: 'slow down'};
+  const inBandPill = w.finalizedStatusPill(inBandRec);
+  check('the finalized pill presents the effective in-band status and the wire fact on hover',
+    inBandPill.includes('>429<') && inBandPill.includes('pill err') &&
+    inBandPill.includes('client received 200'));
+  check('the status filter and class follow the displayed in-band status',
+    w.recordMatchesStatusFilter(inBandRec, '429') &&
+    !w.recordMatchesStatusFilter(inBandRec, '200') &&
+    w.statusClass(inBandRec) === '4xx');
 
   const typed429 = w.formatDetail({...mkRec('typed-429'), status_code: 429,
     error_type: 'rate_limit', error_code: 'queue_full', error_msg: 'queue is full'});
@@ -143,7 +155,16 @@ module.exports = async function drawerRedesign(H) {
   ]});
   check('an in-band upstream response is disclosed in diagnostics',
     hiddenUpstreamDetail.includes('<h4>In-band upstream response</h4>') &&
-    hiddenUpstreamDetail.includes('rate_limit') && hiddenUpstreamDetail.includes('quota exceeded'));
+    hiddenUpstreamDetail.includes('rate_limit') && hiddenUpstreamDetail.includes('quota exceeded') &&
+    hiddenUpstreamDetail.includes('client status') &&
+    hiddenUpstreamDetail.includes('<span class="pill err">429</span>'));
+
+  const hiddenServerDetail = w.formatDetail({...mkRec('in-band-503'), status_code: 200,
+    in_band_status: 503, error_type: 'server_error', error_msg: 'overloaded'});
+  check('an in-band status other than 429 is disclosed with both statuses',
+    hiddenServerDetail.includes('<h4>In-band upstream response</h4>') &&
+    hiddenServerDetail.includes('<span class="pill err">503</span>') &&
+    hiddenServerDetail.includes('client status'));
 
   const zeroDuration = w.formatDetail({...mkRec('zero-duration'), duration_ms: 0});
   check('a finalized zero duration stays in the request card',

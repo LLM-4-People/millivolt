@@ -5,6 +5,14 @@ package metrics
 // read directly from the provider's response by the usage extraction in
 // internal/proxy, so it always reflects what the provider actually charged.
 func FinalizeRecord(r *Record) {
+	// A committed 2xx (or a typed 499) that carried an in-band failure has no
+	// relayed error status to report. Derive the effective status from the
+	// provider's own error once, at the finalization choke point; an exact
+	// upstream status stamped by stampCommittedErrorStatus wins and is left
+	// untouched.
+	if r.InBandStatus == 0 {
+		r.InBandStatus = InBandStatusFor(r.StatusCode, r.ErrorType, r.ErrorCode)
+	}
 	// TTFT is captured whenever any token arrived, but a fast upstream can
 	// deliver sub-millisecond, which .Milliseconds() would truncate to 0 -
 	// indistinguishable from "no tokens". Round a positive sub-ms TTFT up to

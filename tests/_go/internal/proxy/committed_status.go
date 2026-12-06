@@ -328,6 +328,9 @@ func TestCommittedKeepaliveRateLimitKeepsHealthSignal(t *testing.T) {
 	if queued.StatusCode != http.StatusOK {
 		t.Fatalf("queued status = %d, want the committed 200", queued.StatusCode)
 	}
+	if queued.InBandStatus != http.StatusTooManyRequests {
+		t.Fatalf("queued in-band status = %d, want the observed 429", queued.InBandStatus)
+	}
 	if !queued.IsError() {
 		t.Fatalf("queued record lost the in-band failure: %+v", queued)
 	}
@@ -380,6 +383,9 @@ func TestUncommittedRateLimitKeepsFlowClassification(t *testing.T) {
 		t.Fatalf("control record = status %d isError=%v hasRateLimit=%v, want the ordinary 429 flow event",
 			control.StatusCode, control.IsError(), control.HasRateLimit())
 	}
+	if control.InBandStatus != 0 {
+		t.Fatalf("control in-band status = %d, want the wire status to be the whole truth", control.InBandStatus)
+	}
 	if len(control.Attempts) != 0 {
 		t.Fatalf("control attempts = %+v, want none", control.Attempts)
 	}
@@ -404,6 +410,9 @@ func TestCommittedKeepaliveServerFailureKeepsClassification(t *testing.T) {
 			if queued.StatusCode != http.StatusOK || !queued.IsError() || queued.HasRateLimit() {
 				t.Fatalf("queued record = status %d isError=%v hasRateLimit=%v, want 200/error/no-rate-limit",
 					queued.StatusCode, queued.IsError(), queued.HasRateLimit())
+			}
+			if queued.InBandStatus != status {
+				t.Fatalf("queued in-band status = %d, want the observed %d", queued.InBandStatus, status)
 			}
 			if queued.ErrorType == "" || queued.ErrorMsg == "" {
 				t.Fatalf("queued record lost the in-band error detail: %+v", queued)

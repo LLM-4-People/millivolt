@@ -659,6 +659,14 @@ in-band attempt entry, so the rate-limit count still sees the upstream status
 while the same request counts as an error through its final `error_type`; that
 entry is not a retry and adds no second error entry.
 
+`metrics.FinalizeRecord`
+also derives the record's `in_band_status` once, at the finalization choke
+point: the exact hidden upstream status when the proxy observed one, otherwise
+the canonical status for the provider's error class. `Record.EffectiveStatus`
+is the dashboard's single display owner, so the row pill, status filter,
+explorer facet and chart use the effective outcome while `status_code` stays
+the exact client-visible HTTP status for export and purge.
+
 `metrics.IsNonRetryableQuotaErr` is the fixed durable quota/billing
 classification vocabulary: the retry ladder, storm evidence and in-band
 precedence all consult it, so the account condition never counts as a rate

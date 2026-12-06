@@ -267,6 +267,12 @@ func main() {
 	if err := applyCLIOverrides(cfg); err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	// Publish the operator's classification extensions before storage opens:
+	// the one-time in_band_status backfill classifies legacy rows, and it must
+	// use the same effective vocabulary as every later request. This is the
+	// same owner proxy.New and every reload install; the install is idempotent,
+	// so the construction call is a no-op.
+	proxy.InstallClassExtensions(cfg)
 	// The soft runtime memory limit is startup-only by design: it must be
 	// active before the startup projection preload allocates its burst. A
 	// zero config value leaves an operator GOMEMLIMIT untouched and otherwise

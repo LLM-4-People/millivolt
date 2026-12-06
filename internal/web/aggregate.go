@@ -291,7 +291,7 @@ func fromRecord(r *metrics.Record, mcz *modelCanonizer) contrib {
 	c := contrib{
 		id:     r.ID,
 		start:  r.Start.UnixMilli(),
-		status: r.StatusCode,
+		status: r.EffectiveStatus(),
 		isErr:  r.IsError(),
 		has429: r.HasRateLimit(),
 		cost:   r.Cost,
@@ -373,7 +373,7 @@ func recordDecodeMs(r *metrics.Record) int64 {
 // must stay in lockstep between rowColumns and scanContrib. The trailing
 // decode_ms entry is a DERIVED expression over existing durable columns (the
 // operator recipe's decode window), not a new schema column.
-const rowColumns = `id, started_at, status_code, error_type, error_code, error_msg, attempts,
+const rowColumns = `id, started_at, status_code, in_band_status, error_type, error_code, error_msg, attempts,
 	client, provider, model, key_hash, conversation_id, parent_conversation_id,
 	input_tokens, output_tokens, cache_read_tokens, reasoning_tokens,
 	tool_calls, cost, ttft_ms, gen_tps, tool_names,
@@ -387,12 +387,12 @@ const rowColumns = `id, started_at, status_code, error_type, error_code, error_m
 func scanContrib(rows *sql.Rows) (contrib, contribLabels, error) {
 	var c contrib
 	var labels contribLabels
-	var startedAt, status, ttft int64
+	var startedAt, status, inBandStatus, ttft int64
 	var gen float64
 	var errType, errCode, errMsg string
 	var attemptsJSON, toolNamesJSON string
 	var model string
-	if err := rows.Scan(&c.id, &startedAt, &status, &errType, &errCode, &errMsg, &attemptsJSON,
+	if err := rows.Scan(&c.id, &startedAt, &status, &inBandStatus, &errType, &errCode, &errMsg, &attemptsJSON,
 		&labels.client, &labels.prov, &model, &labels.key, &labels.conv, &labels.parentConv,
 		&c.in, &c.out, &c.cacheR, &c.reason,
 		&c.tools, &c.cost, &ttft, &gen, &toolNamesJSON, &c.dec); err != nil {
@@ -400,9 +400,12 @@ func scanContrib(rows *sql.Rows) (contrib, contribLabels, error) {
 	}
 	labels.model = model
 	c.start = startedAt
-	c.status = int(status)
 	c.ttft = ttft
 	c.tps = gen
+	c.status = int(status)
+	if inBandStatus != 0 {
+		c.status = int(inBandStatus)
+	}
 	atts, attErr := storage.DecodeAttemptsColumn(attemptsJSON)
 	if attErr != nil {
 		logging.Printf("", "aggregate: parse attempts for %s: %v", c.id, attErr)
@@ -413,7 +416,8 @@ func scanContrib(rows *sql.Rows) (contrib, contribLabels, error) {
 	}
 	c.toolsL = toolsL
 	r := metrics.Record{
-		StatusCode: c.status, ErrorType: errType, ErrorCode: errCode, ErrorMsg: errMsg,
+		StatusCode: int(status), InBandStatus: int(inBandStatus),
+		ErrorType: errType, ErrorCode: errCode, ErrorMsg: errMsg,
 		Attempts: atts, Start: time.UnixMilli(c.start),
 	}
 	c.isErr = r.IsError()
@@ -436,14 +440,15 @@ func scanContrib(rows *sql.Rows) (contrib, contribLabels, error) {
 func errorEntries(r *metrics.Record) []errEnt {
 	var out []errEnt
 	fin := r.StatusCode
+	eff := r.EffectiveStatus()
 	if metrics.OutcomeIsError(fin, r.ErrorType, r.ErrorCode) {
 		typ := r.ErrorType
 		if typ == "" {
-			typ = "http_" + strconv.Itoa(fin)
+			typ = "http_" + strconv.Itoa(eff)
 		}
 		code := r.ErrorCode
-		if code == "" && fin != 0 {
-			code = strconv.Itoa(fin)
+		if code == "" && eff != 0 {
+			code = strconv.Itoa(eff)
 		}
 		out = append(out, errEnt{typ: typ, code: code, msg: r.ErrorMsg, at: r.Start.UnixMilli()})
 	}

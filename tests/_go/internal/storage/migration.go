@@ -69,13 +69,13 @@ func TestMigrateAddsNewColumns(t *testing.T) {
 	}
 	defer s.Close()
 
-	// The pre-migration row reads the nine columns the migrations added as
+	// The pre-migration row reads the ten columns the migrations added as
 	// 0: chunks, first_reasoning_at, request_bytes, response_bytes,
 	// upstream_gzip, upstream_connect_ms, upstream_tls_ms,
-	// upstream_ttfb_ms and upstream_conn_reused (upstream_gzip and
-	// upstream_conn_reused are booleans stored as integers, so 0 is the
-	// false default the same way).
-	legacy, err := s.Query(t.Context(), "SELECT chunks, first_reasoning_at, request_bytes, response_bytes, upstream_gzip, upstream_connect_ms, upstream_tls_ms, upstream_ttfb_ms, upstream_conn_reused FROM requests WHERE id='legacy-zero'")
+	// upstream_ttfb_ms, upstream_conn_reused and in_band_status
+	// (upstream_gzip and upstream_conn_reused are booleans stored as
+	// integers, so 0 is the false default the same way).
+	legacy, err := s.Query(t.Context(), "SELECT chunks, first_reasoning_at, request_bytes, response_bytes, upstream_gzip, upstream_connect_ms, upstream_tls_ms, upstream_ttfb_ms, upstream_conn_reused, in_band_status FROM requests WHERE id='legacy-zero'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestMigrateAddsNewColumns(t *testing.T) {
 		t.Fatalf("legacy rows = %d, want 1", len(legacy))
 	}
 	for _, column := range []string{"chunks", "first_reasoning_at", "request_bytes", "response_bytes",
-		"upstream_gzip", "upstream_connect_ms", "upstream_tls_ms", "upstream_ttfb_ms", "upstream_conn_reused"} {
+		"upstream_gzip", "upstream_connect_ms", "upstream_tls_ms", "upstream_ttfb_ms", "upstream_conn_reused", "in_band_status"} {
 		if legacy[0][column] != int64(0) {
 			t.Errorf("legacy row %s = %v, want 0 (the migration's column default)", column, legacy[0][column])
 		}
@@ -95,7 +95,7 @@ func TestMigrateAddsNewColumns(t *testing.T) {
 	// pair; distinct values make the swap fail loudly below.
 	rec := &metrics.Record{
 		ID: "m1", Provider: "p", Model: "m", KeyHash: "k", UserAgent: "ua",
-		StatusCode: 200, Start: time.Now(), End: time.Now(),
+		StatusCode: 200, InBandStatus: 429, Start: time.Now(), End: time.Now(),
 		ToolCalls: 1, ErrorCode: "invalid_api_key", RateLimitRemaining: 42, Cost: 0.01,
 		Chunks: 7, FirstReasoningAt: 1_700_000_000_000,
 		RequestBytes: 1234, ResponseBytes: 5678, UpstreamGzip: true,
@@ -110,7 +110,7 @@ func TestMigrateAddsNewColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	rows, err := s2.Query(t.Context(), "SELECT error_code, rate_limit_remaining, cost, chunks, first_reasoning_at, request_bytes, response_bytes, upstream_gzip, upstream_connect_ms, upstream_tls_ms, upstream_ttfb_ms, upstream_conn_reused FROM requests WHERE id='m1'")
+	rows, err := s2.Query(t.Context(), "SELECT error_code, rate_limit_remaining, cost, chunks, first_reasoning_at, request_bytes, response_bytes, upstream_gzip, upstream_connect_ms, upstream_tls_ms, upstream_ttfb_ms, upstream_conn_reused, in_band_status FROM requests WHERE id='m1'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +150,107 @@ func TestMigrateAddsNewColumns(t *testing.T) {
 	if rows[0]["upstream_conn_reused"] != int64(0) {
 		t.Errorf("upstream_conn_reused = %v, want 0 (the false half of the distinct bool pair, coherent with the fresh dial: a by-name swap with upstream_gzip now fails here)", rows[0]["upstream_conn_reused"])
 	}
+	if rows[0]["in_band_status"] != int64(429) {
+		t.Errorf("in_band_status = %v, want 429 (migrated column round-trips)", rows[0]["in_band_status"])
+	}
+}
+
+// TestMigrateBackfillsInBandStatus pins the one-shot upgrade backfill for
+// databases written before the in_band_status column existed. Legacy rows
+// carry either a committed 2xx with the provider's structured error or (for
+// the one status the old writer retained) an in-band 429 attempt entry. Both
+// shapes must acquire the same effective status without waiting for a
+// dashboard read, and the marker must make the scan one-shot.
+func TestMigrateBackfillsInBandStatus(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pre-in-band.db")
+	db0, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db0.Exec(oldRequestsSchema); err != nil {
+		t.Fatal(err)
+	}
+	insertLegacyRow(t, db0, "legacy-clean", 200, 1_700_000_000_000)
+	insertLegacyRow(t, db0, "legacy-rate", 200, 1_700_000_001_000)
+	insertLegacyRow(t, db0, "legacy-server", 200, 1_700_000_002_000)
+	insertLegacyRow(t, db0, "legacy-real-500", 500, 1_700_000_003_000)
+	insertLegacyRow(t, db0, "legacy-typed-499", 499, 1_700_000_004_000)
+	for id, errType := range map[string]string{
+		"legacy-rate":      "rate_limit_error",
+		"legacy-server":    "server_error",
+		"legacy-real-500":  "server_error",
+		"legacy-typed-499": "rate_limit_error",
+	} {
+		if _, err := db0.Exec(`UPDATE requests SET error_type = ? WHERE id = ?`, errType, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db0.Close()
+
+	s, err := Open(path, testOpts)
+	if err != nil {
+		t.Fatalf("open after old schema: %v", err)
+	}
+	want := map[string]int64{
+		"legacy-clean":     0,
+		"legacy-rate":      429,
+		"legacy-server":    502,
+		"legacy-real-500":  0,
+		"legacy-typed-499": 429,
+	}
+	assertInBand := func(t *testing.T, s *Store) {
+		t.Helper()
+		rows, err := s.Query(t.Context(), "SELECT id, in_band_status FROM requests WHERE id LIKE 'legacy-%'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != len(want) {
+			t.Fatalf("rows = %d, want %d", len(rows), len(want))
+		}
+		for _, row := range rows {
+			id := row["id"].(string)
+			if got := row["in_band_status"]; got != want[id] {
+				t.Errorf("%s in_band_status = %v, want %d", id, got, want[id])
+			}
+		}
+	}
+	assertInBand(t, s)
+
+	// Seed the attempt-only legacy shape after the column exists: a committed
+	// 200 whose provider error type is not itself classifiable but whose old
+	// in-band 429 entry carries the rate-limit evidence. Delete the marker so
+	// the next boot must backfill from the attempt history.
+	s.Record(&metrics.Record{
+		ID: "legacy-attempt", Provider: "p", Model: "m", KeyHash: "k", UserAgent: "ua",
+		StatusCode: 200, ErrorType: "server_error",
+		Attempts: []metrics.RetryAttempt{{StatusCode: 429, InBand: true}},
+		Start:    time.UnixMilli(1_700_000_005_000),
+	})
+	s.Close()
+
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DELETE FROM meta WHERE key = ?`, inBandStatusRepairMetaKey); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	s2, err := Open(path, testOpts)
+	if err != nil {
+		t.Fatalf("reopen for attempt backfill: %v", err)
+	}
+	defer s2.Close()
+	rows, err := s2.Query(t.Context(), "SELECT in_band_status FROM requests WHERE id = 'legacy-attempt'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0]["in_band_status"] != int64(429) {
+		t.Fatalf("legacy attempt row = %+v, want in_band_status 429", rows)
+	}
+	want["legacy-attempt"] = 429
+	assertInBand(t, s2)
 }
 
 // TestMigratePreAttemptsRowsKeepErrorPurgeWorking is the regression for the

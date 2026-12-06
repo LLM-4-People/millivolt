@@ -761,7 +761,7 @@ func IsErrorSQL() string {
 // vocabulary is rendered from its owner (metrics), so an operator extension
 // reaches the published query automatically.
 func HasRateLimitSQL() string {
-	return `(status_code = 429 OR ` + RateLimitClassSQL("error_type", "error_code") + ` OR EXISTS (
+	return `(status_code = 429 OR in_band_status = 429 OR ` + RateLimitClassSQL("error_type", "error_code") + ` OR EXISTS (
   SELECT 1 FROM json_each(requests.attempts)
   WHERE json_extract(value, '$.status_code') = 429
      OR ` + RateLimitClassSQL("json_extract(value, '$.error_type')", "json_extract(value, '$.error_code')") + `

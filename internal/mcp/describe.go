@@ -102,7 +102,7 @@ type ColumnDoc struct {
 // PredicateDoc carries the health predicates as ready-to-use SQL.
 type PredicateDoc struct {
 	IsError     string `json:"is_error" jsonschema:"exact SQL for the canonical error predicate"`
-	RateLimited string `json:"rate_limited" jsonschema:"exact SQL for a request that hit a rate-limit class - a 429, a provider rate-limit type or code, or such an attempt - on the final response or any absorbed or in-band attempt"`
+	RateLimited string `json:"rate_limited" jsonschema:"exact SQL for a request that hit a rate-limit class - a 429, the effective in-band status, a provider rate-limit type or code, or such an attempt - on the final response or any absorbed or in-band attempt"`
 	Note        string `json:"note" jsonschema:"why 429 alone is not an error"`
 }
 
@@ -259,7 +259,7 @@ var ErrorKeyExamples = []string{"server_error|500|", `a\|b|c|d`}
 // against the DDL itself in both directions, so an index added, removed or
 // renamed on either side cannot drift.
 var RequestIndexes = []string{
-	"idx_requests_log(started_at, id): the only request-log index and the keyset order the durable log page and deep history use. The log page pushes provider, client, key_hash, conversation_id and canonical numeric status_code into SQL and rechecks them per scanned row; model, status classes, tools, errors and time buckets stay Go-owned. The ordered export and purge use the separate filter surface (provider, model, client, conversation_id, error_type, status_code, has_error, debug and time bounds; no key_hash) and an equality-only count or purge scans the table. Its leading started_at also serves a started_at-only range",
+	"idx_requests_log(started_at, id): the only request-log index and the keyset order the durable log page and deep history use. The log page pushes provider, client, key_hash, conversation_id and the canonical numeric displayed status (in_band_status when present, otherwise status_code) into SQL and rechecks them per scanned row; model, status classes, tools, errors and time buckets stay Go-owned. The ordered export and purge use the separate filter surface (provider, model, client, conversation_id, error_type, status_code, has_error, debug and time bounds; no key_hash) and an equality-only count or purge scans the table. Its leading started_at also serves a started_at-only range",
 	"idx_request_debug_expires(expires_at): the capture TTL sweep",
 	"idx_request_debug_session(session_id): captures by session",
 	"there is NO index on provider, model, client, key_hash, conversation_id, status_code, error_type or cost - nor on any column idx_requests_log does not cover; an exact log-page predicate is rechecked on the ordered scan, and any other filter scans the table",
@@ -279,7 +279,7 @@ var vocabularies = []VocabularyDoc{
 	{
 		Dimension: "live_statuses",
 		Values:    LiveStatusClasses,
-		Note:      "what the s= selector accepts beside an exact HTTP status code; it is not the status dimension",
+		Note:      "what the s= selector accepts beside the displayed status; it is not the status dimension",
 	},
 	{
 		Dimension: "time",
@@ -396,6 +396,7 @@ var tableDocs = []TableDoc{
 			{Name: "client_lang", Type: "TEXT", Meaning: "client-declared language, when the client sent one"},
 			{Name: "method", Type: "TEXT", Meaning: "inbound HTTP method"},
 			{Name: "status_code", Type: "INTEGER", Meaning: "final HTTP status returned to the client"},
+			{Name: "in_band_status", Type: "INTEGER", Meaning: "effective status of a committed 2xx in-band failure; the exact upstream status when observed, class-derived otherwise; 0 when status_code is the whole truth"},
 			{Name: "started_at", Type: "INTEGER", Unit: "unix milliseconds", Meaning: "request start; the ordering key for keyset pagination"},
 			{Name: "first_token_at", Type: "INTEGER", Unit: "unix milliseconds", Meaning: "absolute time of the first content-bearing streamed chunk (content, reasoning, or tool call); 0 when nothing streamed or the response was not streamed"},
 			{Name: "last_token_at", Type: "INTEGER", Unit: "unix milliseconds", Meaning: "absolute time of the last content-bearing streamed token"},
@@ -485,7 +486,7 @@ var tableDocs = []TableDoc{
 				"a NEGATIVE value marks a pre-tracking row where only nonzero values were known"},
 		},
 		Notes: []string{
-			"idx_requests_log is the only request-log index: a started_at range bounds the ordered scan, while the exact log-page predicates it pushes down (provider, client, key_hash, conversation_id and canonical numeric status_code) are rechecked against each scanned row. Model filters are Go-owned because canonical matching trims stored spellings and applies the configured rules. There is no index on error_type or cost.",
+			"idx_requests_log is the only request-log index: a started_at range bounds the ordered scan, while the exact log-page predicates it pushes down (provider, client, key_hash, conversation_id and the canonical numeric displayed status: status_code, or in_band_status when one exists) are rechecked against each scanned row. Model filters are Go-owned because canonical matching trims stored spellings and applies the configured rules. There is no index on error_type or cost.",
 			"debug = 1 rows are exactly the requests with a readable capture document (until debug_capture_ttl expires), and a purge of those rows " +
 				"deletes the capture document with them.",
 			"The req_* family records the request PARAMETERS the client asked for, not what the upstream did. Most columns use 0 for an unset value, " +

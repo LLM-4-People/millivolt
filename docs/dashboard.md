@@ -211,7 +211,7 @@ partition requests.
 | Conversations | Conversation IDs from explicit sessions, tracked body params (`k:` identities) or automatic grouping, with declared ancestry when resolvable. Selecting a conversation selects that leaf, not its descendants. |
 | Tools | Observed tool names; one request can belong to several tools. |
 | Time | Request start in the server's local timezone: weekday night 00:00-08:00, work 08:00-16:00, evening 16:00-24:00, or a single weekend group. This is separate from chart history range. |
-| Status | Coarse outcome classes and live states. The Requests dropdown instead selects exact HTTP codes or named live states, grouped into live states and HTTP status; it stays a native select so the operating system picker is the touch affordance. |
+| Status | Coarse outcome classes and live states. The Requests dropdown instead selects the effective exact status or named live states, grouped into live states and HTTP status; it stays a native select so the operating system picker is the touch affordance. |
 | Errors | Distinct observed error identities, including absorbed failures; one request can have several. HTTP 429 alone is not an error. |
 | Keys | SHA-256 hashes of upstream credentials, never raw keys. Labels show only an eight-hex-character prefix; identical short labels do not establish identical full hashes. |
 
@@ -306,8 +306,10 @@ Long values wrap. Captured prompt, response and Debug bodies open in a bounded
 code surface with a line count, wrap toggle, copy action and expand/collapse
 control; a long single line scrolls inside that surface instead of widening
 the inspector. A final upstream failure appears as a bordered alert above the
-cards with its type, code, message and copy action, plus the HTTP status when
-the failure was an HTTP response.
+cards with its type, code, message and copy action, plus the effective status
+when the failure was an HTTP response. A committed success that carried the
+failure in-band shows the in-band status there and the exact client status in
+the Request and Diagnostics sections.
 
 A rate limit the provider announced in its own type or code counts in the
 rate-limit card even when the status was not 429; a request that ended on one
@@ -332,7 +334,9 @@ Absorbed retry attempts appear under Diagnostics when the selected request has
 them, each with its full retained provider message, status, error detail, the
 attempt's own provider request id, and captured upstream server, model,
 processing and rate-limit facts. An in-band upstream response that arrived after
-a committed success is disclosed separately rather than presented as a retry.
+a committed success is disclosed separately rather than presented as a retry,
+with its effective status and the exact status the client received.
+
 Attempts are disclosures, not navigation: the provider's message is visible
 immediately, and opening the attempt adds its metadata and response headers in
 place. A retry sub-row in the request table expands the same way. No attempt

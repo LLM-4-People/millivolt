@@ -25,7 +25,7 @@ BACKUP_PAGES = 256
 # This explicit publication policy is intentionally not inferred from SQLite
 # affinity: a future column must be reviewed before its values can be exposed.
 INTEGER_FIELDS = frozenset('''
-stream status_code started_at duration_ms ttft_ms first_token_at last_token_at chunks
+stream status_code in_band_status started_at duration_ms ttft_ms first_token_at last_token_at chunks
 tool_calls input_tokens output_tokens total_tokens cache_read_tokens
 cache_write_tokens reasoning_tokens client_disconnected rate_limit_remaining
 rate_limit_limit turns_user turns_assistant turns_tool answer_tokens first_answer_at
@@ -75,7 +75,7 @@ RETIRED_FIELDS = {'overall_tps': 'REAL'}
 # with its zero default.
 MIGRATION_ZERO_COLUMNS = ('chunks', 'first_reasoning_at', 'request_bytes', 'response_bytes',
                           'upstream_gzip', 'upstream_connect_ms', 'upstream_tls_ms',
-                          'upstream_ttfb_ms', 'upstream_conn_reused')
+                          'upstream_ttfb_ms', 'upstream_conn_reused', 'in_band_status')
 # These code-owned retry classes suppress non-upstream error cards. Replacing
 # them would change aggregate.errorEntries semantics for statuses below 500.
 ERROR_CLASSES = frozenset(('transport', 'rate_limit'))
@@ -443,12 +443,13 @@ def verify_docs_copy(path):
                     'unexpected projection state')
         metadata = dict(connection.execute('SELECT key, value FROM meta'))
         require(set(metadata) <= {MARKER_KEY, 'attempts_repaired', 'tool_names_repaired',
-                                  'ttft_anchor_repaired', 'totals'},
+                                  'ttft_anchor_repaired', 'in_band_status_repaired', 'totals'},
                 'unexpected operator metadata')
         sidecar = Path(str(path) + MARKER_SIDECAR_SUFFIX)
         require(MARKER_KEY in metadata or sidecar.is_file(), 'missing provenance')
         require(not sidecar.is_symlink(), 'symlinked provenance sidecar')
-        for marker_key in ('attempts_repaired', 'tool_names_repaired', 'ttft_anchor_repaired'):
+        for marker_key in ('attempts_repaired', 'tool_names_repaired', 'ttft_anchor_repaired',
+                           'in_band_status_repaired'):
             require(metadata.get(marker_key, '1') == '1', 'unexpected migration metadata')
         if 'totals' in metadata:
             # A live reader opened this publication and persisted its durable

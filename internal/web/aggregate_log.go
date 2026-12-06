@@ -191,8 +191,12 @@ func logPageQuery(fs []scopeFilter, statusCode string) (filter storage.LogFilter
 // the plan asked the scan to decode it, so an error signature or a tool list is
 // never built for a scope that cannot read it.
 func logCandidateMatch(c *storage.LogCandidate, plan logPagePlan, mcz *modelCanonizer) bool {
+	status := c.Status
+	if c.InBandStatus != 0 {
+		status = c.InBandStatus
+	}
 	cc := contrib{
-		id: c.Cursor.ID, start: c.Cursor.StartMs, status: c.Status,
+		id: c.Cursor.ID, start: c.Cursor.StartMs, status: status,
 	}
 	if plan.fields&storage.LogCandidatesModel != 0 {
 		cc.labels = &contribLabels{model: mcz.model(c.Model)}
@@ -202,7 +206,8 @@ func logCandidateMatch(c *storage.LogCandidate, plan logPagePlan, mcz *modelCano
 	}
 	if plan.fields&storage.LogCandidatesErrors != 0 {
 		r := metrics.Record{
-			StatusCode: c.Status, ErrorType: c.ErrorType, ErrorCode: c.ErrorCode,
+			StatusCode: c.Status, InBandStatus: c.InBandStatus,
+			ErrorType: c.ErrorType, ErrorCode: c.ErrorCode,
 			ErrorMsg: c.ErrorMsg, Attempts: c.Attempts,
 			Start: time.UnixMilli(c.Cursor.StartMs),
 		}

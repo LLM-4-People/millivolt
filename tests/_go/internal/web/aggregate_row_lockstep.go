@@ -25,7 +25,7 @@ func TestRowColumnsScanContribLockstep(t *testing.T) {
 		ID: "sentinel-id", Provider: "sentinel.example", Model: "sentinel-model",
 		KeyHash: "sentinel-key", UserAgent: "sentinel-agent", Client: "sentinel-client",
 		ConversationID: "sentinel-conversation", ParentConversationID: "sentinel-parent",
-		StatusCode: 502, Start: start, End: start.Add(time.Second),
+		StatusCode: 200, InBandStatus: 429, Start: start, End: start.Add(time.Second),
 		TTFTMs: 66, DurationMs: 1000, DecodeTPS: 7.7, Cost: 0.55,
 		ErrorType: "sentinel_error_type", ErrorCode: "sentinel_error_code", ErrorMsg: "sentinel error message",
 		ToolCalls: 3, ToolNames: []string{"sentinel-tool-a", "sentinel-tool-b"},
@@ -71,8 +71,8 @@ func TestRowColumnsScanContribLockstep(t *testing.T) {
 	if c.start != start.UnixMilli() {
 		t.Errorf("start = %d, want %d", c.start, start.UnixMilli())
 	}
-	if c.status != 502 {
-		t.Errorf("status = %d, want 502", c.status)
+	if c.status != 429 {
+		t.Errorf("status = %d, want 429 (the effective in-band status)", c.status)
 	}
 	// A durable row never builds the live sidecar: the six labels travel by
 	// value for the one interning step, and the projection owns their bytes.
@@ -119,13 +119,13 @@ func TestRowColumnsScanContribLockstep(t *testing.T) {
 		t.Errorf("toolsL = %v, want both sentinel tool names", c.toolsL)
 	}
 	if !c.isErr {
-		t.Error("isErr = false, want true (final 502 with an error_type)")
+		t.Error("isErr = false, want true (committed 200 with a structured error)")
 	}
 	if !c.has429 {
-		t.Error("has429 = false, want true (the absorbed 429 attempt)")
+		t.Error("has429 = false, want true (the effective in-band 429)")
 	}
-	// The error signature: the final 502 entry first, the absorbed 503
-	// attempt second; the 429 attempt never becomes an error entry.
+	// The error signature: the final committed-200 entry first, the absorbed
+	// 503 attempt second; the 429 attempt never becomes an error entry.
 	if len(c.ent) != 2 {
 		t.Fatalf("ent = %+v, want the final and absorbed-503 entries only", c.ent)
 	}

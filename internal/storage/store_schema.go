@@ -9,6 +9,7 @@ import (
 
 	"github.com/LLM-4-People/millivolt/internal/backup"
 	"github.com/LLM-4-People/millivolt/internal/logging"
+	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
 // requestDebugDDL is the single owner of the request_debug schema: the
@@ -66,6 +67,7 @@ CREATE TABLE IF NOT EXISTS requests (
 	client_lang TEXT NOT NULL DEFAULT '',
 	stream INTEGER NOT NULL,
 	status_code INTEGER NOT NULL,
+	in_band_status INTEGER NOT NULL DEFAULT 0,
 	started_at INTEGER NOT NULL,
 	duration_ms INTEGER NOT NULL,
 	ttft_ms INTEGER NOT NULL,
@@ -353,6 +355,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{"upstream_tls_ms", "ALTER TABLE requests ADD COLUMN upstream_tls_ms INTEGER NOT NULL DEFAULT 0"},
 		{"upstream_ttfb_ms", "ALTER TABLE requests ADD COLUMN upstream_ttfb_ms INTEGER NOT NULL DEFAULT 0"},
 		{"upstream_conn_reused", "ALTER TABLE requests ADD COLUMN upstream_conn_reused INTEGER NOT NULL DEFAULT 0"},
+		{"in_band_status", "ALTER TABLE requests ADD COLUMN in_band_status INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range needed {
 		if _, ok := cols[c.name]; !ok {
@@ -388,6 +391,81 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		}
 		if _, err := db.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key, value) VALUES (?, '1')`, attemptsRepairMetaKey); err != nil {
 			return fmt.Errorf("repair attempts marker: %w", err)
+		}
+	}
+	// One-shot backfill for in_band_status. Legacy rows either carry the one
+	// in-band 429 attempt the old writer minted, or a committed 2xx/typed-499
+	// record with the provider's structured error in the record itself. The
+	// first case is pure SQL; the second runs the canonical classifier once per
+	// affected row. Both full scans are guarded by the shared meta marker, so
+	// they happen only on the first boot after the upgrade.
+	var repairedInBand string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, inBandStatusRepairMetaKey).Scan(&repairedInBand); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("repair in-band status marker: %w", err)
+	}
+	if repairedInBand == "" {
+		if _, err := db.ExecContext(ctx, `UPDATE requests SET in_band_status = 429
+			WHERE in_band_status = 0 AND EXISTS (
+				SELECT 1 FROM json_each(requests.attempts)
+				WHERE json_extract(value, '$.in_band') = 1
+				  AND json_extract(value, '$.status_code') = 429
+			)`); err != nil {
+			return fmt.Errorf("repair in-band status from attempts: %w", err)
+		}
+		rows, err := db.QueryContext(ctx, `SELECT id, status_code, error_type, error_code FROM requests
+			WHERE in_band_status = 0 AND error_type != ''
+			  AND ((status_code >= 200 AND status_code < 300) OR status_code = 499)`)
+		if err != nil {
+			return fmt.Errorf("repair in-band status scan: %w", err)
+		}
+		type inBandUpdate struct {
+			id     string
+			status int
+		}
+		var updates []inBandUpdate
+		for rows.Next() {
+			var id, typ, code string
+			var status int
+			if err := rows.Scan(&id, &status, &typ, &code); err != nil {
+				rows.Close()
+				return fmt.Errorf("repair in-band status scan row: %w", err)
+			}
+			if derived := metrics.InBandStatusFor(status, typ, code); derived != 0 {
+				updates = append(updates, inBandUpdate{id: id, status: derived})
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("repair in-band status scan: %w", err)
+		}
+		rows.Close()
+		if len(updates) != 0 {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				return fmt.Errorf("repair in-band status batch: %w", err)
+			}
+			stmt, err := tx.PrepareContext(ctx, `UPDATE requests SET in_band_status = ? WHERE id = ?`)
+			if err != nil {
+				tx.Rollback()
+				return fmt.Errorf("repair in-band status batch: %w", err)
+			}
+			for _, u := range updates {
+				if _, err := stmt.ExecContext(ctx, u.status, u.id); err != nil {
+					stmt.Close()
+					tx.Rollback()
+					return fmt.Errorf("repair in-band status batch: %w", err)
+				}
+			}
+			if err := stmt.Close(); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("repair in-band status batch: %w", err)
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("repair in-band status batch: %w", err)
+			}
+		}
+		if _, err := db.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key, value) VALUES (?, '1')`, inBandStatusRepairMetaKey); err != nil {
+			return fmt.Errorf("repair in-band status marker: %w", err)
 		}
 	}
 	// Same one-shot repair for tool_names: the original ADD COLUMN defaulted to
