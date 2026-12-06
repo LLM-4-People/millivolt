@@ -59,12 +59,47 @@ s.close()
 	return port
 }
 
+// devIdentityLock serializes the two dev-script identity fixtures across the
+// plain and race test binaries the shard runs concurrently. Both fixtures pick
+// a free port and then bind it; without the lock the two binaries can choose
+// the same port, and one status call then sees a listener carrying the other
+// test's -pid-file flag. The lock lives in the reserved dev namespace and is
+// removed by cleanup, with a stale-file escape for an interrupted run.
+func devIdentityLock(t *testing.T) {
+	t.Helper()
+	const path = "/tmp/millivolt/.dev-identity.lock"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = f.Close()
+			t.Cleanup(func() { _ = os.Remove(path) })
+			return
+		}
+		if !os.IsExist(err) {
+			t.Fatal(err)
+		}
+		if info, statErr := os.Stat(path); statErr == nil && time.Since(info.ModTime()) > 2*time.Minute {
+			_ = os.Remove(path)
+			continue
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the dev identity test lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // TestDevScriptStatusFindsTheListenerWhenThePIDFileIsStale pins O5: the handoff
 // child rewrites the pid file before it is ready, so a child that dies first
 // leaves the file naming a dead pid. status and stop must still find the
 // serving instance by the listener on the instance's port, and only when that
 // process carries this exact -pid-file flag.
 func TestDevScriptStatusFindsTheListenerWhenThePIDFileIsStale(t *testing.T) {
+	devIdentityLock(t)
 	const dir = "/tmp/millivolt"
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -129,6 +164,7 @@ func TestDevScriptStatusFindsTheListenerWhenThePIDFileIsStale(t *testing.T) {
 // fallback: a listener on the instance's port that does not carry this
 // -pid-file flag is not the instance.
 func TestDevScriptRefusesAnotherProcessOnThePort(t *testing.T) {
+	devIdentityLock(t)
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("needs python3")
