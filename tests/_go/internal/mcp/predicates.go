@@ -36,13 +36,14 @@ func TestHealthPredicatesMatchTheRecordTruthTable(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE requests (
 		id TEXT PRIMARY KEY,
 		status_code INTEGER NOT NULL,
+		in_band_status INTEGER NOT NULL DEFAULT 0,
 		error_type TEXT NOT NULL,
 		error_code TEXT NOT NULL,
 		attempts TEXT NOT NULL
 	)`); err != nil {
 		t.Fatal(err)
 	}
-	insert, err := db.Prepare(`INSERT INTO requests(id, status_code, error_type, error_code, attempts) VALUES (?, ?, ?, ?, ?)`)
+	insert, err := db.Prepare(`INSERT INTO requests(id, status_code, in_band_status, error_type, error_code, attempts) VALUES (?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +76,9 @@ func TestHealthPredicatesMatchTheRecordTruthTable(t *testing.T) {
 						t.Fatal(err)
 					}
 					record := &metrics.Record{StatusCode: status, ErrorType: errorType, ErrorCode: errorCode, Attempts: attempts}
+					record.InBandStatus = metrics.InBandStatusFor(status, errorType, errorCode)
 					id := strconv.Itoa(status) + "/" + errorType + "/" + errorCode + "/" + name
-					if _, err := insert.Exec(id, status, errorType, errorCode, string(encoded)); err != nil {
+					if _, err := insert.Exec(id, status, record.InBandStatus, errorType, errorCode, string(encoded)); err != nil {
 						t.Fatal(err)
 					}
 					var gotError, gotLimited int

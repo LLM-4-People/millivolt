@@ -75,9 +75,10 @@ rows page from storage. Without storage, the ring is the available history.
 
 The durable log order owns one secondary index, `idx_requests_log(started_at,
 id)`. The log page pushes exact provider, client, key-hash, conversation and
-canonical numeric status predicates into SQL and rechecks them on that scan;
-model, status-class, tool, error and time-bucket filters stay Go-owned because
-they match canonical/derived values, not raw stored text.
+canonical numeric displayed-status predicates (the effective in-band status,
+otherwise the wire status) into SQL and rechecks them on that scan; model,
+status-class, tool, error and time-bucket filters stay Go-owned because they
+match canonical/derived values, not raw stored text.
 
 The export and purge
 filter surface is different: it accepts exact provider, model, client,
@@ -109,16 +110,24 @@ retried on a later boot, so a failed attempt needs this manual step.
 Boot migrations also own a small set of one-shot data repairs for shapes older
 binaries could write but current writers never produce: an empty-string JSON
 document in `attempts` or `tool_names` is rewritten to the canonical `null`,
-and a positive `ttft_ms` with `final_attempt_at = 0` (the pre-0.3.34
+a positive `ttft_ms` with `final_attempt_at = 0` (the pre-0.3.34
 start-anchored TTFT, recorded with upload, queueing and retry backoff
 included) is reset to 0 because the original per-attempt anchor was never
-stored and cannot be recovered.
+stored and cannot be recovered, and a committed 2xx or typed 499 carrying an
+in-band failure receives the effective `in_band_status` derived from its own
+error class (the old in-band 429 attempt entries keep their exact status).
 
 Each repair has its own `meta` marker
-(`attempts_repaired`, `tool_names_repaired`, `ttft_anchor_repaired`): the
-marker is written after a clean probe or after the rewrite, later boots read
-one row instead of rescanning the table, and deleting the marker (or restoring
+(`attempts_repaired`, `tool_names_repaired`, `ttft_anchor_repaired`,
+`in_band_status_repaired`): the marker is written after a clean probe or after
+the rewrite, later boots read one row instead of rescanning the table, and
+deleting the marker (or restoring
 a database that predates it) re-arms the probe.
+
+`millivolt -migrate-db PATH` runs the same migration and repair pass offline:
+it loads no config, binds no listener, and exits after the database closes. Use
+it before serving a restored backup or a derived publication so the first boot
+has nothing left to change.
 
 A repair that cannot run fails
 boot closed instead of serving history its own consumers would reject.

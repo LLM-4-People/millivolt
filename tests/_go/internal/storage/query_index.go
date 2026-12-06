@@ -374,7 +374,7 @@ func queryBeforeFixtureMatches(r *metrics.Record, field LogField, value string) 
 	case LogModel:
 		return r.Model == value
 	case LogStatus:
-		return strconv.Itoa(r.StatusCode) == value
+		return strconv.Itoa(r.EffectiveStatus()) == value
 	default:
 		return false
 	}

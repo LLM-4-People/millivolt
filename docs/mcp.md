@@ -191,9 +191,9 @@ across dimensions and OR-ed within one dimension. `dim` is one of `client`,
 `provider`, `model`, `conversation`, `key`, `status`, `time`, `tool`, `error`.
 `key` is the SHA-256 hash of the client key.
 
-`status` is a single selector: an exact HTTP status code (`0` to `9999`) or a
-live in-flight class (`streaming`, `paused`, `throttled`, `pending`). It is not
-the explorer's status-class vocabulary, which travels as `status:2xx`.
+`status` is a single selector: the status the dashboard presents (the derived
+`in_band_status` when a committed success hid a failure, otherwise an exact HTTP status code (`0` to `9999`)), or a live in-flight class (`streaming`, `paused`, `throttled`, `pending`). It is not the explorer's
+status-class vocabulary, which travels as `status:2xx`.
 
 Two bounds apply to `f=` itself: at most 64 filters, and each `dim:id` value at
 most 2048 bytes. The list is refused whole when either is exceeded; no filter

@@ -28,6 +28,11 @@ const (
 	// unrecoverable value once and records this marker so later boots read
 	// one meta row instead of rescanning for the signature.
 	ttftAnchorRepairMetaKey = "ttft_anchor_repaired"
+	// inBandStatusRepairMetaKey marks the one-time in_band_status backfill as
+	// done. Legacy rows either carry the one in-band 429 attempt the old
+	// writer minted or a committed 2xx/typed-499 record with the provider's
+	// structured error; both shapes predate the column.
+	inBandStatusRepairMetaKey = "in_band_status_repaired"
 )
 
 // SaveMeta writes a durable key/value (operator state, not request rows).

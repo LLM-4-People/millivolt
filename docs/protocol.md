@@ -534,7 +534,11 @@ strings for gateway-specific spellings (durable quota/billing classes are
 rejected at load); rate limits in-band (no `Retry-After` exists there), durable
 request/billing classes, unknown types, Responses-API feeds once any of
 their events was relayed (per-response sequence numbers), and errors after
-relayed contract bytes relay verbatim for the client to handle.
+relayed contract bytes relay verbatim for the client to handle. The reseller
+`upstream_rate_limited` spelling is the one rate-limit exception: it names the
+provider's own upstream window rather than this client's budget, the same
+envelope arrives as a 503 with `Retry-After` while headers are free, and its
+in-band rescue is therefore authorized.
 
 Mid-thinking rescues (`thinking_retries`) extend the re-send to requests that die or end
 without an answer during the reasoning phase: a truncation or upstream read
@@ -637,6 +641,13 @@ describes the committed 200 and keeps
 signal. The record likewise keeps the committed 200 for every other in-band
 failure, including a failed retry re-send whose wire status never reached the
 client.
+
+The record's own `in_band_status` is the effective outcome the
+dashboard presents: the exact hidden upstream status when one was observed,
+otherwise the canonical status derived from the provider's error class (a
+rate-limit class displays as 429, a gateway/content failure as 502). It is 0
+when the wire status is the whole truth. `status_code` remains the exact HTTP
+status the client received.
 
 Only a 429 mints one; any other in-band provider error stamps the
 record's own type and status instead, and a failed body read behind the commit

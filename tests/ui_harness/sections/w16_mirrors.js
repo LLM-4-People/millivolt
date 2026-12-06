@@ -104,13 +104,15 @@ module.exports = async function w16Mirrors(H) {
         ['final 499 with in-band rate limit error', {status_code: 499, error_type: 'rate_limit_error'}, true],
         ['final 499 with in-band error after an absorbed 429', {status_code: 499, error_type: 'api_error', error_code: 'internal_error', attempts: [{status_code: 429}]}, true],
         ['committed 200 with an in-band 429', {status_code: 200, error_type: 'rate_limit_error', attempts: [{status_code: 429, in_band: true}]}, true],
+        ['committed 200 with in-band status only', {status_code: 200, error_type: 'upstream_rate_limited', in_band_status: 429}, true],
+        ['typed 499 with in-band rate-limit status', {status_code: 499, error_type: 'rate_limit_error', in_band_status: 429}, true],
         ['400 carrying a rate-limit code', {status_code: 400, error_type: 'tier_limit_exceeded', error_code: 'tier_limit_exceeded'}, true],
         ['400 carrying a durable quota code', {status_code: 400, error_type: 'insufficient_quota'}, true],
         ['400 client-fault type with a transient code', {status_code: 400, error_type: 'invalid_request_error', error_code: 'internal_error'}, true],
         ['synthetic in-band 500 counts as an absorbed failure', {status_code: 200, attempts: [{status_code: 500, in_band: true}]}, true],
       ];
       const errorMisses = corpus.filter(([, rec, want]) => sw.recordIsError(rec) !== want).map(([name]) => name);
-      check('recordIsError agrees with the 30-row Go IsError corpus' + (errorMisses.length ? ' (missed: ' + errorMisses.join(', ') + ')' : ''),
+      check('recordIsError agrees with the 32-row Go IsError corpus' + (errorMisses.length ? ' (missed: ' + errorMisses.join(', ') + ')' : ''),
         errorMisses.length === 0);
 
       // The built-in vocabulary mirror can be replaced at runtime by the
@@ -207,6 +209,11 @@ module.exports = async function w16Mirrors(H) {
         sw.recordErrorEntries({status_code: 400, error_type: 'tier_limit_exceeded', error_code: 'tier_limit_exceeded'}).length === 1 &&
         sw.recordIsError({status_code: 400, error_type: 'tier_limit_exceeded', error_code: 'tier_limit_exceeded'}) === true &&
         sw.recordHasRateLimit({status_code: 400, error_type: 'tier_limit_exceeded', error_code: 'tier_limit_exceeded'}) === true);
+      check('the effective in-band status is a rate-limit and error-code fact',
+        sw.recordHasRateLimit({status_code: 200, in_band_status: 429}) === true &&
+        sw.recordHasRateLimit({status_code: 200}) === false &&
+        JSON.stringify(sw.recordErrorEntries({status_code: 200, in_band_status: 429, error_type: 'server_error'}).map(e => e.code)) ===
+        JSON.stringify(['429']));
       check('a 499 carrying the provider in-band error produces an entry like its 200 twin',
         JSON.stringify(sw.recordErrorEntries({status_code: 499, error_type: 'api_error', error_code: 'internal_error', error_msg: 'temporarily unavailable'}).map(e => [e.type, e.code, e.msg])) ===
         JSON.stringify([['api_error', 'internal_error', 'temporarily unavailable']]));

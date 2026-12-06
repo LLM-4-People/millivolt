@@ -19,9 +19,11 @@ import (
 //   - `dim:id` repeated, at most 64, split on the FIRST colon. Filters are
 //     AND-ed across dimensions and OR-ed within one dimension's values
 //     (several `f=model:a`, `f=model:b` entries are alternatives).
-//   - `s=` is a single selector: an exact HTTP status code (0..9999) or one of
-//     the live in-flight classes. It is NOT the explorer's status class
-//     vocabulary, which travels as `f=status:2xx`.
+//   - `s=` is a single selector: the status the dashboard presents (the
+//     derived in-band status when a committed success hid a failure, otherwise
+//     an exact HTTP status code 0..9999), or one of the live in-flight classes.
+//     It is NOT the explorer's status class vocabulary, which travels as
+//     `f=status:2xx`.
 //
 // The JSON names are the tool-facing argument names: a tool input embeds Scope,
 // and encoding/json promotes an embedded struct's tagged fields, so every tool
@@ -33,7 +35,7 @@ type Scope struct {
 	// text is a hand copy of the owners below (statusCodeMin/Max and
 	// LiveStatusClasses); the MCP suite's TestScopeSchemaStatesTheOwnerBounds
 	// parses it and fails when either drifts.
-	Status string `json:"status,omitempty" jsonschema:"exact HTTP status code 0..9999, or a live class: streaming, paused, throttled, pending"`
+	Status string `json:"status,omitempty" jsonschema:"displayed status: the effective in-band status when a committed success hid a failure, otherwise an exact HTTP status code 0..9999, or a live class: streaming, paused, throttled, pending"`
 }
 
 // LiveStatusClasses are the in-flight states the Requests-card status selector
@@ -90,7 +92,7 @@ func validateScopeStatus(status string) error {
 	if ok {
 		return nil
 	}
-	return fmt.Errorf("status %q must be an exact HTTP status code (%d..%d) or one of %s",
+	return fmt.Errorf("status %q must be the displayed status (an exact HTTP status code %d..%d, or the effective in-band status) or one of %s",
 		status, statusCodeMin, statusCodeMax, strings.Join(LiveStatusClasses, ", "))
 }
 

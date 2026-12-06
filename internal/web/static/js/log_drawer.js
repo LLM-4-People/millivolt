@@ -88,7 +88,9 @@ function detailErrorAlert(r) {
   const type = String(err.type || '');
   const code = String(err.code || '');
   const message = String(err.msg || '');
-  const status = r.status_code ? String(r.status_code) : '';
+  const displayStatus = recordDisplayStatus(r);
+  const status = displayStatus ? String(displayStatus) : '';
+  const inBand = Number(r.in_band_status) > 0;
   const text = [
     type ? 'type: ' + type : '',
     code ? 'code: ' + code : '',
@@ -96,11 +98,11 @@ function detailErrorAlert(r) {
   ].filter(Boolean).join('\n');
   // A 2xx or a typed 499 observed the upstream's own failure; every other
   // banner is the client-visible request failure.
-  const title = (r.status_code && r.status_code < 400) || r.status_code === 499
+  const title = inBand || (r.status_code && r.status_code < 400) || r.status_code === 499
     ? 'upstream error' : 'request failed';
   return `<div class="d-alert" role="group" aria-label="error">` +
     `<div class="d-alert-hd">${ALERT_ICON}<span class="d-alert-title">${title}</span>` +
-    (status && r.status_code >= 400 ? `<span class="pill err">${escapeHtml(status)}</span>` : '') +
+    (status && (inBand || displayStatus >= 400) ? `<span class="pill err">${escapeHtml(status)}</span>` : '') +
     (type ? `<span class="d-alert-type">${escapeHtml(type)}</span>` : '') +
     (code && code !== status ? `<span class="d-alert-code">code ${escapeHtml(code)}</span>` : '') +
     copyButton(text, 'error detail', 'alert-copy') + `</div>` +
@@ -118,6 +120,10 @@ function formatDetail(r) {
 
   S.push(detailSection('Request', [
     detailTextRow('id', r.id, {tone: 'var(--muted)', copy: true, copyLabel: 'request id'}),
+    // The committed status line and the effective outcome differ when a
+    // failure arrived in-band. The hero and banner show the effective status;
+    // this row keeps the exact HTTP status the client received.
+    r.in_band_status ? detailTextRow('client status', String(r.status_code)) : null,
     detailTextRow('time bucket', r.time_bucket ? shortId('time', r.time_bucket) : '', {copy: r.time_bucket || null}),
     detailStampRow('started', r.start),
     detailStampRow('ended', r.end),
@@ -374,17 +380,23 @@ function formatDetail(r) {
     }));
   }
 
-  // An in-band entry is not a retry: its upstream status arrived after the
-  // client's 200 was already committed. Keep that hidden response visible.
+  // The committed line carried a different outcome in-band. The effective
+  // status is the server-derived in_band_status; the in-band attempt entry is
+  // the precise legacy evidence for a committed 429. Always show both statuses
+  // so the client-visible one stays recoverable.
   const inBand = (r.attempts || []).find(a => a && a.in_band);
-  if (inBand) {
+  const inBandStatus = Number(r.in_band_status) || (inBand && inBand.status_code) || 0;
+  if (inBandStatus) {
+    const typ = r.error_type || (inBand && inBand.error_type) || '';
+    const code = r.error_code || (inBand && inBand.error_code) || '';
+    const msg = r.error_msg || (inBand && inBand.error_msg) || '';
     S.push(detailSection('In-band upstream response', [
-      detailHtmlRow('status', attemptPill(inBand),
-        inBand.status_code ? String(inBand.status_code) : 'transport'),
-      detailStampRow('when', inBand.at),
-      inBand.error_type ? detailTextRow('type', inBand.error_type, {tone: 'var(--warn)'}) : null,
-      inBand.error_code ? detailTextRow('code', inBand.error_code) : null,
-      inBand.error_msg ? detailTextRow('message', inBand.error_msg, {tone: 'var(--warn)', prewrap: true}) : null,
+      detailHtmlRow('status', `<span class="pill err">${inBandStatus}</span>`, String(inBandStatus)),
+      detailTextRow('client status', String(r.status_code)),
+      detailStampRow('when', (inBand && inBand.at) || r.end),
+      typ ? detailTextRow('type', typ, {tone: 'var(--warn)'}) : null,
+      code ? detailTextRow('code', code) : null,
+      msg ? detailTextRow('message', msg, {tone: 'var(--warn)', prewrap: true}) : null,
     ], {key: 'in-band', group: 'diagnostics'}));
   }
 

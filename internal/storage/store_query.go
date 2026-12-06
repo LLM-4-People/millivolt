@@ -21,7 +21,7 @@ import (
 // lockstep, so adding a field means extending all of these together).
 const recordColumns = `
 		id, provider, model, key_hash, user_agent, client, client_ip, client_lang,
-		stream, status_code,
+		stream, status_code, in_band_status,
 		started_at, duration_ms, ttft_ms, first_token_at, last_token_at, chunks,
 		request_bytes, response_bytes, upstream_gzip,
 		upstream_connect_ms, upstream_tls_ms, upstream_ttfb_ms, upstream_conn_reused,
@@ -88,7 +88,7 @@ func recordScanTargets(r *metrics.Record, s *recordScanScratch) []any {
 	return []any{
 		&r.ID, &r.Provider, &r.Model, &r.KeyHash, &r.UserAgent, &r.Client,
 		&r.ClientIP, &r.ClientLang, &r.Stream,
-		&r.StatusCode, &s.startMs, &s.durMs, &s.ttftMs, &s.firstMs, &s.lastMs, &r.Chunks,
+		&r.StatusCode, &r.InBandStatus, &s.startMs, &s.durMs, &s.ttftMs, &s.firstMs, &s.lastMs, &r.Chunks,
 		&r.RequestBytes, &r.ResponseBytes, &r.UpstreamGzip,
 		&r.UpstreamConnectMs, &r.UpstreamTLSMs, &r.UpstreamTTFBMs, &r.UpstreamConnReused,
 		&r.FinishReason, &r.ErrorType, &r.ErrorMsg, &r.ErrorCode, &r.ToolCalls,
@@ -231,14 +231,15 @@ type LogCursor struct {
 // LogPageRecords for the rows the matcher accepts, so a rejected scan row
 // never decodes prompts, previews, headers, or request parameters.
 type LogCandidate struct {
-	Cursor    LogCursor
-	Status    int
-	Model     string
-	ToolNames []string
-	ErrorType string
-	ErrorCode string
-	ErrorMsg  string
-	Attempts  []metrics.RetryAttempt
+	Cursor       LogCursor
+	Status       int
+	InBandStatus int
+	Model        string
+	ToolNames    []string
+	ErrorType    string
+	ErrorCode    string
+	ErrorMsg     string
+	Attempts     []metrics.RetryAttempt
 }
 
 // LogCandidateFields names the derived candidate columns the caller's matcher
@@ -339,7 +340,13 @@ func (f *LogFilter) where() (string, []any, error) {
 		case LogModel:
 			return "model", nil
 		case LogStatus:
-			return "status_code", nil
+			// The dashboard scopes by the status it presents: the exact hidden
+			// in-band status when one exists, otherwise the wire status. The
+			// stored wire status stays independently queryable by export/purge.
+			// Compare as canonical decimal text: a CASE expression carries no
+			// column affinity, so an integer comparison would not coerce the
+			// canonical selector string.
+			return "CAST(CASE WHEN in_band_status <> 0 THEN in_band_status ELSE status_code END AS TEXT)", nil
 		default:
 			// Deny by default: a typo or a future field must never silently
 			// broaden the page to unfiltered rows.
@@ -453,8 +460,8 @@ func (s *Store) QueryBeforeCandidates(ctx context.Context, before *LogCursor, fi
 	defer cancel()
 	var c LogCandidate
 	var raw logCandidateRaw
-	columns := "id, started_at, status_code"
-	dests := []any{&c.Cursor.ID, &c.Cursor.StartMs, &c.Status}
+	columns := "id, started_at, status_code, in_band_status"
+	dests := []any{&c.Cursor.ID, &c.Cursor.StartMs, &c.Status, &c.InBandStatus}
 	for _, column := range logCandidateSelect {
 		if fields&column.field == 0 {
 			continue

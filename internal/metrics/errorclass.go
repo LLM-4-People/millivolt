@@ -419,6 +419,12 @@ var rateLimitClasses = map[string]bool{
 	"resource_exhausted":           true, // gRPC-family rate limit
 	"quota_exceeded":               true, // transient window quota (durable classes win first)
 	"slow_down":                    true,
+	// A reseller's own upstream window. The same envelope arrives as an HTTP
+	// 503 with Retry-After while headers are free and in-band on a committed
+	// 200 when they are not; the spelling names the provider's upstream, never
+	// this client's request budget. It is the one rate-limit spelling the
+	// in-band rescue may re-send (see inBandRetryableRateLimits).
+	"upstream_rate_limited": true,
 }
 
 // retryableClasses are the provider type/code spellings that denote transient
@@ -597,6 +603,16 @@ func BuiltinClass(spelling string) string {
 	return ""
 }
 
+// inBandRetryableRateLimits are the rate-limit spellings the in-band rescue
+// may re-send despite the general deny. The reseller upstream_rate_limited
+// names the provider's own upstream window, not this client's request budget;
+// its 503 twin is already retried transparently, and the in-band carrier has
+// no Retry-After to pace. Keep this set narrow: every other in-band rate limit
+// still relays verbatim for the client to handle.
+var inBandRetryableRateLimits = map[string]bool{
+	"upstream_rate_limited": true,
+}
+
 // InBandRetryable reports whether a structured error carried inside a 2xx
 // authorizes a transparent re-send - the ONE composition the proxy's in-band
 // rescue reads. Precedence: a durable quota/billing condition never re-sends
@@ -605,8 +621,11 @@ func BuiltinClass(spelling string) string {
 // documented client-fault type is final against the built-in vocabulary; the
 // built-in availability and timeout vocabularies match either member (a
 // timeout is transient, so it authorizes the rescue exactly as a 5xx class
-// does). Rate-limit spellings stay false: an in-band rate limit carries no
-// Retry-After and the scheduler owns pacing, so it is relayed verbatim.
+// does). Rate-limit spellings stay false except the provider-upstream
+// exception: an in-band rate limit normally carries no Retry-After and the
+// scheduler owns pacing, so it relays verbatim, but upstream_rate_limited
+// names the provider's own upstream window and its 503 twin is already
+// retried.
 func InBandRetryable(typ, code string) bool {
 	typ, code = strings.ToLower(strings.TrimSpace(typ)), strings.ToLower(strings.TrimSpace(code))
 	if IsNonRetryableQuotaErr(typ, code) {
@@ -617,6 +636,9 @@ func InBandRetryable(typ, code string) bool {
 	}
 	if isClientFault(typ, code) {
 		return false
+	}
+	if inBandRetryableRateLimits[typ] || inBandRetryableRateLimits[code] {
+		return true
 	}
 	return retryableClasses[typ] || retryableClasses[code] ||
 		timeoutClasses[typ] || timeoutClasses[code]
@@ -739,7 +761,7 @@ func IsErrorSQL() string {
 // vocabulary is rendered from its owner (metrics), so an operator extension
 // reaches the published query automatically.
 func HasRateLimitSQL() string {
-	return `(status_code = 429 OR ` + RateLimitClassSQL("error_type", "error_code") + ` OR EXISTS (
+	return `(status_code = 429 OR in_band_status = 429 OR ` + RateLimitClassSQL("error_type", "error_code") + ` OR EXISTS (
   SELECT 1 FROM json_each(requests.attempts)
   WHERE json_extract(value, '$.status_code') = 429
      OR ` + RateLimitClassSQL("json_extract(value, '$.error_type')", "json_extract(value, '$.error_code')") + `

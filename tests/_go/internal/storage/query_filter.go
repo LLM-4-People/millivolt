@@ -39,7 +39,7 @@ func TestQueryBeforeRejectsUnknownLogField(t *testing.T) {
 		{LogKeyHash, " AND key_hash = ?"},
 		{LogConversation, " AND conversation_id = ?"},
 		{LogModel, " AND model = ?"},
-		{LogStatus, " AND status_code = ?"},
+		{LogStatus, " AND CAST(CASE WHEN in_band_status <> 0 THEN in_band_status ELSE status_code END AS TEXT) = ?"},
 	}
 	for _, tc := range known {
 		filter := &LogFilter{All: []LogPredicate{{Field: tc.field, Value: "x"}}}

@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "generator": "python3 -B -O -m tests.explorer_check --docs-history docs/images",
-  "captured_at": "2026-12-06T14:11:45+00:00",
-  "ui_sha256": "eeb5c27b2099c4d6d76fa8f3c7b6dbc50277664844b26b12b6561d184a858976",
+  "captured_at": "2026-12-06T12:05:13+00:00",
+  "ui_sha256": "55a34c151006447cf8afe3c4970289f6602df74d01e9ed21858e9eba926331d7",
   "source_records": 100158,
   "plates": [
     {
@@ -10,152 +10,152 @@
       "path": "images/overview/dashboard.png",
       "width": 1920,
       "height": 1200,
-      "bytes": 322847,
-      "sha256": "a372936753366c79898cbc96d8a1a13e5d5a51a807ad08423c8595dd2688fcef"
+      "bytes": 338819,
+      "sha256": "765818101ab7b63da0eabca00745476095f765b43bb9279f8a82da5407281da2"
     },
     {
       "id": "overview-mobile",
       "path": "images/overview/mobile.png",
       "width": 390,
       "height": 844,
-      "bytes": 74446,
-      "sha256": "dbd4724e867dad0b9a525b4ce24b76ea626da0313ed6b1918802a0657e07e4a8"
+      "bytes": 74322,
+      "sha256": "6d8a01ac9fc7d37aa216bb206983f3f3ad0e168b8c57b0ae4017b013e4adfd61"
     },
     {
       "id": "chart-overview",
       "path": "images/charts/overview.png",
       "width": 1124,
       "height": 207,
-      "bytes": 43205,
-      "sha256": "25e3f7567cf5dafe0da67abea160ff2108376bb6a70eb549e462c3e775c47d2b"
+      "bytes": 43398,
+      "sha256": "0288631394355a1413802150814b5029f4db3ba4c4cccb93e1863274ab5a51d9"
     },
     {
       "id": "chart-traffic",
       "path": "images/charts/traffic.png",
       "width": 1124,
       "height": 431,
-      "bytes": 32641,
-      "sha256": "fd1d23bfeb0af27cebc4a8c820738acb7acea7b0b24a7f35733bbdec72ef5fe1"
+      "bytes": 32753,
+      "sha256": "e7c56b2fa071940897528cd057e295517d9cb175b9bccf249f6a2d052f53a078"
     },
     {
       "id": "chart-errors",
       "path": "images/charts/errors.png",
       "width": 1124,
       "height": 431,
-      "bytes": 33895,
-      "sha256": "2db5ce56543e70cd932c2729aa894870e3fd72f77778f14848dfce50c0d5cad6"
+      "bytes": 34017,
+      "sha256": "c1145b4b44b7f7d052a2e5ecc1400df155b97db6918899d61f1957accdc8f6c7"
     },
     {
       "id": "chart-tokens",
       "path": "images/charts/tokens.png",
       "width": 1124,
       "height": 431,
-      "bytes": 48687,
-      "sha256": "64509de435e7975383cdf4d8bbac568a8cdcdef942aae538bb1f795cdd9bbb74"
+      "bytes": 48805,
+      "sha256": "e9bc11106b3de6d283f3751c817d62c1a9de38bfea3569c60360684bcf922be5"
     },
     {
       "id": "chart-latency",
       "path": "images/charts/speed-latency.png",
       "width": 1124,
       "height": 431,
-      "bytes": 48447,
-      "sha256": "6dec69d9e0fa991ac8711b95ba1128d0c019b7ff13c2d21da7a3c06ec597c998"
+      "bytes": 48633,
+      "sha256": "979bcf4d41f5c0d774ba2a2cd7b6d7f7834fac7fa88f54f56f37591398165398"
     },
     {
       "id": "chart-cost",
       "path": "images/charts/cost.png",
       "width": 1124,
       "height": 431,
-      "bytes": 42016,
-      "sha256": "a360ff98efdbf2a023933d70fd6a5448e65b89f9fe863edf43bc1c55624a7915"
+      "bytes": 42141,
+      "sha256": "c7072b1a509ba89a44a0bb8b02c560b647e0e45174f6ac4feb8d7c3846e0f18d"
     },
     {
       "id": "chart-window",
       "path": "images/charts/window.png",
       "width": 1148,
       "height": 454,
-      "bytes": 61723,
-      "sha256": "059bec3f9635aef78b48989e8b9d8ca039f66a6e3ef041927941245aef799467"
+      "bytes": 61889,
+      "sha256": "56d5a5e6bbfd3a423e002d7de044d13923821f2e78fbb028fdfc7bf72caf65d9"
     },
     {
       "id": "explorer-providers",
       "path": "images/explorer/providers.png",
       "width": 1384,
       "height": 401,
-      "bytes": 154545,
-      "sha256": "7fea5a79a9e9f2e0dea6b37d9f30a08be2f715a4cfe96fe11765af306b5807ea"
+      "bytes": 154211,
+      "sha256": "d27722c98ed465e22b81c65b9d2bbcca8276ca86523a1873e3dfab19930fdb17"
     },
     {
       "id": "explorer-models",
       "path": "images/explorer/models.png",
       "width": 1384,
       "height": 401,
-      "bytes": 160514,
-      "sha256": "5cb774c122aa01953c517fbe0361872740978fd50718686795ae975582caf82a"
+      "bytes": 160462,
+      "sha256": "aed431daae49f62c77459daf1ee9e269851380df4c3ca9dc27dbab48084284b0"
     },
     {
       "id": "explorer-clients",
       "path": "images/explorer/clients.png",
       "width": 1384,
       "height": 401,
-      "bytes": 156759,
-      "sha256": "36209104f589fc68451f77189b6feb87fb4344179a73bc5f67132e0db74f9b44"
+      "bytes": 156968,
+      "sha256": "ac8b5e4b43ea2e4d19b81516b7e9fd2fb870bb797995cc2603ba497e4d48cd48"
     },
     {
       "id": "explorer-conversations",
       "path": "images/explorer/conversations.png",
       "width": 1384,
       "height": 401,
-      "bytes": 158630,
-      "sha256": "7047fbbd0d7155fa96e46276cc2ff57a56a3972635c2c16636c64770a65cbcb3"
+      "bytes": 158453,
+      "sha256": "0f71af207726fd11c68e132b177cc04dca2a69c8d4015e4fa81b316a7b7077da"
     },
     {
       "id": "explorer-tools",
       "path": "images/explorer/tools.png",
       "width": 1384,
       "height": 401,
-      "bytes": 148197,
-      "sha256": "a0563bc99512630748f901d03787d130fbbee8d8ff89515d399b401cc304cfb3"
+      "bytes": 147918,
+      "sha256": "a2f1ab259611387d05a49c8504c3d75e486831b73b2bc445d4e34d917d1eb454"
     },
     {
       "id": "explorer-time",
       "path": "images/explorer/time.png",
       "width": 1384,
       "height": 401,
-      "bytes": 86425,
-      "sha256": "57d0d81ee2551c17ec953165a99b42e74203e49483f0e9324f7b48503355eb53"
+      "bytes": 86014,
+      "sha256": "bc20d650684eb995cd5078e68453cd84554a94abce25bf93be80acb517d69e37"
     },
     {
       "id": "explorer-status",
       "path": "images/explorer/status.png",
       "width": 1384,
       "height": 401,
-      "bytes": 69003,
-      "sha256": "6edb8ca7a85a6cef0cc0c0ee228fb1673c1dd4a59711c192938ffafcae43c24d"
+      "bytes": 68694,
+      "sha256": "83c7733372c70896600fc451507203051868d467b0f0f76299e5588e73eda3ee"
     },
     {
       "id": "explorer-errors",
       "path": "images/explorer/errors.png",
       "width": 1384,
       "height": 401,
-      "bytes": 149368,
-      "sha256": "34bef2a341e06acaea2c6d45791f69b8f747d79595effe752f05f3f374bb00dd"
+      "bytes": 149995,
+      "sha256": "7628a1f0eac498ec85a589f8d2cbff68db4b29fe617d09061d20529e585c712f"
     },
     {
       "id": "explorer-keys",
       "path": "images/explorer/keys.png",
       "width": 1384,
       "height": 401,
-      "bytes": 159420,
-      "sha256": "8aef0c2d4cb64dcab3c0e9fa968120737b43aca9e8a5f96300f153193590c3a4"
+      "bytes": 158783,
+      "sha256": "804758a170c43d3e8f10b6c9f03099bb0bb29d2a521114683dab165b070755bf"
     },
     {
       "id": "explorer-scoped",
       "path": "images/explorer/scoped.png",
       "width": 1384,
       "height": 401,
-      "bytes": 159814,
-      "sha256": "63b0c253571880662fbca46bab638cce21fdb2696b7e45d01e772560d8093af5"
+      "bytes": 160080,
+      "sha256": "af82b96507af22770ff94b2b6b047a112a1ec05278605953fab7186449334923"
     },
     {
       "id": "requests-table",
@@ -163,167 +163,143 @@
       "width": 1424,
       "height": 341,
       "bytes": 64401,
-      "sha256": "3fa6b86ea16b81c56e2c9187543b866e3dc49a7e4201d590b096c6403a38c691"
+      "sha256": "f3449dc41754de1d9a4dc752a6f452a02a577b49d7d62d46f15614e3d133a6f8"
     },
     {
       "id": "requests-retries",
       "path": "images/requests/retries.png",
       "width": 1424,
       "height": 341,
-      "bytes": 59338,
-      "sha256": "7cdc159df925de72a6819ecf8b7f36e445142b785ba5f927891916f71097418d"
+      "bytes": 59345,
+      "sha256": "9725544719bd83d589f2bafc827bd656e3f99375704f91e1e98ae3bbea2de40f"
     },
     {
       "id": "requests-details",
       "path": "images/requests/details.png",
       "width": 680,
       "height": 786,
-      "bytes": 59914,
-      "sha256": "e0c3a3c025ff439c87ee95a62115ca569d31d8b7ede49b05a9086d551fd4837f"
+      "bytes": 60058,
+      "sha256": "733a2f377be770d1f128fd61a41994b927eb10371fea53fd05e74c8c05377d73"
     },
     {
       "id": "requests-performance",
       "path": "images/requests/performance.png",
       "width": 680,
       "height": 536,
-      "bytes": 39852,
-      "sha256": "4ecf71730a11786ef8452866df8bd3c47d05451905e762d1a4f78be52c46ee82"
+      "bytes": 39854,
+      "sha256": "0aecf9ca7d03d8645dc8b3b8035b75faad4d6bf9115d305bccaeed2ec2a00441"
     },
     {
       "id": "requests-diagnostics",
       "path": "images/requests/diagnostics.png",
       "width": 680,
       "height": 786,
-      "bytes": 62940,
-      "sha256": "bf76c9f8d776b228e292e6f1b3dc9a37ef1b06de5fd994d2aa056f2b4d9f0d51"
-    },
-    {
-      "id": "plugins-overview",
-      "path": "images/plugins/overview.png",
-      "width": 1864,
-      "height": 1029,
-      "bytes": 108007,
-      "sha256": "4aefbd3bf84d93bf7dd8eb2172f17cac8bcf141c9b9f8a67714ae2c551ae6cd3"
-    },
-    {
-      "id": "plugins-mobile",
-      "path": "images/plugins/mobile.png",
-      "width": 370,
-      "height": 1063,
-      "bytes": 70888,
-      "sha256": "cf1b89165d5cb4c2207e335481a9dd8525a1defdd4e4718914edd964c61f4cfc"
-    },
-    {
-      "id": "plugins-staged",
-      "path": "images/plugins/staged.png",
-      "width": 1369,
-      "height": 393,
-      "bytes": 40980,
-      "sha256": "260c5dd51215943e28e3f922cd082c4c406571cca563991aebb7e200c5079a99"
+      "bytes": 62959,
+      "sha256": "b083a30063ccf7a0a112adf3c3ca788592e16d1ea35dfdd11d9b02109787a02b"
     },
     {
       "id": "console-overview",
       "path": "images/console/overview.png",
       "width": 520,
       "height": 187,
-      "bytes": 20657,
-      "sha256": "1b6233bfe94e86c7d41fbb02c6601764e95e545f3d01e09598341bc993003d31"
+      "bytes": 20566,
+      "sha256": "ab52bc279129902c963c01e85cae1c5e5a0d224604cbdfbba5e8e4e9cb2f0134"
     },
     {
       "id": "console-limits",
       "path": "images/console/limits.png",
       "width": 520,
       "height": 232,
-      "bytes": 24285,
-      "sha256": "544793e808110e49f8fd6d64b18d5c1c65fbd9d231ee09c2af217bce38408672"
+      "bytes": 24245,
+      "sha256": "789c137d6cd07e85941cd72d8ae178bec5a7a6d1f965ac75e0ae507b2ead7dbb"
     },
     {
       "id": "console-limits-composer",
       "path": "images/console/limits-composer.png",
       "width": 520,
       "height": 536,
-      "bytes": 40363,
-      "sha256": "32b00a376136a3234d143c5992cba7416a47a5a8d23b44e71f464f2b0bf608f5"
+      "bytes": 40506,
+      "sha256": "6b4b507b9316d57e390a6e9621cc354a42ec81ddebd0ba4942775995718d4022"
     },
     {
       "id": "console-pause",
       "path": "images/console/pause.png",
       "width": 520,
       "height": 232,
-      "bytes": 25836,
-      "sha256": "decd828cb2559634759a70360f4eeeea717dc65081836e847aa63f75ad47979a"
+      "bytes": 25788,
+      "sha256": "b3cc2d450b92f0db80a1e0b41dc20706a92741e54a7106489da3fbf58971d540"
     },
     {
       "id": "console-capture",
       "path": "images/console/capture.png",
       "width": 520,
       "height": 232,
-      "bytes": 24814,
-      "sha256": "032d8ea3c7d7a80ddcd0a27806b32e5730d4c8bdd6df8ab8e3770742823ca6fa"
+      "bytes": 24769,
+      "sha256": "debe37b93ee20eeea25330fdd80499fcee3fdbb17f2a944954f8ac2f27aa6a02"
     },
     {
       "id": "console-export",
       "path": "images/console/export.png",
       "width": 520,
       "height": 358,
-      "bytes": 35963,
-      "sha256": "db36f45701754712909990cb90b469942628443361a1574e0d681d4911fdb9fe"
+      "bytes": 35967,
+      "sha256": "9a7ecebd9ac8238ffd06cf951d21c9938f3c0e0dc50f16c733835245dcf41b20"
     },
     {
       "id": "console-system",
       "path": "images/console/system.png",
       "width": 520,
       "height": 375,
-      "bytes": 32273,
-      "sha256": "d8034f6e638ad4fda401efb37880542eb08246a0c5b74a0dd719dc1027c95991"
+      "bytes": 32293,
+      "sha256": "9e9705440ff1431a27a64d991a6117de6b5ad45b0d1b306687acd38d3e542b7e"
     },
     {
       "id": "settings-dashboard",
       "path": "images/settings/dashboard.png",
       "width": 1080,
       "height": 648,
-      "bytes": 64331,
-      "sha256": "6d7a8fd0ff7fc287868d0436db8c1cb1683ae8a61479426235e4e656ef7ab0be"
+      "bytes": 63709,
+      "sha256": "3ed0235f8151ca2e9352a9ba4e545720a83f5ce17695dc57ca39702b6138bb54"
     },
     {
       "id": "settings-queue",
       "path": "images/settings/queue.png",
       "width": 1080,
       "height": 728,
-      "bytes": 85266,
-      "sha256": "685bb67f93ee6a69dd166e26a3e58145ff009c9e90d7518a64125be8e180ed94"
+      "bytes": 83639,
+      "sha256": "36a92c70902bcad435ccb243afc5fd69bb4a9caab0fa08ea4a0115045a11b082"
     },
     {
       "id": "settings-storage",
       "path": "images/settings/storage.png",
       "width": 1080,
       "height": 648,
-      "bytes": 70781,
-      "sha256": "27e41f4f79b77600322b12523510cd8906447b17c4a8c0de5630e2cdd27ec7de"
+      "bytes": 69495,
+      "sha256": "39c6c45228ce711661b21e0dfb9f746c8bdbea4b0031d5d564417c3c04543d4b"
     },
     {
       "id": "settings-providers",
       "path": "images/settings/providers.png",
       "width": 1080,
       "height": 648,
-      "bytes": 92778,
-      "sha256": "7168a51402b5d8a7058bd9ea34c141ae7a1f292f0d2f5c04b84cbee716d400ef"
+      "bytes": 92372,
+      "sha256": "893d29578119f5c15c7a381d4d468657fb2b2ba390746d79ca2d391f96e4c699"
     },
     {
       "id": "settings-backup",
       "path": "images/settings/backup.png",
       "width": 1080,
       "height": 728,
-      "bytes": 79833,
-      "sha256": "387a9b014752e10fecdc1c7bd7c35952060384aacbb33ccbab7ec7ae6d1ec6db"
+      "bytes": 78087,
+      "sha256": "5c576729bbc48c0ba533613507cbc5d25fbacd978fbd6c272083ce075ea87b57"
     },
     {
       "id": "theme-tray",
       "path": "images/theme/tray.png",
       "width": 368,
       "height": 753,
-      "bytes": 51287,
-      "sha256": "ee98a62bb7b2bb4ffdb3b22a7b822771de8aa1c5c1e52d5cc6766d2e378f7922"
+      "bytes": 51315,
+      "sha256": "a6e468d9b2ed7fe482bce68cd7d84e34f0ac8f786de06be3b5644792ca4b5c79"
     }
   ]
 }

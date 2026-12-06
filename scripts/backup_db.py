@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import sqlite3
+import subprocess
 import tempfile
 
 # Internal backup page chunk; allows the source writer to run between steps.
@@ -25,7 +26,7 @@ BACKUP_PAGES = 256
 # This explicit publication policy is intentionally not inferred from SQLite
 # affinity: a future column must be reviewed before its values can be exposed.
 INTEGER_FIELDS = frozenset('''
-stream status_code started_at duration_ms ttft_ms first_token_at last_token_at chunks
+stream status_code in_band_status started_at duration_ms ttft_ms first_token_at last_token_at chunks
 tool_calls input_tokens output_tokens total_tokens cache_read_tokens
 cache_write_tokens reasoning_tokens client_disconnected rate_limit_remaining
 rate_limit_limit turns_user turns_assistant turns_tool answer_tokens first_answer_at
@@ -75,7 +76,7 @@ RETIRED_FIELDS = {'overall_tps': 'REAL'}
 # with its zero default.
 MIGRATION_ZERO_COLUMNS = ('chunks', 'first_reasoning_at', 'request_bytes', 'response_bytes',
                           'upstream_gzip', 'upstream_connect_ms', 'upstream_tls_ms',
-                          'upstream_ttfb_ms', 'upstream_conn_reused')
+                          'upstream_ttfb_ms', 'upstream_conn_reused', 'in_band_status')
 # These code-owned retry classes suppress non-upstream error cards. Replacing
 # them would change aggregate.errorEntries semantics for statuses below 500.
 ERROR_CLASSES = frozenset(('transport', 'rate_limit'))
@@ -370,39 +371,52 @@ def _derive(snapshot, destination):
             "CAST('' AS TEXT)" if name in EMPTY_FIELDS else '0' if name == 'debug'
             else '"' + name + '"' for name in columns)
         src.text_factory = lambda data: data.decode('utf-8', errors='surrogateescape')
-        aliases, manifest = _Aliases(), _Manifest(columns)
+        aliases = _Aliases()
         _new_file(destination)
-        try:
-            with closing(sqlite3.connect(destination)) as dst:
-                # Only validated column identifiers/types cross this boundary.
-                # No source schema SQL, triggers, defaults, metadata, sidecars or
-                # old/free SQLite pages are copied to the served destination.
-                definitions = ','.join('"' + name + '" ' + FIELD_TYPES[name]
-                                       + (' PRIMARY KEY' if name == 'id' else ' NOT NULL') for name in columns)
-                dst.execute('CREATE TABLE requests (' + definitions + ')')
-                dst.execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-                placeholders = ','.join('?' for _ in columns)
-                # Boot repairs current writers never produce are applied here, so
-                # the served copy is already in the shape the first boot would
-                # settle on and the provenance digest survives that boot.
-                with dst:
-                    for number, row in enumerate(src.execute('SELECT ' + projection + ' FROM requests ORDER BY rowid'), 1):
-                        _, record = _record(columns, row, number, aliases)
-                        for empty in ('attempts', 'tool_names'):
-                            if record[empty] == '':
-                                record[empty] = 'null'
-                        if record['ttft_ms'] and record['final_attempt_at'] == 0:
-                            record['ttft_ms'] = 0
-                        values = [record[name] for name in columns]
-                        dst.execute('INSERT INTO requests VALUES (' + placeholders + ')', values)
-                        manifest.add(values, record)
-                    dst.execute('INSERT INTO meta VALUES (?, ?)', (MARKER_KEY, _encode(manifest.marker())))
-            Path(str(destination) + MARKER_SIDECAR_SUFFIX).write_text(_encode(manifest.marker()), encoding='utf-8')
-            verify_docs_copy(destination)
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            Path(str(destination) + MARKER_SIDECAR_SUFFIX).unlink(missing_ok=True)
-            raise
+        with closing(sqlite3.connect(destination)) as dst:
+            # Only validated column identifiers/types cross this boundary.
+            # No source schema SQL, triggers, defaults, metadata, sidecars or
+            # old/free SQLite pages are copied to the served destination.
+            definitions = ','.join('"' + name + '" ' + FIELD_TYPES[name]
+                                   + (' PRIMARY KEY' if name == 'id' else ' NOT NULL') for name in columns)
+            dst.execute('CREATE TABLE requests (' + definitions + ')')
+            dst.execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+            placeholders = ','.join('?' for _ in columns)
+            # Boot repairs current writers never produce are applied here. The
+            # publication is sealed after the optional canonical normalizer, so
+            # the first real server boot changes no published fact.
+            with dst:
+                for number, row in enumerate(src.execute('SELECT ' + projection + ' FROM requests ORDER BY rowid'), 1):
+                    _, record = _record(columns, row, number, aliases)
+                    for empty in ('attempts', 'tool_names'):
+                        if record[empty] == '':
+                            record[empty] = 'null'
+                    if record['ttft_ms'] and record['final_attempt_at'] == 0:
+                        record['ttft_ms'] = 0
+                    values = [record[name] for name in columns]
+                    dst.execute('INSERT INTO requests VALUES (' + placeholders + ')', values)
+
+
+def _seal(destination):
+    """Revalidate every published row and stamp the provenance marker.
+
+    Sealing runs after the optional normalizer, so the marker describes the
+    exact rows a server will serve. _record revalidates redaction and field
+    types; no aliases are accepted here because the destination is already
+    pseudonymous.
+    """
+    with closing(sqlite3.connect(destination)) as connection:
+        columns = _columns(connection)
+        manifest = _Manifest(columns)
+        with connection:
+            connection.execute('DELETE FROM meta WHERE key = ?', (MARKER_KEY,))
+            for number, row in enumerate(connection.execute('SELECT * FROM requests ORDER BY rowid'), 1):
+                values, record = _record(columns, row, number)
+                manifest.add(values, record)
+            marker = manifest.marker()
+            connection.execute('INSERT INTO meta VALUES (?, ?)', (MARKER_KEY, _encode(marker)))
+        Path(str(destination) + MARKER_SIDECAR_SUFFIX).write_text(_encode(marker), encoding='utf-8')
+    verify_docs_copy(destination)
 
 
 def verify_docs_copy(path):
@@ -443,12 +457,13 @@ def verify_docs_copy(path):
                     'unexpected projection state')
         metadata = dict(connection.execute('SELECT key, value FROM meta'))
         require(set(metadata) <= {MARKER_KEY, 'attempts_repaired', 'tool_names_repaired',
-                                  'ttft_anchor_repaired', 'totals'},
+                                  'ttft_anchor_repaired', 'in_band_status_repaired', 'totals'},
                 'unexpected operator metadata')
         sidecar = Path(str(path) + MARKER_SIDECAR_SUFFIX)
         require(MARKER_KEY in metadata or sidecar.is_file(), 'missing provenance')
         require(not sidecar.is_symlink(), 'symlinked provenance sidecar')
-        for marker_key in ('attempts_repaired', 'tool_names_repaired', 'ttft_anchor_repaired'):
+        for marker_key in ('attempts_repaired', 'tool_names_repaired', 'ttft_anchor_repaired',
+                           'in_band_status_repaired'):
             require(metadata.get(marker_key, '1') == '1', 'unexpected migration metadata')
         if 'totals' in metadata:
             # A live reader opened this publication and persisted its durable
@@ -488,7 +503,7 @@ def verify_docs_copy(path):
         return dict(manifest.summary)
 
 
-def backup(source: Path, destination: Path, *, docs_safe=False) -> None:
+def backup(source: Path, destination: Path, *, docs_safe=False, normalize=None) -> None:
     source, destination = Path(source), Path(destination)
     if docs_safe:
         # The raw online snapshot is never the served file. TemporaryDirectory
@@ -497,7 +512,17 @@ def backup(source: Path, destination: Path, *, docs_safe=False) -> None:
         with tempfile.TemporaryDirectory(prefix='millivolt-docs-backup-', dir=destination.parent) as temp:
             snapshot = Path(temp) / 'snapshot.db'
             backup(source, snapshot)
-            _derive(snapshot, destination)
+            try:
+                _derive(snapshot, destination)
+                if normalize:
+                    subprocess.run([str(normalize), '-migrate-db', str(destination)], check=True)
+                _seal(destination)
+            except BaseException:
+                destination.unlink(missing_ok=True)
+                Path(str(destination) + MARKER_SIDECAR_SUFFIX).unlink(missing_ok=True)
+                for suffix in ('-wal', '-shm'):
+                    Path(str(destination) + suffix).unlink(missing_ok=True)
+                raise
         return
     source = source.resolve(strict=True)
     with closing(_readonly(source)) as src:
@@ -516,8 +541,11 @@ def main() -> None:
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument('--docs-safe', action='store_true', help='derive a verified metrics-only copy with pseudonymous identifiers for documentation')
+    parser.add_argument('--normalize', metavar='BINARY', help='run BINARY -migrate-db on the derived database before sealing (canonical boot repairs)')
     args = parser.parse_args()
-    backup(args.source, args.destination, docs_safe=args.docs_safe)
+    if args.normalize and not args.docs_safe:
+        parser.error('--normalize requires --docs-safe')
+    backup(args.source, args.destination, docs_safe=args.docs_safe, normalize=args.normalize)
 
 
 if __name__ == "__main__":

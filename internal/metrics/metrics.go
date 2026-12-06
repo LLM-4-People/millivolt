@@ -104,9 +104,16 @@ type Record struct {
 	ProcessingMs      int    `json:"processing_ms"`                 // provider-reported server processing time (x-openai-processing-ms / anthropic-...)
 	RetryAfterMs      int    `json:"retry_after_ms,omitempty"`      // Retry-After hint on 429
 
-	StatusCode int       `json:"status_code"`
-	Start      time.Time `json:"start"`
-	End        time.Time `json:"end"`
+	StatusCode int `json:"status_code"`
+	// InBandStatus is the effective status of a committed 2xx (or a typed 499)
+	// whose real outcome was an in-band failure. It is the exact upstream HTTP
+	// status when the proxy observed one, and the canonical class-derived
+	// status when the failure arrived as an error payload inside a genuine 200.
+	// Zero means StatusCode is the whole truth. The wire status is never
+	// overwritten: this field is what the dashboard presents.
+	InBandStatus int       `json:"in_band_status,omitempty"`
+	Start        time.Time `json:"start"`
+	End          time.Time `json:"end"`
 
 	// FirstTokenAt / LastTokenAt are the wall-clock times of the first and last
 	// content-bearing token, used to derive TTFT and the single TPS metric.
@@ -525,7 +532,7 @@ func OutcomeIsError(status int, typ, code string) bool {
 // an error. RateLimited is broader scheduler metadata (queue waits and 503
 // pacing) and intentionally does not define this observer metric.
 func (r *Record) HasRateLimit() bool {
-	if r.StatusCode == 429 || IsRateLimitClass(r.ErrorType, r.ErrorCode) {
+	if r.StatusCode == 429 || r.InBandStatus == 429 || IsRateLimitClass(r.ErrorType, r.ErrorCode) {
 		return true
 	}
 	for _, attempt := range r.Attempts {
