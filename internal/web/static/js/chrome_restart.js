@@ -190,9 +190,14 @@ async function restartProxy() {
   const staged = typeof settingsDoc !== 'undefined' && settingsDoc &&
     settingsDoc.backup && settingsDoc.backup.pending_database
     ? ' A restored database is staged and is applied first.' : '';
+  // When the next-boot slot is unknown the staged claim cannot be trusted;
+  // warn instead of promising a restore (V-N2).
+  const slotUnknown = typeof settingsDoc !== 'undefined' && settingsDoc &&
+    settingsDoc.backup && settingsDoc.backup.db_path_error
+    ? ' The next-boot database slot is unknown, so a staged restore cannot be confirmed.' : '';
   const ok = await ocConfirm({
     title: 'Rebuild and restart?',
-    body: 'Build the latest source, finish in-flight streams, and save metrics before the new process takes over. New requests queue during the handoff.' + staged,
+    body: 'Build the latest source, finish in-flight streams, and save metrics before the new process takes over. New requests queue during the handoff.' + staged + slotUnknown,
     confirm: 'restart now',
   });
   if (!ok) return;

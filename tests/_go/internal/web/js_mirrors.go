@@ -150,7 +150,12 @@ func TestExplorerDimensionSetMatchesGoDictionaryAndRail(t *testing.T) {
 	if !slices.Contains(declared, "by") {
 		t.Fatal("EXPLORER_DIMS lost the `by` breakdown marker")
 	}
-	filterDims := slices.DeleteFunc(slices.Clone(declared), func(dim string) bool { return dim == "by" })
+	if !slices.Contains(declared, "view") {
+		t.Fatal("EXPLORER_DIMS lost the `view` dashboard-view marker")
+	}
+	// `by` and `view` are view-state markers, never filter dimensions: exclude
+	// both before comparing the scoping set to the Go dimension dictionary.
+	filterDims := slices.DeleteFunc(slices.Clone(declared), func(dim string) bool { return dim == "by" || dim == "view" })
 	rail := jsStringList(t, src, "const XP_RAIL_DIMS = ")
 	goDims := slices.Clone(dimensionNames[:])
 	for _, pair := range []struct {
@@ -211,6 +216,16 @@ func TestDashboardRouteLiteralsMatchGoRegistry(t *testing.T) {
 	allowed := map[string]bool{
 		"/metrics/export":      true,
 		"/metrics/live/stream": true,
+		// The plugin management plane is registered by cmd/proxy (handlePlugins
+		// and the install/uninstall/update/rollback/updates-check handlers). Like
+		// the delivery endpoints these are dashboard-only operator routes: no MCP
+		// tool calls them, so they have no mcp.Route constant.
+		"/admin/plugins":               true,
+		"/admin/plugins/install":       true,
+		"/admin/plugins/uninstall":     true,
+		"/admin/plugins/updates/check": true,
+		"/admin/plugins/update":        true,
+		"/admin/plugins/rollback":      true,
 	}
 	for _, route := range []mcp.Route{
 		mcp.RouteQuery, mcp.RouteExplorer, mcp.RouteChart, mcp.RouteLog,

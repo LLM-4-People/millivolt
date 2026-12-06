@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"sort"
 	"sync"
 
 	"github.com/LLM-4-People/millivolt/internal/adminjson"
@@ -22,6 +23,9 @@ import (
 //
 // Lowest choke point: the same Schema / Apply / Validate / WriteFile path
 // every caller uses. Unknown keys 400. A failed validate never writes.
+// CLI-overridden and rule-pack-contributed keys are excluded from the form
+// values before the apply, so neither a flag nor a pack merge can be baked
+// into the file.
 type Handler struct {
 	// Serialize the file read/compare/write/reload transaction. Revision checks
 	// also reject stale full-form saves from another tab instead of losing edits.
@@ -61,6 +65,9 @@ type Handler struct {
 	// dashboard's last_reload section; the Settings sheet renders it as
 	// its last-apply row. Nil omits the section; a nil return omits it
 	// too (tests).
+	// RulePacks reports which rule packs contributed to the live snapshot.
+	// Nil omits the object; production wires it to liveCfg.RulePackOrigins.
+	RulePacks    func() any
 	ReloadStatus func() any
 }
 
@@ -87,6 +94,13 @@ func (h *Handler) serveGet(w http.ResponseWriter) {
 		return
 	}
 	body := h.state(file)
+	var origins any = []RulePackOrigin{}
+	if h.RulePacks != nil {
+		if v := h.RulePacks(); v != nil {
+			origins = v
+		}
+	}
+	body["rule_packs"] = origins
 	body["fields"] = Schema()
 	body["categories"] = Categories()
 	body["defaults"] = Default().Map()
@@ -162,6 +176,20 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	for k := range h.Overrides {
 		delete(body.Values, k)
 	}
+	// Rule-pack-contributed keys are owned by the packs at merge time: the
+	// effective document config_get serves carries pack entries, and writing
+	// them back would bake them into the file, so the next pack merge would
+	// duplicate labels or double-append rules. Keep the persisted file's own
+	// entries for those keys, the same form-value exclusion as CLI overrides.
+	// Name the keys this POST actually carried so the save answer reports what
+	// was left unchanged instead of silently dropping it (M8).
+	packSkipped := make(map[string]bool)
+	for _, key := range h.packOriginKeys() {
+		if _, present := body.Values[key]; present {
+			packSkipped[key] = true
+		}
+		delete(body.Values, key)
+	}
 	if err := cur.Apply(body.Values); err != nil {
 		adminjson.WriteError(w, http.StatusBadRequest, err.Error())
 		return
@@ -185,6 +213,14 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	}
 	result := h.state(file)
 	result["saved"] = true
+	if len(packSkipped) > 0 {
+		keys := make([]string, 0, len(packSkipped))
+		for key := range packSkipped {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		result["pack_keys_skipped"] = keys
+	}
 	if h.ReloadStatus != nil {
 		if s := h.ReloadStatus(); s != nil {
 			result["last_reload"] = s
@@ -201,6 +237,26 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(result)
 }
 
+// packOriginKeys returns the config keys the live snapshot's rule packs
+// contributed. ApplyRulePacks stamps RulePackOrigins on the merged snapshot;
+// no Effective or no origins means no pack merge is live and every key stays
+// writable. The POST transaction holds the reload serializer in production,
+// so the origins read here cannot race a concurrent pack merge.
+func (h *Handler) packOriginKeys() []string {
+	if h.Effective == nil {
+		return nil
+	}
+	effective := h.Effective()
+	if effective == nil {
+		return nil
+	}
+	var keys []string
+	for _, origin := range effective.RulePackOrigins {
+		keys = append(keys, origin.Keys...)
+	}
+	return keys
+}
+
 // GET and POST share the same persisted/effective/restart state builder.
 func (h *Handler) state(file *Config) map[string]any {
 	effective := file
@@ -209,7 +265,7 @@ func (h *Handler) state(file *Config) map[string]any {
 			effective = e
 		}
 	}
-	skipped := StartupBoundChanges(h.Startup, effective)
+	skipped := h.restartRequired(file)
 	if skipped == nil {
 		skipped = []string{}
 	}
@@ -219,6 +275,29 @@ func (h *Handler) state(file *Config) map[string]any {
 		"revision":         configRevision(file),
 		"effective":        effective.Map(),
 	}
+}
+
+// restartRequired reports the boot-bound keys whose persisted value differs
+// from the boot snapshot. The persisted file, not the effective snapshot, is
+// the comparison basis: boot-bound consumers keep their boot values until a
+// restart, and the reload path may force boot-bound keys back to boot in the
+// live snapshot (rule packs must not move plugins_enabled/plugin_dir), which
+// would otherwise hide a persisted change behind a silent "saved". The file
+// is what the next boot loads, so it is the honest restart signal even when
+// a reload failed or has not run yet. CLI-overridden keys are pinned by their
+// flag for the process lifetime, so no restart can apply a different value.
+func (h *Handler) restartRequired(file *Config) []string {
+	changes := StartupBoundChanges(h.Startup, file)
+	if len(h.Overrides) == 0 {
+		return changes
+	}
+	kept := make([]string, 0, len(changes))
+	for _, key := range changes {
+		if _, overridden := h.Overrides[key]; !overridden {
+			kept = append(kept, key)
+		}
+	}
+	return kept
 }
 
 // Map contains only schema-owned JSON values; encoding/json sorts map keys,

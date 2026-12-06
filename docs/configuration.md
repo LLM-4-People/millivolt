@@ -112,6 +112,7 @@ unitless numbers with the unit in the schema label when it is not obvious.
 | Quota pause, Conversations, Format translation | Provider reaction, grouping, and cross-protocol translation. |
 | Storage, Backup, MCP, Dashboard | Durable state, its archives, the LLM tool endpoint and the live view. |
 | Models, Providers, Request overrides | Grouping rules, upstream mappings and scoped rewrites. |
+| Plugins | The optional plugin platform: boot-bound rule packs, trust, digest pins, scoped credentials, inbox, downloads and the fetch allowlist. |
 
 The category labels, their help and their membership are owned by
 `schema.Categories()` and `Schema()` over `GET /admin/config`; the generated
@@ -480,3 +481,24 @@ sub_conversations:
       - "promptCacheKey"
     strip: true
 ```
+
+### Rule packs
+
+When `plugins_enabled` is set, `plugin_dir` may hold declarative YAML rule packs
+that merge into the config at boot and on reload. A pack contributes only
+allowlisted data keys: `model_rules`, `provider_aliases`, `providers`,
+`request_overrides` and `sub_conversations`. Those keys can affect traffic, so
+review pack contents like any other config change.
+
+Packs merge through the same validation boundary as the operator's own config and
+inherit all its caps and protected-header rules; they cannot change boot-bound
+fields such as `listen` or `db_path`. Rules append in sorted filename order, and
+a duplicate map label is refused rather than silently replacing an entry. The
+[settings reference](settings.md#plugins) owns each field's default and range.
+
+With a configured `plugin_trust_file`, every pack must carry a valid sidecar
+signature under the same trust policy as plugin modules; with no trust file,
+unsigned packs are the development mode. A pack-contributed key cannot be written
+back through Settings: a save keeps the persisted file's own entries for that key,
+so a later merge cannot duplicate them. See the
+[plugin ecosystem](plugin-ecosystem.md) for the platform model.

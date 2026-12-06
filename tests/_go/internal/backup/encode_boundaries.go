@@ -218,15 +218,22 @@ func TestEncodeFileCompressedSizeWithinFactor(t *testing.T) {
 // dominates the retained/allocated encoder state: SpeedBestCompression
 // measured 77.1 MB/op and SpeedBetterCompression 44.9 MB/op for the same 2 MiB
 // config, so a level or option change that reintroduces a heavyweight encoder
-// fails the 56 MiB (58,720,256 B) ceiling. That ceiling carries 32.2% headroom
-// over the current 44.4 MB/op measurement (plain 44,331,504-44,332,831; race
-// 44,409,416-44,424,080).
+// fails the 56 MiB (58,720,256 B) ceiling. That ceiling carries 32% headroom
+// over the current 44.5 MB/op measurement (plain 44,482,766; race
+// 44,620,448).
 //
-// The allocation ceiling is 20,000, about 18% over the plain measurement
-// (16,950-16,956) and 15% over the race measurement (17,304-17,387). The race
+// The allocation ceiling is 24,000, about 19% over the plain measurement
+// (20,055-20,069) and 16% over the race measurement (20,741-20,766). The race
 // detector inflates the count slightly, so one ceiling covers both modes. The
-// previous 17,000 ceiling sat below the race measurement and only 44
-// allocations above the plain one, so it failed without an encoder change.
+// encode self-check parses the config member through the whole schema
+// (Validate -> config.LoadBytes), so the schema keys added by the plugin
+// platform and operator_trusted_proxies each raised the count on their own
+// branch (19,738 and 17,546 plain); the merged tree carries both increments.
+// The previous 20,000 ceiling covered either branch alone in plain mode but
+// not their sum, so it failed without an encoder change. Under the race
+// detector the plugin branch alone already exceeded it (20,420-20,439
+// measured), the same failure class as the 17,000 ceiling before it that sat
+// below the race measurement.
 func TestEncodeFileAllocationBounded(t *testing.T) {
 	created := time.Unix(1_700_000_123, 0).UTC()
 	a := Archive{Created: created, Config: largeValidConfig(t, 2<<20)}
@@ -248,8 +255,8 @@ func TestEncodeFileAllocationBounded(t *testing.T) {
 	if bytes > 56<<20 {
 		t.Fatalf("EncodeFile allocates %d B/op, budget %d", bytes, 56<<20)
 	}
-	if allocs > 20000 {
-		t.Fatalf("EncodeFile allocates %d allocs/op, budget 20000", allocs)
+	if allocs > 24000 {
+		t.Fatalf("EncodeFile allocates %d allocs/op, budget 24000", allocs)
 	}
 	t.Logf("EncodeFile: %d B/op %d allocs/op", bytes, allocs)
 }

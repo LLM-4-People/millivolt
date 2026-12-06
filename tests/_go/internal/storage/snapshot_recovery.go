@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 )
 
 func writeFileBytes(t *testing.T, path string, data []byte) {
@@ -372,10 +373,8 @@ func TestMarkerlessRecoveryWarnsBeforeDiscardingPreviousWAL(t *testing.T) {
 		t.Fatalf("fixture must be markerless: %v", err)
 	}
 
-	var logs bytes.Buffer
-	previousOutput := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previousOutput) })
+	logs, restore := logtest.Capture()
+	t.Cleanup(restore)
 
 	s, err := Open(path, testOpts)
 	if err != nil {

@@ -642,6 +642,10 @@ type ConfigGetOutput struct {
 	// flag such as -listen or -db-path). set_config strips them from a patch,
 	// so this is why a patch can be accepted yet not change the running value.
 	Overrides map[string]string `json:"overrides,omitempty" jsonschema:"keys pinned outside the file by the process; set_config strips them from a patch"`
+	// RulePacks names the rule packs merged into the effective values and the
+	// keys each contributed. set_config skips those pack-owned keys, so a
+	// patch can never bake pack entries into the config file.
+	RulePacks []config.RulePackOrigin `json:"rule_packs" jsonschema:"rule packs merged into the effective values; set_config skips the keys they own"`
 	// UsageFields and ModelFields are the canonical vocabularies providers may
 	// use for usage_keys and model metadata fields; the proxy published them
 	// and the MCP surface used to drop them.
@@ -656,8 +660,9 @@ type ConfigGetOutput struct {
 // configNote is the workflow the set_config description points at.
 const configNote = "patch with set_config by sending only the keys to change, plus this revision; " +
 	"a supplied list or map replaces that whole field, so read it here first. Keys equal to their default are still real settings. " +
-	"provider credential headers and last-reload error text are redacted here; use the operator CLI to reveal them. " +
-	"overrides names the keys the process pins outside the file: set_config strips them from a patch, so a key listed there will not change"
+	"provider credential headers, last-reload error text, and backup-status error text are redacted here; use the operator CLI to reveal them. " +
+	"overrides names the keys the process pins outside the file: set_config strips them from a patch, so a key listed there will not change. " +
+	"rule_packs names the packs merged into the effective values: set_config skips the keys they own, so pack entries are never written into the file"
 
 // GetConfig reads GET /admin/config into the shared document every caller
 // decodes. The maps are normalized once here so a null map cannot reach a
@@ -674,6 +679,7 @@ func (c *Client) GetConfig(ctx context.Context) (*ConfigGetOutput, error) {
 	document.UsageFields = list(document.UsageFields)
 	document.ModelFields = list(document.ModelFields)
 	document.RestartRequired = list(document.RestartRequired)
+	document.RulePacks = list(document.RulePacks)
 	return &document, nil
 }
 
@@ -686,12 +692,14 @@ func (s *Service) configGet(ctx context.Context, _ ConfigGetInput) (*ConfigGetOu
 		return nil, err
 	}
 	// This surface feeds a model context, so credential-class provider
-	// headers and any reload error text (which can quote a rejected secret)
+	// headers, reload error text (which can quote a rejected secret), and
+	// backup-status error text (which can quote a rejected database path)
 	// are redacted here. The client and CLI stay raw so `mvctl config get
 	// --reveal` remains the explicit operator opt-in.
 	document.Values = config.RedactProviderHeaders(document.Values, RedactionMarker)
 	document.Effective = config.RedactProviderHeaders(document.Effective, RedactionMarker)
 	document.LastReload = config.RedactLastReload(document.LastReload, RedactionMarker)
+	document.Backup, _ = config.RedactBackupStatus(document.Backup, RedactionMarker).(map[string]any)
 	document.Note = configNote
 	return document, nil
 }
@@ -712,8 +720,12 @@ type SetConfigOutput struct {
 	Saved           bool           `json:"saved" jsonschema:"true when the config file was written"`
 	RestartRequired []string       `json:"restart_required" jsonschema:"keys whose new value needs a process restart to take effect"`
 	Values          map[string]any `json:"values,omitempty" jsonschema:"the saved config values"`
-	Error           string         `json:"error,omitempty" jsonschema:"set when the file was saved but the reload failed; the file already changed"`
-	Warning         string         `json:"warning,omitempty" jsonschema:"the proxy's last-reload warning"`
+	// PackKeysSkipped names the pack-owned keys the patch carried that the
+	// proxy left unchanged: rule packs own those keys at merge time, so
+	// writing them back would bake pack data into the file.
+	PackKeysSkipped []string `json:"pack_keys_skipped" jsonschema:"pack-owned keys present in the patch that were left unchanged; empty when none"`
+	Error           string   `json:"error,omitempty" jsonschema:"set when the file was saved but the reload failed; the file already changed"`
+	Warning         string   `json:"warning,omitempty" jsonschema:"the proxy's last-reload warning"`
 }
 
 // configPatch is the POST /admin/config response body, and the single owner of
@@ -724,6 +736,7 @@ type configPatch struct {
 	Revision        string         `json:"revision"`
 	RestartRequired []string       `json:"restart_required"`
 	Values          map[string]any `json:"values"`
+	PackKeysSkipped []string       `json:"pack_keys_skipped"`
 	// Error is the proxy's flat failure text as well as its saved-but-not-
 	// reloaded text, because both arrive in the same field.
 	Error string `json:"error"`
@@ -770,7 +783,8 @@ func (c *Client) SetConfig(ctx context.Context, in SetConfigInput) (*SetConfigOu
 	}
 	out := &SetConfigOutput{
 		Saved: saved.Saved, RestartRequired: list(saved.RestartRequired),
-		Values: object(saved.Values), Error: c.redact(saved.Error),
+		Values: object(saved.Values), PackKeysSkipped: list(saved.PackKeysSkipped),
+		Error: c.redact(saved.Error),
 	}
 	if out.Error != "" {
 		out.Warning = "the config file was written but the reload failed: " + out.Error

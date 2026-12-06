@@ -77,6 +77,14 @@ Default `2m` · Accepted >= 0s (0s = no timeout) · Restart required
 
 Keep-alive idle connections. No write timeout (it would kill SSE). Restart required.
 
+#### `request_header_max_bytes`
+
+Request header max bytes · `bytes`
+
+Default `1MiB` · Accepted 1KiB..16MiB · Restart required
+
+Inbound request header block (request line plus all header fields) the HTTP server accepts. Past it the request fails with 431 Request Header Fields Too Large before any handler or upstream send. This bounds headers only, distinct from max_request_bytes which bounds the request body. Restart required.
+
 #### `request_body_idle_timeout`
 
 Request body idle timeout · `duration`
@@ -813,7 +821,7 @@ Query timeout · `duration`
 
 Default `10s` · Accepted > 0s · Restart required
 
-Bounds dashboard SELECT queries. Must be > 0. Open and AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.
+Bounds dashboard SELECT and allowlisted read-only PRAGMA queries. Must be > 0. Open and AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.
 
 #### `storage_query_max_bytes`
 
@@ -911,11 +919,11 @@ Operator-plane access policy: the trusted-proxy list the brute-force throttle re
 
 Trusted proxies · `strings`
 
-Default `[]` · Accepted - · Hot-reloads
+Default `[]` · Accepted <= 64 · Hot-reloads
 
 IPs or CIDRs of the ingress hops whose appended X-Forwarded-For the operator gate's brute-force throttle may trust. Default empty: the header is never read and the throttle keys on the socket peer, so a directly exposed instance needs no configuration. List every hop between the client and this listener that correctly appends the client address (the shipped same-host NGINX example: 127.0.0.1/32 and ::1/128).
 
-With a trusted peer the gate merges every X-Forwarded-For line, walks right to left skipping trusted addresses, and keys on the first untrusted one; an unparseable element stops the walk and an all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that passes a client-supplied header through without appending is spoofable, and trusting every address (0.0.0.0/0 or ::/0) reopens that spoofing. Hot-reloads; no restart required.
+With a trusted peer the gate merges every X-Forwarded-For line, walks right to left skipping trusted addresses, and keys on the first untrusted one; an unparseable element stops the walk and an all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that passes a client-supplied header through without appending is spoofable, and trusting every address (0.0.0.0/0 or ::/0) reopens that spoofing. At most 64 entries. Hot-reloads; no restart required.
 
 ## Dashboard
 
@@ -1027,6 +1035,96 @@ The override applies after provider headers and the client's X-Proxy-Headers map
 
 Body rewrites apply to Chat Completions or Anthropic client bodies before translation, whatever the target (a Responses client body is not rewritten), and re-stamp the recorded request cap; the Cursor bridge reads no body fields, so body is skipped for cursor targets while header rules still apply. An empty list leaves every request untouched. Hot-reloads.
 
+## Plugins
+
+Declarative YAML rule packs merged into the config at boot and on reload, plus boot-loaded sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) running in the embedded runtime under the ABI capability gates. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change.
+
+Modules are untrusted guest code, verified against trust, pins and the version floor before loading. Every plugin key is boot-bound; restart to change them. A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them.
+
+#### `plugins_enabled`
+
+Enable plugins · `bool`
+
+Default `false` · Accepted - · Restart required
+
+Boot the plugin platform from plugin_dir: YAML rule packs merged into the config, and sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) loaded into the embedded runtime. Each pack may contribute only model_rules, provider_aliases, providers, request_overrides, sub_conversations; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Modules are verified against trust, pins and the version floor before instantiation and run under the ABI capability gates.
+
+Pack contents are re-merged on reload; the switch itself is boot-bound. While false, boot opens no plugin document (the trust, credentials and lock files and the rule packs are not read), no scoped plugin credential is admitted on /mcp, and every plugin management mutation answers one disabled refusal while the status route still reports the off state. Config path validity still runs at load, so a mistyped path stays silent until the status shows it. Restart required.
+
+#### `plugin_dir`
+
+Plugin directory · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Shared directory of direct .yaml/.yml rule packs (read in sorted filename order) and boot-loaded plugin modules (.wasm manifest pairs and .mvplugin archives). Empty disables both even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown pack keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload, while module changes need a restart.
+
+An enabled boot takes a process-lifetime exclusive single-writer claim before sweep or adoption, and a second process claiming the same directory fails boot. The kernel claim requires a local filesystem; on platforms without it, single-writer operation remains an operator convention. A relative path is resolved against the working directory and the absolute result must stay under 4096 bytes with no component over 255 bytes. Restart required.
+
+#### `plugin_credentials_file`
+
+Scoped plugin credentials · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. The credentials file must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries, so a credentials file resolving inside either can be planted or flipped by a guest to grant attacker-chosen credentials, and is refused at load, naming both keys.
+
+Place it beside the operator config (for example /config/credentials.json). Entries are {id, hash, scopes}: a unique whitespace-free id, the token's lowercase-hex SHA-256, and a non-empty scope list from the MCP capability vocabulary, at most 64 entries in 64 KiB. Scoped MCP tokens must be 16 to 512 bytes when presented; the digest-only file cannot validate the raw token at load.
+
+Provision them with pluginpkg -credential (raw token via stdin) instead of hashing by hand; rotate by replacing an entry's hash and revoke by removing it, then restart. Restart required.
+
+#### `plugin_trust_file`
+
+Trusted plugin signers · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests and rule packs; when set, every plugin manifest and every rule pack must carry a valid signer and signature, and a configured file with zero keys is a misconfiguration that fails boot.
+
+The trust file must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries, so a trust file resolving inside either can be planted or flipped by a guest to admit attacker-signed plugins, and is refused at load, naming both keys. Place it beside the operator config (for example /config/trust.json). Restart required.
+
+#### `plugin_lock_file`
+
+Plugin digest pins · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. The lock must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries while the lock commit follows deployment symlinks, so a lock resolving inside either is a plantable symlink-overwrite channel and is refused at load, naming both keys.
+
+Place it beside plugin_trust_file (for example /config/plugins.lock.json); a lock in any other attacker-writable directory outside product knowledge stays operator responsibility. Different plugin_dir values must not share this lock file: the cross-process single-writer claim fences plugin_dir, not a shared lock document, so one lock file for two directories leaves their read-modify-write commits unfenced. Restart required for pin changes to load.
+
+#### `plugin_inbox_dir`
+
+Plugin inbox directory · `string`
+
+Default `""` · Accepted <= 4096 · Restart required
+
+Optional directory of .mvplugin files scanned on demand by the operator install route. Empty disables inbox scanning. Files are size-capped and must be regular files; symlinks are refused. Requires plugin_dir and plugin_lock_file: the inbox install route stores verified modules in plugin_dir under the lock's digest pins, so an inbox without both is refused at load, naming the keys. A relative path is resolved against the working directory and the absolute result must stay under 4096 bytes with no component over 255 bytes. Restart required.
+
+#### `plugin_downloads_enabled`
+
+Allow plugin downloads · `bool`
+
+Default `false` · Accepted - · Restart required
+
+Permit the operator install and update routes to fetch signed plugins from allowlisted GitHub release URLs. Remote plugin sources are refused while false. Requires plugin_trust_file, plugin_dir and plugin_lock_file: remote installs and updates fetch signed plugins into plugin_dir under the lock's digest pins. Missing dependencies are refused at load by name. Restart required.
+
+#### `plugin_http_allow_hosts`
+
+Plugin HTTP fetch hosts · `strings`
+
+Default `[]` · Accepted <= 64 · Restart required
+
+Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest chooses the destination within the allowlist and reads the response body, so list only hosts a plugin should reach; the allowlist is not a credential guarantee. At most 64 entries, each at most 253 bytes: an exact lowercase host or host:port (bracketed IPv6 literal, numeric port 1-65535), with no scheme, userinfo, path, query, fragment, whitespace or wildcard. Restart required.
+
+#### `plugin_boot_recovery`
+
+Plugin boot recovery · `bool`
+
+Default `true` · Accepted - · Restart required
+
+Heal an invalid active plugin archive at boot from its fully verified previous archive: the previous package must pass signature, pin-state and version-floor checks before it replaces the active file, and the recovery is logged and surfaced in the plugin status. False fails boot closed so the invalid archive can be inspected. Restart required.
+
 ## Proxy CLI flags
 
 The flag set in `cmd/proxy` owns these blocks. Every flag is parsed before any
@@ -1080,6 +1178,14 @@ override listen address (e.g. 127.0.0.1:8081); keeps instances on distinct ports
 Default `""`
 
 override storage DB path ("" = config value; "none" = disable durable storage)
+
+#### `-plugin-dir`
+
+`string`
+
+Default `""`
+
+override plugin dir (rule packs and modules; empty = config value)
 
 #### `-migrate-db`
 

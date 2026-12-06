@@ -420,4 +420,10 @@ function refreshAfterRestart(bootstrapApplied = false) {
   refreshAggregates();
   // Settings is lazy: only refresh its document after the module has loaded.
   if (typeof fetchSettings === 'function') fetchSettings();
+  // A fresh process loaded the staged plugin changes, so a pending-restart
+  // receipt from the old process is stale.
+  if (typeof pluginClearNotice === 'function') pluginClearNotice();
+  // The old process's update candidates describe versions the restart already
+  // loaded, so they clear with the notice (F15).
+  if (typeof pluginClearCandidates === 'function') pluginClearCandidates();
 }

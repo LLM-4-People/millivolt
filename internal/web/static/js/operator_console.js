@@ -1335,9 +1335,12 @@ async function ocUndoLast() {
 // ---------- confirmation ----------
 // ocConfirm is the one destructive-action dialog. It replaces the old
 // two-click button whose armed state was invisible to anyone who looked away.
-// It resolves true only for the explicit confirm action.
+// It resolves true only for the explicit confirm action. home is the caller
+// surface's stable focus home: the control that opened the dialog may be
+// replaced by a poll repaint while the dialog is up, and the default
+// '#oc-pane' is only usable from the console itself (R2-C7).
 let ocConfirmSettle = null;
-function ocConfirm({ title, body, confirm, danger }) {
+function ocConfirm({ title, body, confirm, danger, home = '#oc-pane' }) {
   // One confirmation at a time. A second call settles the open dialog as a
   // cancel before replacing it, so neither promise is left pending and the
   // modal layer never points at a detached node.
@@ -1372,8 +1375,8 @@ function ocConfirm({ title, body, confirm, danger }) {
     dialog.querySelector('[data-oc-confirm="cancel"]').onclick = () => finish(false);
     dialog.querySelector('[data-oc-confirm="ok"]').onclick = () => finish(true);
     // The rule that opened the dialog may be replaced by a poll repaint while
-    // the dialog is up; the pane is the stable focus home in that case.
-    openModal(dialog, { returnSelector: '#oc-pane' });
+    // the dialog is up; home is the caller's stable focus home in that case.
+    openModal(dialog, { returnSelector: home });
     dialog.querySelector('[data-oc-confirm="cancel"]').focus();
   });
 }

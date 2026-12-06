@@ -1,19 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -22,6 +19,7 @@ import (
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/storage"
@@ -1048,13 +1046,14 @@ func TestNewHTTPServerContract(t *testing.T) {
 	cfg := config.Default()
 	cfg.ReadHeaderTimeout = 3 * time.Second
 	cfg.IdleTimeout = 4 * time.Minute
+	cfg.RequestHeaderMaxBytes = 8 << 20
 	srvCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Fixture-Handler", "reached")
 		w.WriteHeader(http.StatusNoContent)
 	})
-	srv := newHTTPServer(next, cfg.ReadHeaderTimeout, cfg.IdleTimeout, deliveryPolicyFor(cfg), srvCtx)
+	srv := newHTTPServer(next, cfg.ReadHeaderTimeout, cfg.IdleTimeout, int(cfg.RequestHeaderMaxBytes), deliveryPolicyFor(cfg), srvCtx)
 	outer, ok := srv.Handler.(http.HandlerFunc)
 	if !ok {
 		t.Fatalf("Handler = %T, want the transport-header wrapper", srv.Handler)
@@ -1072,6 +1071,10 @@ func TestNewHTTPServerContract(t *testing.T) {
 		t.Fatalf("timeouts = (%v, %v), want the boot config's (%v, %v)",
 			srv.ReadHeaderTimeout, srv.IdleTimeout, cfg.ReadHeaderTimeout, cfg.IdleTimeout)
 	}
+	if srv.MaxHeaderBytes != int(cfg.RequestHeaderMaxBytes) {
+		t.Fatalf("MaxHeaderBytes = %d, want the boot config's %d (over-cap headers answer 431)",
+			srv.MaxHeaderBytes, cfg.RequestHeaderMaxBytes)
+	}
 	if srv.WriteTimeout != 0 {
 		t.Fatalf("WriteTimeout = %v, want 0 (it would cut off long-lived SSE streams)", srv.WriteTimeout)
 	}
@@ -1084,6 +1087,56 @@ func TestNewHTTPServerContract(t *testing.T) {
 	cancel()
 	if err := srvCtx.Err(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("srvCtx.Err() = %v, want Canceled through the server's base context", err)
+	}
+}
+
+// TestRequestHeaderCapAnswers431PreHandler is the L10 wire proof: an inbound
+// header block past request_header_max_bytes answers 431 Request Header Fields
+// Too Large at the net/http read layer, before the wrapped handler (and so
+// before any upstream send) runs, while an under-cap request still reaches it.
+func TestRequestHeaderCapAnswers431PreHandler(t *testing.T) {
+	reached := make(chan struct{}, 1)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	s := httptest.NewUnstartedServer(nil)
+	s.Config = newHTTPServer(next, 0, 0, 4<<10, deliveryPolicyFor(config.Default()), context.Background())
+	s.Start()
+	defer s.Close()
+
+	// Over-cap: a single header value larger than the whole 4 KiB block cap.
+	req, err := http.NewRequest(http.MethodGet, s.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Fixture-Large", strings.Repeat("a", 8<<10))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("over-cap headers status = %d, want 431", resp.StatusCode)
+	}
+	if len(reached) != 0 {
+		t.Fatal("over-cap headers reached the handler; the cap must refuse pre-handler")
+	}
+
+	// Under-cap: an ordinary request still reaches the wrapped handler.
+	small, err := http.Get(s.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	small.Body.Close()
+	if small.StatusCode != http.StatusNoContent {
+		t.Fatalf("under-cap request status = %d, want the handler's 204", small.StatusCode)
+	}
+	if len(reached) == 0 {
+		t.Fatal("under-cap request did not reach the handler")
 	}
 }
 
@@ -1241,9 +1294,8 @@ func TestClientIPTrustedProxyResolution(t *testing.T) {
 // throttle: crossing the threshold is logged exactly once per source, so an
 // operator can see a brute-force run begin without a line per guess.
 func TestAuthLimiterLogsTheThresholdCrossingOnce(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	var l authLimiter
 	now := time.Now()
 	for range 3 * authFailureThreshold {
@@ -1268,9 +1320,8 @@ func TestAuthLimiterLogsTheThresholdCrossingOnce(t *testing.T) {
 // sources start being forgotten. That must be visible, and only once per full
 // episode because a spoofed flood would otherwise log per request.
 func TestAuthLimiterLogsAFullTable(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	var l authLimiter
 	now := time.Now()
 	// Every entry stays fresh and unlocked, so no idle expiry frees a slot.

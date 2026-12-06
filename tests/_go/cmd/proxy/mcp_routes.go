@@ -25,6 +25,7 @@ func TestMCPRouteIsRegisteredOnTheOperatorMux(t *testing.T) {
 	want := []string{
 		"/healthz", "/healthz/", "/readyz", "/readyz/",
 		"/admin", "/admin/", "/session", "/session/", "/metrics", "/metrics/", "/mcp", "/mcp/",
+		"/plugins", "/plugins/",
 	}
 	namespacePatterns := func(t *testing.T, gate *operatorGate, boot *config.Config) ([]string, *http.ServeMux, http.Handler) {
 		t.Helper()

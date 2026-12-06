@@ -752,15 +752,16 @@ func TestConfigGetCarriesTheProxyPinnedKeys(t *testing.T) {
 	assertAuth(t, proxy.requestsFor(http.MethodGet, configPath)[0])
 }
 
-// Config_get feeds a model context. Provider credential headers and a reload
-// error that can quote a rejected secret must never reach it; mvctl keeps the
-// explicit --reveal opt-in for an operator who needs the raw bytes.
+// Config_get feeds a model context. Provider credential headers, reload error
+// text, and backup-status error text must never reach it raw; mvctl keeps the
+// explicit --reveal opt-in for an operator who needs the original bytes.
 func TestConfigGetRedactsProviderSecrets(t *testing.T) {
 	proxy := newFakeProxy(t)
 	proxy.json(http.MethodGet, configPath, `{"revision":"abc",`+
 		`"values":{"providers":{"p":{"headers":{"Authorization":"Bearer secret","X-Trace":"visible"}}}},`+
 		`"effective":{"providers":{"p":{"headers":{"X-Api-Key":"sk-live"}}}},`+
-		`"last_reload":{"ok":false,"error":"rejected sk-live"},"writable":true}`)
+		`"last_reload":{"ok":false,"error":"rejected sk-live"},`+
+		`"backup":{"pending_database":false,"db_path_error":"invalid /tmp/secret.db"},"writable":true}`)
 	service := newTestService(t, proxy, Limits{})
 	out, err := service.configGet(context.Background(), ConfigGetInput{})
 	if err != nil {
@@ -777,6 +778,13 @@ func TestConfigGetRedactsProviderSecrets(t *testing.T) {
 	reload := out.LastReload.(map[string]any)
 	if reload["error"] != RedactionMarker || reload["ok"] != false {
 		t.Fatalf("last_reload = %v", reload)
+	}
+	backup := out.Backup
+	if backup["db_path_error"] != RedactionMarker || backup["pending_database"] != false {
+		t.Fatalf("backup = %v", backup)
+	}
+	if !strings.Contains(out.Note, "backup-status error text") {
+		t.Fatalf("the note must name backup-status error redaction: %q", out.Note)
 	}
 }
 
@@ -1596,5 +1604,89 @@ func TestPurgeFilterTrimsNames(t *testing.T) {
 		Filter: PurgeFilterInput{Provider: " "}, Confirmation: PurgeConfirmation, PreviewToken: "x",
 	}); err == nil || !strings.Contains(err.Error(), "constrain at least one") {
 		t.Fatalf("purge with a blank filter = %v, want the empty-filter refusal", err)
+	}
+}
+
+// TestConfigGetCarriesRulePackOrigins is the M7 regression: config_get must
+// surface the rule packs merged into the effective values, and its note must
+// name the pack-key exclusion, so a model can tell why a patched pack-owned
+// key did not change (set_config skips those keys). The contract is read
+// through the JSON shape the tool emits.
+func TestConfigGetCarriesRulePackOrigins(t *testing.T) {
+	proxy := newFakeProxy(t)
+	proxy.json(http.MethodGet, configPath, `{"revision":"abc","values":{},"effective":{},"defaults":{},`+
+		`"fields":[],"restart_required":[],"writable":true,`+
+		`"rule_packs":[{"file":"pack.yaml","keys":["model_rules","provider_aliases"]}]}`)
+	service := newTestService(t, proxy, Limits{})
+	out, err := service.configGet(context.Background(), ConfigGetInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		RulePacks []config.RulePackOrigin `json:"rule_packs"`
+		Note      string                  `json:"note"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.RulePacks) != 1 || doc.RulePacks[0].File != "pack.yaml" ||
+		!slices.Equal(doc.RulePacks[0].Keys, []string{"model_rules", "provider_aliases"}) {
+		t.Fatalf("rule_packs must survive the decode: %+v", doc.RulePacks)
+	}
+	if !strings.Contains(doc.Note, "rule_packs") {
+		t.Fatalf("the note must name the pack-key exclusion: %q", doc.Note)
+	}
+	// A null or absent section normalizes to an empty list, never a typed nil:
+	// the emitted contract always carries an array.
+	proxy.json(http.MethodGet, configPath, `{"revision":"abc","values":{},"rule_packs":null}`)
+	out, err = service.configGet(context.Background(), ConfigGetInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var normalized struct {
+		RulePacks []config.RulePackOrigin `json:"rule_packs"`
+	}
+	if err := json.Unmarshal(raw, &normalized); err != nil {
+		t.Fatal(err)
+	}
+	if normalized.RulePacks == nil {
+		t.Fatalf("a null rule_packs section must normalize to an empty list: %s", raw)
+	}
+}
+
+// TestSetConfigSurfacesPackKeysSkipped pins the M8 fact through MCP: the save
+// answer names the pack-owned keys the proxy left unchanged, and an absent
+// skip list normalizes to empty like the sibling list vocabularies.
+func TestSetConfigSurfacesPackKeysSkipped(t *testing.T) {
+	proxy := newFakeProxy(t)
+	proxy.json(http.MethodPost, configPath, `{"saved":true,"revision":"abc","values":{"history_size":7},`+
+		`"pack_keys_skipped":["model_rules","providers"]}`)
+	service := newTestService(t, proxy, Limits{})
+	out, err := service.setConfig(context.Background(), SetConfigInput{
+		Values: map[string]any{"history_size": 7}, Revision: "abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.PackKeysSkipped) != 2 || out.PackKeysSkipped[0] != "model_rules" || out.PackKeysSkipped[1] != "providers" {
+		t.Fatalf("pack_keys_skipped lost: %+v", out)
+	}
+	proxy.json(http.MethodPost, configPath, `{"saved":true,"revision":"def","values":{"history_size":8}}`)
+	plain, err := service.setConfig(context.Background(), SetConfigInput{
+		Values: map[string]any{"history_size": 8}, Revision: "abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.PackKeysSkipped == nil || len(plain.PackKeysSkipped) != 0 {
+		t.Fatalf("an absent skip list must normalize to empty: %+v", plain)
 	}
 }

@@ -118,17 +118,39 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         "*RestoreHolds*",
         "*RestoreUploadRefuses*",
         "*PurgeRingRemoval*",
+        # The plugin event delivery owns a bounded queue, one dispatcher
+        # goroutine, atomic drop/stopping state and a drain-cancel shutdown;
+        # these tests drive the enqueue beside a blocked fan-out and the
+        # shutdown choreography, and the end-to-end case races the request
+        # finalize against the in-flight slot release.
+        "*PluginDelivery*",
+        # The plugin_dir kernel claim is released after drain and flush,
+        # acquired by the handoff child before readiness, and re-acquired on
+        # a failed spawn. These self-exiting child proofs exercise the same
+        # listener and restart fences under the race detector.
+        "*PluginDirClaim*",
+        # Both upload refusals stream the multipart body from a pipe-writer
+        # goroutine while the handler reads it: the oversized one refuses and
+        # cleans up the staged temp file, and the body-cap one crosses the
+        # envelope cap with no file part. Both run under the race detector.
+        "TestAdminPluginUploadOversizedRefused",
+        "TestAdminPluginUploadBodyCapRefused",
     ),
     # The stress client owns worker goroutines and atomics; the whole package
     # is small and is serialized by the fixed-port lock.
     f"{MODULE}/cmd/stress": ("*",),
+    # The bounded-read FIFO refusal runs ListDir in a goroutine because a
+    # missing pre-open stat would block that goroutine forever in open(2).
+    f"{MODULE}/internal/boundedread": ("*RefusesFIFO",),
     # One mutex guards settings revision publication. The listed tests start
     # goroutines that write and read it concurrently, and the payload memo
     # coalesces concurrent polls behind one payload; YAML parsing is plain.
+    # The bounded-read FIFO refusals bound a blocking open in a goroutine.
     f"{MODULE}/internal/config": (
         "TestSettingsConcurrentRevisionAndReadIsolation",
         "TestWriteYAMLStringIdentityAndPrivateMode",
         "TestPayloadMemo*",
+        "*RefusesFIFO",
     ),
     # Cursor pump, turn publisher and the streaming reader own the package's
     # only goroutines and mutexes. The translation tables are pure functions
@@ -159,12 +181,21 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # Load decodes the embedded index once behind sync.Once; every test reads
     # through that shared holder, so the whole small package races.
     f"{MODULE}/internal/docs": ("Test*",),
+    # The shared log-capture owner guards its sink with a mutex. The
+    # concurrent-fixture regressions drive fixture goroutine writes beside
+    # test goroutine reads and resets, the raw-buffer race class reproduced
+    # red before this owner landed; only the race pass proves the guard.
+    f"{MODULE}/internal/logging/logtest": ("*Concurrent*",),
     # The in-process and live transports dispatch tool calls through the MCP
     # server and its mutex. Schema and documentation tests are plain.
     f"{MODULE}/internal/mcp": (
         "TestInProcess*",
         "TestLive*",
         "TestRegisteredTool*",
+        # The scoped-registration contracts drive real in-memory SDK sessions
+        # (server and client goroutines) for every grant shape, the same
+        # executor the registered-surface tests use.
+        "TestScoped*",
         "TestMCPBoundary*",
         "TestConcurrentAudit*",
         "TestErrorPaths*",
@@ -177,6 +208,31 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
     # Ring buffer, live views and the stream handlers are built on mutexes,
     # atomics and per-subscriber goroutines. Small enough to race completely.
     f"{MODULE}/internal/metrics": ("*",),
+    # The WASM runtime serializes guest calls per instance (callMu) beside
+    # the instances snapshot mutex and atomic failure/denial counters, and
+    # the mutation fence serializes install/update/pin check-and-commit. The
+    # concurrent publish, mutation-race and presence regressions and the
+    # Close-versus-publish choreography exercise those primitives; manifest,
+    # trust and status tables are single-goroutine and run plain, as do the
+    # fetch-boundary tables except the log-capture regression named below.
+    # The plugin_dir claim registry shares mutationMu; the cross-process
+    # single-writer, in-process idempotency and kernel-release proofs all run
+    # in this pass.
+    f"{MODULE}/internal/plugins": (
+        "*Concurrent*",
+        "*Serializ*",
+        "*Claim*",
+        # The cross-process proof has its own name instead of ClaimDir, but
+        # exercises the same claim registry from independent test binaries.
+        "TestPluginDirSingleWriterAcrossProcesses",
+        # The transport-error regression captures the global logger while a
+        # TLS fixture server's connection goroutine logs the handshake
+        # refusal through it; the capture sink must stay synchronized, and
+        # only the race pass can prove that (reproduced fixture race).
+        "*FetchTransportErrorNeverEchoesURL*",
+        # The bounded-read FIFO refusal bounds a blocking open in a goroutine.
+        "*RefusesFIFO",
+    ),
     # Per-request goroutines, stream pump, SSE fan-out, retry pacing, holds,
     # throttles and storm scheduling. The named areas cover the concurrent
     # executors; parsing and pure translation stay plain where they do not
@@ -221,6 +277,14 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         "TestOperatorPersistence*",
         "TestPacingWindow*",
         "TestClientAbort*",
+        # The fail-closed rewrite fixtures capture the global logger while a
+        # real server goroutine writes the asserted skip line through it and
+        # the test goroutine reads the sink; the shared synchronized capture
+        # owner must hold under the detector (GAP7 migration).
+        "TestRequestOverridesInvalidJSONFailsClosed",
+        "TestRequestOverridesOversizeRewriteFailsClosed",
+        "TestSubConversationsStripAndOverrideShareOneRewrite",
+        "TestSubConversationsStripOnlySkipNamesItsFeature",
     ),
     # Cond-var wait/send, storm backoff, holds and leases. Cheap enough to run
     # the complete package under race.
@@ -241,6 +305,10 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         "*DataVersion*",
         "*Health*",
         "*Ready*",
+        # The markerless-recovery warning is captured while Open starts the
+        # store's writer goroutine, which may log beside the test's read;
+        # the shared synchronized capture owner must hold (GAP7 migration).
+        "TestMarkerlessRecoveryWarnsBeforeDiscardingPreviousWAL",
     ),
     # Projection publisher, chart aggregation, pooled buffers, stream handlers,
     # single-flight folds, and the lineage payload read lease. Allocation-only

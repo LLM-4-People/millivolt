@@ -21,7 +21,8 @@ import unittest
 from pathlib import Path
 
 from ..support import ROOT
-from .workflows_support import shell_declaration
+from .workflows_jobs import GATE_STEP_COMMANDS
+from .workflows_support import missing_commands, shell_declaration, shell_function
 
 DEV_SH = ROOT / "scripts" / "dev.sh"
 PROMOTE_SH = ROOT / "scripts" / "promote.sh"
@@ -58,6 +59,46 @@ def run_bash(script, *args):
         capture_output=True, text=True, timeout=30, check=False)
 
 
+# CI runs its gate as a static job and a Go shard matrix. One core invocation
+# runs the static checks itself and then every shard in sequence, so it is
+# the local form of both the static suite and the matrix command. Any other
+# command of those jobs, such as the plugin demos check, keeps its own line.
+CORE_COMMAND = "scripts/check.sh"
+COVERED_BY_CORE = ("bash scripts/check.sh static", "bash scripts/check.sh shard ${{ matrix.shard }}")
+
+# The jobs whose commands one local gate run must cover. CI splits them into
+# a static job and a shard matrix; the local gate runs both in sequence.
+LOCAL_GATE_JOBS = ("static", "unit")
+
+
+def local_gate_commands(commands):
+    """Map CI commands to the lines the local push gate runs for them, in
+    order and without repeats."""
+    local = [CORE_COMMAND if command in COVERED_BY_CORE else command.removeprefix("bash ")
+             for command in commands]
+    return tuple(dict.fromkeys(local))
+
+
+def promote_gate_commands():
+    """The local push gate runs CI's static and unit commands, derived from
+    the one CI-side owner so a new gate command cannot drift past the local
+    gate."""
+    commands = [command for job, _, job_commands in GATE_STEP_COMMANDS
+                if job in LOCAL_GATE_JOBS for command in job_commands]
+    return local_gate_commands(commands)
+
+
+def promote_gate_errors(text):
+    """Pin promote.sh gate() to the CI unit command list (R2-C3)."""
+    gate = shell_function(text, "gate")
+    if not gate:
+        return ["promote.sh no longer declares gate()"]
+    missing = missing_commands(gate, promote_gate_commands())
+    if missing:
+        return ["promote.sh gate() is missing command lines: " + ", ".join(missing)]
+    return []
+
+
 @unittest.skipUnless(shutil.which("bash"), "bash is required to drive the dev lifecycle owners")
 class PromotionGuardTests(unittest.TestCase):
     """The promotion rule is enforced before the push gate, not after a PR opens."""
@@ -70,6 +111,18 @@ class PromotionGuardTests(unittest.TestCase):
         self.assertIn("scripts/promote.sh sync", promote)
         self.assertIn('git push origin HEAD:testing', promote)
         self.assertNotIn("HEAD:main", promote)
+
+    def test_push_gate_runs_the_ci_unit_commands(self):
+        """The local gate must run the same jobs CI's unit job runs, or a
+        demos-red tree pushes green locally and reddens only after the push
+        (R2-C3). The command list derives from the CI-side pin."""
+        promote = PROMOTE_SH.read_text(encoding="utf-8")
+        self.assertEqual(promote_gate_errors(promote), [])
+        # Mutation proof, mirroring the CI-side drop-the-demos mutation:
+        # removing the demos leg from gate() must redden the pin.
+        mutated = re.sub(r"(?m)^[ \t]*scripts/check\.sh demos[ \t]*\n", "", promote)
+        self.assertNotEqual(mutated, promote, "the demos leg is not a gate() command line")
+        self.assertNotEqual(promote_gate_errors(mutated), [])
 
 
 class InstanceIdentityTests(unittest.TestCase):

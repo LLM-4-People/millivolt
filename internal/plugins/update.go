@@ -1,0 +1,398 @@
+package plugins
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	millivolt "github.com/LLM-4-People/millivolt"
+)
+
+// UpdateCandidate is a newer release discovered for an installed plugin.
+type UpdateCandidate struct {
+	ID              string `json:"id"`
+	CurrentVersion  string `json:"current_version"`
+	Version         string `json:"version"`
+	Source          string `json:"source"`
+	ResolvedVersion string `json:"resolved_version"`
+}
+
+// CapabilityChanges reports permission changes in an update.
+type CapabilityChanges struct {
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
+}
+
+// UpdateRequest is the operator command for one staged plugin update.
+type UpdateRequest struct {
+	ID                      string `json:"id"`
+	Source                  string `json:"source,omitempty"`
+	ConfirmCapabilityChange bool   `json:"confirm_capability_change,omitempty"`
+	AllowDowngrade          bool   `json:"allow_downgrade,omitempty"`
+}
+
+// UpdateReport is the non-secret result of one staged update.
+type UpdateReport struct {
+	ID                string            `json:"id"`
+	FromVersion       string            `json:"from_version"`
+	ToVersion         string            `json:"to_version"`
+	Archive           string            `json:"archive"`
+	ArchiveSHA256     string            `json:"archive_sha256"`
+	Signature         string            `json:"signature"`
+	Pin               string            `json:"pin"`
+	CapabilityChanges CapabilityChanges `json:"capability_changes"`
+	RestartRequired   bool              `json:"restart_required"`
+}
+
+// RollbackReport is the non-secret result of one rollback.
+type RollbackReport struct {
+	ID              string `json:"id"`
+	Version         string `json:"version"`
+	ArchiveSHA256   string `json:"archive_sha256"`
+	Signature       string `json:"signature"`
+	Pin             string `json:"pin"`
+	RestartRequired bool   `json:"restart_required"`
+}
+
+// CheckUpdates resolves one installed plugin's source and reports a newer
+// stable release. It never mutates archives or lock state. The candidate's
+// signature and version floor are verified before it is surfaced: an unsigned
+// or wrong-key release is never shown as an available update (R1-36).
+func CheckUpdates(ctx context.Context, id, lockPath string, trust *Trust, fetcher SourceFetcher) ([]UpdateCandidate, error) {
+	if fetcher == nil {
+		return nil, errPluginSourceUnconfigured
+	}
+	if !pluginIDPattern.MatchString(id) {
+		return nil, errInvalidPluginID(id)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		return nil, err
+	}
+	state, ok := locks.Install(id)
+	if !ok {
+		return nil, errPluginNotInstalled(id)
+	}
+	if !strings.HasPrefix(state.Source, sourceSchemeGitHub) {
+		return []UpdateCandidate{}, nil
+	}
+	ref, err := latestSource(state.Source)
+	if err != nil {
+		return nil, err
+	}
+	fetched, err := fetcher.Fetch(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	pkg, err := ReadPackage(fetched.Raw)
+	if err != nil {
+		return nil, err
+	}
+	if pkg.Manifest.ID != id {
+		return nil, NewRefusal(fmt.Errorf("update id %q does not match installed plugin %q", pkg.Manifest.ID, id))
+	}
+	if err := verifyPackagePolicy(pkg, trust); err != nil {
+		return nil, err
+	}
+	comparison, err := millivolt.CompareVersions(pkg.Manifest.Version, state.Version)
+	if err != nil {
+		return nil, NewRefusal(err)
+	}
+	if comparison <= 0 {
+		return []UpdateCandidate{}, nil
+	}
+	return []UpdateCandidate{{
+		ID:              id,
+		CurrentVersion:  state.Version,
+		Version:         pkg.Manifest.Version,
+		Source:          fetched.Source,
+		ResolvedVersion: fetched.ResolvedVersion,
+	}}, nil
+}
+
+// Update validates one fetched release and commits it with a one-version
+// rollback archive. The network fetch runs outside the mutation fence; every
+// check-and-commit step re-reads the committed lock document inside it, so a
+// concurrent mutation can never be overwritten (R1-13). A failed commit
+// restores the active and previous archives, and restore failures are
+// surfaced. Version precedence is the canonical release owner's, never a
+// parallel or lexicographic comparison.
+func Update(ctx context.Context, req UpdateRequest, pluginDir, lockPath string, trust *Trust, fetcher SourceFetcher) (UpdateReport, error) {
+	var report UpdateReport
+	if pluginDir == "" || lockPath == "" {
+		return report, errPluginStorageUnconfigured
+	}
+	if fetcher == nil {
+		return report, errPluginSourceUnconfigured
+	}
+	if trust == nil || !trust.Configured() {
+		return report, NewRefusal(fmt.Errorf("remote plugin updates require plugin_trust_file"))
+	}
+	if !pluginIDPattern.MatchString(req.ID) {
+		return report, errInvalidPluginID(req.ID)
+	}
+	// Resolve the default source from the committed state before the fetch.
+	// The fence re-reads the state below, so this read only chooses the URL.
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		return report, err
+	}
+	state, ok := locks.Install(req.ID)
+	if !ok {
+		return report, errPluginNotInstalled(req.ID)
+	}
+	source := req.Source
+	if source == "" {
+		latest, err := latestSource(state.Source)
+		if err != nil {
+			return report, err
+		}
+		source = latest
+	}
+	fetched, err := fetcher.Fetch(ctx, source)
+	if err != nil {
+		return report, err
+	}
+
+	mutationMu.Lock()
+	defer mutationMu.Unlock()
+	if err := requirePluginStorageDirs(pluginDir, lockPath); err != nil {
+		return report, err
+	}
+	locks, err = LoadLocks(lockPath)
+	if err != nil {
+		return report, err
+	}
+	state, ok = locks.Install(req.ID)
+	if !ok {
+		return report, errPluginNotInstalled(req.ID)
+	}
+	// Parse the fetched bytes inside the fence so the manifest and digest the
+	// commit describes are exactly the bytes written below (L2).
+	pkg, err := ReadPackage(fetched.Raw)
+	if err != nil {
+		return report, err
+	}
+	manifest := pkg.Manifest
+	if manifest.ID != req.ID {
+		return report, NewRefusal(fmt.Errorf("update id %q does not match installed plugin %q", manifest.ID, req.ID))
+	}
+	comparison, err := millivolt.CompareVersions(manifest.Version, state.Version)
+	if err != nil {
+		return report, NewRefusal(err)
+	}
+	if comparison == 0 || (comparison < 0 && !req.AllowDowngrade) {
+		return report, NewRefusal(fmt.Errorf("update version %s is not newer than %s", manifest.Version, state.Version))
+	}
+	if err := CheckMinMillivolt(manifest.MinMillivolt); err != nil {
+		return report, err
+	}
+	// One classification owner verifies the fetched release and names the
+	// report label; Update requires configured trust, so the unsigned arms
+	// are unreachable here (B1).
+	signature, err := installSignature(manifest, trust, false)
+	if err != nil {
+		return report, err
+	}
+
+	activePath := filepath.Join(pluginDir, state.Archive)
+	currentRaw, err := ReadBoundedFile(activePath, MaxPackageArchiveBytes)
+	if err != nil {
+		return report, fmt.Errorf("current plugin archive: %w", err)
+	}
+	// The current archive is verified against its recorded identity and the
+	// boot policy BEFORE the capability diff and the rollback staging: an
+	// id-only read let a tampered active archive hide capability additions
+	// and pollute the previous digest (F1).
+	current, err := verifyStoredPackage(currentRaw, req.ID, state.stored(), trust, locks)
+	if err != nil {
+		return report, fmt.Errorf("current plugin archive: %w", err)
+	}
+	changes := diffCapabilities(current.Manifest.Capabilities, manifest.Capabilities)
+	if len(changes.Added) > 0 && !req.ConfirmCapabilityChange {
+		return report, NewRefusal(fmt.Errorf("update adds capabilities: %s", strings.Join(changes.Added, ", ")))
+	}
+
+	previousName := previousArchiveName(req.ID)
+	previousPath := filepath.Join(pluginDir, previousName)
+	oldPrev, _, err := readOptionalBoundedFile(previousPath)
+	if err != nil {
+		return report, err
+	}
+
+	next := locks.Clone()
+	if err := next.SetPin(state.Archive, pkg.ArchiveSHA256); err != nil {
+		return report, err
+	}
+	if err := next.SetInstall(req.ID, stampInstallState(InstallState{
+		Version:         manifest.Version,
+		Archive:         state.Archive,
+		Source:          fetched.Source,
+		ResolvedVersion: fetched.ResolvedVersion,
+		ArchiveSHA256:   pkg.ArchiveSHA256,
+		Previous: &PreviousInstallState{
+			Version:       state.Version,
+			Archive:       previousName,
+			ArchiveSHA256: current.ArchiveSHA256,
+			Source:        state.Source,
+		},
+	})); err != nil {
+		return report, err
+	}
+
+	// One write-ahead protocol stages both committed and candidate role pairs
+	// before changing either canonical archive. The lock save inside it is the
+	// sole commit point, and boot can finish either direction after a stop.
+	if err := commitArchiveTransition(pluginDir, lockPath, req.ID, locks, next, archiveCommitRoles{
+		oldActive:      currentRaw,
+		oldPrevious:    oldPrev,
+		hadOldPrevious: state.Previous != nil,
+		newActive:      fetched.Raw,
+		newPrevious:    currentRaw,
+	}); err != nil {
+		return report, err
+	}
+	return UpdateReport{
+		ID:                req.ID,
+		FromVersion:       state.Version,
+		ToVersion:         manifest.Version,
+		Archive:           state.Archive,
+		ArchiveSHA256:     pkg.ArchiveSHA256,
+		Signature:         signature,
+		Pin:               pinUpdated,
+		CapabilityChanges: changes,
+		RestartRequired:   true,
+	}, nil
+}
+
+// Rollback restores the recorded previous archive and pin, and preserves
+// roll-forward: the rolled-from version becomes the new previous archive,
+// fully verified before the commit (R1-35). Both archives must match their
+// recorded digests and pass signature and version-floor checks; a tampered or
+// untrusted archive on either side refuses the rollback.
+func Rollback(pluginDir, lockPath, id string, trust *Trust) (RollbackReport, error) {
+	var report RollbackReport
+	mutationMu.Lock()
+	defer mutationMu.Unlock()
+	if pluginDir == "" || lockPath == "" {
+		return report, errPluginStorageUnconfigured
+	}
+	if err := requirePluginStorageDirs(pluginDir, lockPath); err != nil {
+		return report, err
+	}
+	if !pluginIDPattern.MatchString(id) {
+		return report, errInvalidPluginID(id)
+	}
+	locks, err := LoadLocks(lockPath)
+	if err != nil {
+		return report, err
+	}
+	state, ok := locks.Install(id)
+	if !ok {
+		return report, errPluginNotInstalled(id)
+	}
+	if state.Previous == nil {
+		return report, NewRefusal(fmt.Errorf("plugin %q has no previous version", id))
+	}
+	prevPath := filepath.Join(pluginDir, state.Previous.Archive)
+	prevRaw, err := ReadBoundedFile(prevPath, MaxPackageArchiveBytes)
+	if err != nil {
+		return report, fmt.Errorf("previous archive: %w", err)
+	}
+	prevPkg, err := verifyStoredPackage(prevRaw, id, state.Previous.stored(), trust, locks)
+	if err != nil {
+		return report, fmt.Errorf("previous archive: %w", err)
+	}
+
+	activePath := filepath.Join(pluginDir, state.Archive)
+	currentRaw, err := ReadBoundedFile(activePath, MaxPackageArchiveBytes)
+	if err != nil {
+		return report, fmt.Errorf("active archive: %w", err)
+	}
+	currentPkg, err := verifyStoredPackage(currentRaw, id, state.stored(), trust, locks)
+	if err != nil {
+		return report, fmt.Errorf("active archive: %w", err)
+	}
+	signature, err := installSignature(prevPkg.Manifest, trust, true)
+	if err != nil {
+		return report, err
+	}
+
+	next := locks.Clone()
+	if err := next.SetPin(state.Archive, prevPkg.ArchiveSHA256); err != nil {
+		return report, err
+	}
+	if err := next.SetInstall(id, stampInstallState(InstallState{
+		Version:         state.Previous.Version,
+		Archive:         state.Archive,
+		Source:          state.Previous.Source,
+		ResolvedVersion: state.Previous.Version,
+		ArchiveSHA256:   prevPkg.ArchiveSHA256,
+		Previous: &PreviousInstallState{
+			Version:       state.Version,
+			Archive:       previousArchiveName(id),
+			ArchiveSHA256: currentPkg.ArchiveSHA256,
+			Source:        state.Source,
+		},
+	})); err != nil {
+		return report, err
+	}
+
+	if err := commitArchiveTransition(pluginDir, lockPath, id, locks, next, archiveCommitRoles{
+		oldActive:      currentRaw,
+		oldPrevious:    prevRaw,
+		hadOldPrevious: true,
+		newActive:      prevRaw,
+		newPrevious:    currentRaw,
+	}); err != nil {
+		return report, err
+	}
+	return RollbackReport{
+		ID:              id,
+		Version:         state.Previous.Version,
+		ArchiveSHA256:   prevPkg.ArchiveSHA256,
+		Signature:       signature,
+		Pin:             pinUpdated,
+		RestartRequired: true,
+	}, nil
+}
+
+func diffCapabilities(current, candidate []string) CapabilityChanges {
+	have := make(map[string]bool, len(current))
+	for _, capability := range current {
+		have[capability] = true
+	}
+	want := make(map[string]bool, len(candidate))
+	for _, capability := range candidate {
+		want[capability] = true
+	}
+	var changes CapabilityChanges
+	for capability := range want {
+		if !have[capability] {
+			changes.Added = append(changes.Added, capability)
+		}
+	}
+	for capability := range have {
+		if !want[capability] {
+			changes.Removed = append(changes.Removed, capability)
+		}
+	}
+	sort.Strings(changes.Added)
+	sort.Strings(changes.Removed)
+	return changes
+}
+
+func readOptionalBoundedFile(path string) ([]byte, bool, error) {
+	raw, err := ReadBoundedFile(path, MaxPackageArchiveBytes)
+	if err == nil {
+		return raw, true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	return nil, false, err
+}

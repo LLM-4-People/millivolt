@@ -451,8 +451,12 @@ func TestRestoreConfigDatabaseReplacePublishesBoth(t *testing.T) {
 	if got.MaxRetries != 42 || got.DBPath != target {
 		t.Fatalf("config file max_retries=%d db_path=%q, want 42 and %q", got.MaxRetries, got.DBPath, target)
 	}
-	if liveCfg.MaxRetries != 42 || liveCfg.DBPath != target {
-		t.Fatalf("liveCfg max_retries=%d db_path=%q, want 42 and %q", liveCfg.MaxRetries, liveCfg.DBPath, target)
+	if liveCfg.MaxRetries != 42 || liveCfg.DBPath != livePath {
+		// M1: the hot key applies, but the startup-bound db_path keeps its
+		// RUNNING boot value in the live snapshot; the restored path lives in
+		// the file and the restart badge, and the pending snapshot stages at
+		// the path the next boot opens (asserted below).
+		t.Fatalf("liveCfg max_retries=%d db_path=%q, want 42 and the boot path %q", liveCfg.MaxRetries, liveCfg.DBPath, livePath)
 	}
 	pending, err := os.ReadFile(storage.PendingSnapshotPath(target))
 	if err != nil {
@@ -463,6 +467,57 @@ func TestRestoreConfigDatabaseReplacePublishesBoth(t *testing.T) {
 	}
 	assertNoPreservedPending(t, targetDir)
 	assertNoRestoreStaging(t, liveDir)
+}
+
+// TestRestoreDatabaseReplaceStagesAtThePersistedPath is the M1 consumer
+// regression for the standalone database-only replace: the live snapshot keeps
+// the RUNNING boot db_path, so staging must read the persisted document's
+// db_path (the path the next boot opens), not liveCfg. A revert to the running
+// value would stage the snapshot beside the old store and strand the restore.
+func TestRestoreDatabaseReplaceStagesAtThePersistedPath(t *testing.T) {
+	liveReloadFixture(t)
+	store, _, livePath, liveDir := openLiveStoreFixture(t)
+	store.Record(&metrics.Record{ID: "db-replace", Provider: "neutral.example", Model: "n", StatusCode: 200})
+	if err := store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := store.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "next.db")
+	// The persisted document selects the next-boot path; the running snapshot
+	// and boot snapshot keep the store's own file.
+	persisted := config.Default()
+	persisted.DBPath = target
+	if err := config.WriteFile(liveConfigPath, persisted); err != nil {
+		t.Fatal(err)
+	}
+	liveCfg = config.Default()
+	liveCfg.DBPath = livePath
+	bootCfg = liveCfg.Clone()
+	liveStore = store
+
+	raw, err := backup.Encode(liveDir, backup.Archive{Database: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerBackupRoutes(mux)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/admin/restore?database=1", bytes.NewReader(raw)))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("database-only replace status %d body %s", rr.Code, rr.Body.String())
+	}
+	if _, err := os.Stat(storage.PendingSnapshotPath(target)); err != nil {
+		t.Fatalf("replace did not stage at the persisted next-boot path: %v", err)
+	}
+	if _, err := os.Stat(storage.PendingSnapshotPath(livePath)); !os.IsNotExist(err) {
+		t.Fatalf("replace staged at the running boot path instead of the persisted path: %v", err)
+	}
+	if liveCfg.DBPath != livePath {
+		t.Fatalf("database-only replace moved the running db_path: %q", liveCfg.DBPath)
+	}
 }
 
 // TestRestoreConfigDatabaseMergeStillMerges preserves the combined merge path:

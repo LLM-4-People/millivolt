@@ -181,6 +181,11 @@ below the plot says when that happened.
 Period readouts use the period's samples, not an average of bucket
 percentiles.
 
+The plot sizes itself from its own box: a ResizeObserver mounts the first
+viable layout and resizes the mounted plot whenever the box becomes
+measurable or changes size - including a return to the Traffic view -
+instead of waiting for the next chart refresh.
+
 ![Speed and latency timeline with independent axes and percentile control](images/charts/speed-latency.png)
 
 ### Provider-reported cost
@@ -604,6 +609,116 @@ See [routes and debugging](routes.md) for exact admission, filtering and
 failure behavior, [containers and data](containers.md) for restart, and
 [operations](operations.md) for persistence, before using these controls.
 
+## Plugins view
+
+The Plugins view is an operator-controlled top-level tab beside Traffic, inside
+the main landmark. It renders the boot-loaded plugin status document the
+bootstrap already carries and drives every management mutation through the
+shared operator gates. The document carries a server revision: an unchanged
+poll echoes it, receives no descriptor bytes and does no paint work, so focus,
+selection and scroll survive; the pane keeps its retained descriptors by
+reference until the revision changes. The [plugin ecosystem](plugin-ecosystem.md)
+owns the model; [operations](operations.md#plugin-operations) owns the procedures.
+
+The tab strip is a `tablist`: each tab carries `aria-selected` and
+`aria-controls` with a roving tabindex, and each panel is a `tabpanel` labelled
+by its tab. Arrow keys move selection and focus with wrap, Home and End jump to
+the ends, and a modifier guard keeps browser Back and Forward working (Alt+Arrow
+does not switch views). The selected view persists and rides the URL hash. The
+pane carries `aria-busy` from the shared mutation gate, and the receipt line is a
+polite live region.
+
+The view has these surfaces:
+
+- **Summary.** The header readout renders the module count (when any are
+  loaded), the platform switch from `config.enabled` - never module presence,
+  so an enabled platform with zero loaded modules or a pack-only deployment
+  reads `enabled`, not `disabled` - the merged rule-pack count, and
+  `restart pending` when the server document's `restart_pending` is set. A
+  non-empty `installs_error` replaces that pending claim with `install state
+  unknown` until a valid document clears it.
+- **Module list.** Each loaded module shows its id, version, module file and
+  license, capability chips, failure and denial counts with distinct tones, and
+  its latest numeric observations. Every card is a labelled group (`Module <id>`)
+  with an h3 heading; staged rows carry the same group and heading treatment.
+  A committed-state read failure renders its escaped diagnostic as a persistent
+  alert without hiding loaded modules or counters. Empty state: "No plugin
+  modules are loaded."
+- **Staged installs.** Committed-not-settled installs render as their own rows
+  from the document's `installs` entries: a staged load shows the committed
+  version with "restart to load", a staged unload shows the running version
+  with "restart to unload". The rows carry no action buttons, so a staged
+  mutation cannot be repeated from the list; they survive a page reload
+  because the server document, not a session receipt, owns the fact.
+- **Delivery queue.** The bounded fan-out's capacity and counted drop total, so
+  queue-full loss is visible instead of silent.
+- **Boot recoveries.** Any archive healed at boot from its verified previous
+  archive, with the recovered version.
+- **Global actions.** "Verify all modules" and "Pin all modules" act on the whole
+  directory and report every module; pin confirms first. When committed install
+  state is unknown, every lock-dependent management action, including these
+  global actions and any rendered Update candidate, is disabled with the same
+  accessible reason until a valid document clears the error.
+- **Install and update card.** A multipart `.mvplugin` upload ("Upload a
+  .mvplugin package"), a GitHub release source ("Install from a GitHub release
+  source", placeholder `github:owner/repo@v1.0.0`), an inbox install ("Install
+  from inbox") that confirms through the shared dialog naming the configured
+  inbox directory and the server's inbox entry cap, above which the whole inbox
+  is refused, an "Allow added capabilities on update" checkbox, and the
+  verified update candidates. A candidate without a
+  source reference disables its Update button with a reason: the update posts
+  the exact source the check verified, never an empty reference.
+- **Per-module actions.** Check updates, the server-labelled rollback action
+  ("Roll back", "Roll forward", or "Switch archive"), and Uninstall. The label
+  and receipt vocabulary follow the retained target direction projected by the
+  server; JavaScript does not compare versions or archive bytes. A staged-unload
+  id disables every loaded-row mutation with an accessible reason, while a
+  staged load keeps a valid rollback cancel path. A missing retained target
+  disables rollback with a reason. A boot-captured `managed:false` legacy module
+  disables Check updates, Roll back and Uninstall with an explicit no-install-record
+  reason; global Pin remains independent. Roll back and Uninstall confirm through the
+  shared destructive dialog with cancel focused first; the update dialog names
+  the added-capability allowance. Every action's accessible name carries a
+  visually-hidden `for <id>` suffix (the candidate Update button too), so two
+  modules never expose identical button names.
+- **Plugin panels card.** Guest descriptors render as declared tools and panels.
+  Each descriptor is a labelled group with an h3 naming the plugin; each panel
+  is a labelled group with an h4 title.
+  Structured numeric quota keys render as core-owned meters with an honest
+  unavailable state; formatter-vocabulary keys render through the shared money
+  and model formatters, and every other key renders as bounded key/value text.
+  Empty states: "No plugin panels have been declared." and "empty panel".
+
+A quota meter's rail is decorative (`aria-hidden`); one textual label carries
+both facts once, like "40% used, 60% left", with the used percent visually
+hidden beside the compact left readout and the full label in its hover title.
+A malformed or absent value renders "unavailable", never a fail-open gauge.
+Guest strings are escaped and bounded, model strings route through the shared
+canonicalizer, and money through the shared money formatter. There is no guest
+HTML, CSS or JavaScript and no provider-specific branch in the view.
+
+The boot-bound note reads: "Plugins load at boot and run isolated per request.
+Configure paths, switches and trust in Settings, then restart to apply.
+Management actions stage changes for the next restart."
+
+Mutation receipts name the result and append the action's own restart truth
+when a restart is pending: " · restart required to load" for install, update
+and a rollback that changes the running bytes, " · restart required to unload
+the running module" for uninstall, and " · restart required to apply the pins"
+for pin. A rollback to the already-running archive reports no restart suffix.
+
+A failed Verify receipt names every failed file with its server `detail` in the
+same error-toned text region. Each detail is escaped and bounded by a named UI
+safety limit; an overlong reason carries an explicit truncation marker rather
+than disappearing.
+
+Every refusal - server answer, cancelled sign-in prompt, transport failure,
+busy gate or missing input - replaces the previous receipt on the same live
+region with the server's own text (or the action context plus the transport
+reason); no refusal opens a toast or the console banner as a second surface.
+The Settings sheet's Plugins category holds the nine configuration fields; it
+is configuration, not this management surface.
+
 ## Theme
 
 ![The theme tray split between the Black and Clear surfaces, with the two-pane comparator and all eight palettes](images/theme/tray.png)
@@ -677,6 +792,12 @@ instead of only a category banner.
 Closed vocabularies render as selects from the schema's `choices`, and
 duration/byte values are parsed and checked against the schema's numeric band
 before Apply. A read-only config disables its field controls, not only Apply.
+Rule-pack-owned keys are read-only even in a writable config: their rows carry
+a `pack` marker and a hint naming the owning pack file(s), their controls are
+disabled, and the save collector omits them. When a save nonetheless carried
+pack-owned keys (a stale draft or an API patch), the response names them in
+`pack_keys_skipped` and the status line says `saved · N pack-owned keys
+unchanged`.
 
 The category rail right-aligns its row counts beside the label; on a phone it
 becomes one horizontally scrollable chip strip so the field pane keeps the

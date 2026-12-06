@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +24,7 @@ import (
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 )
 
 // TestRestartStatusDocWireKeysStrict pins the GET /admin/restart status
@@ -778,9 +778,8 @@ func TestRestartExpiredDrainIsWordedAsACut(t *testing.T) {
 	rs, addr := restartRunFixtureHandler(t, "not a program", func(context.Context) error { return nil }, handler)
 	rs.deps.drainTimeout = func() time.Duration { return 20 * time.Millisecond }
 
-	var buf strings.Builder
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 
 	requested := make(chan struct{})
 	go func() {
@@ -838,9 +837,8 @@ func TestRestartPanicLogsTheStack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf, restore := logtest.Capture()
+	t.Cleanup(restore)
 	rs := newRestarter(&restartDeps{
 		listener:     ln,
 		server:       &http.Server{},

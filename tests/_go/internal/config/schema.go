@@ -219,6 +219,18 @@ func TestWriteYAMLRoundTripEachSchemaKey(t *testing.T) {
 			if err := c.Apply(map[string]any{f.Key: sample}); err != nil {
 				t.Fatalf("Apply %s: %v", f.Key, err)
 			}
+			// Cross-field dependencies (L14): supply the keys the dead-pair
+			// rule requires so the round-trip exercises this key's own value,
+			// not the dependency refusal. A new dead-pair rule joins here.
+			switch f.Key {
+			case "plugin_inbox_dir":
+				c.PluginDir = "pdir"
+				c.PluginLockFile = "plock.json"
+			case "plugin_downloads_enabled":
+				c.PluginTrustFile = "ptrust.json"
+				c.PluginDir = "pdir"
+				c.PluginLockFile = "plock.json"
+			}
 			if err := c.Validate(); err != nil {
 				t.Fatalf("Validate %s: %v", f.Key, err)
 			}
@@ -319,6 +331,9 @@ func alternateSchemaValue(t *testing.T, f Field, base *Config) any {
 		}
 		if f.Key == "operator_trusted_proxies" {
 			return []any{"127.0.0.1/32", "::1/128"}
+		}
+		if f.Key == "plugin_http_allow_hosts" {
+			return []any{"plugins.example.invalid:8443"}
 		}
 		if f.Key == "storm_status_codes" {
 			return []any{"500"}

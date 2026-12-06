@@ -126,21 +126,28 @@ function contrastChecks(context, declaredContrast) {
     entityNames.join(',') === 'client,provider,model,conversation,key,status,time,tool,request,error' &&
     entityColors.length === 10 && new Set(entityColors).size === 10);
   const inkValue = (values, ink) => values[cssTokenReference(ink)] || '';
-  const dangerTintFailures = contract => {
+  const dangerTintFailures = (contract, surfaces = ['panel', 'panel2']) => {
     const failures = [];
     for (const theme of themes) {
       for (const mode of modes) {
         root.dataset.theme = theme;
         root.dataset.mode = mode;
         const err = token(win, '--err');
-        const panel = token(win, '--panel');
-        for (const [label, alpha, ink] of [
-          ['danger hover', contract.dangerHoverTint, contract.dangerHoverInk],
-        ]) {
-          const fg = inkValue({ err, text: token(win, '--text'), muted: token(win, '--muted') }, ink);
-          const ratio = contrast(fg, tint(err, panel, alpha / 100));
-          if (!fg || ratio < 4.5) {
-            failures.push(`${theme}/${mode} ${ink || 'none'} on ${alpha}% err (${label}): ${ratio.toFixed(2)} < 4.5`);
+        const values = { err, text: token(win, '--text'), muted: token(win, '--muted') };
+        // The danger button sits on .plug-module cards (panel2) as well as
+        // console sheets (panel), so both rungs composite over both surfaces
+        // (R2-C8).
+        for (const surface of surfaces) {
+          const bg = token(win, '--' + surface);
+          for (const [label, alpha, ink] of [
+            ['danger idle', contract.dangerIdleTint, contract.dangerIdleInk],
+            ['danger hover', contract.dangerHoverTint, contract.dangerHoverInk],
+          ]) {
+            const fg = inkValue(values, ink);
+            const ratio = contrast(fg, tint(err, bg, alpha / 100));
+            if (!fg || ratio < 4.5) {
+              failures.push(`${theme}/${mode} ${ink || 'none'} on ${alpha}% err over ${surface} (${label}): ${ratio.toFixed(2)} < 4.5`);
+            }
           }
         }
       }
@@ -315,7 +322,7 @@ function contrastChecks(context, declaredContrast) {
   check('the chart cursor keeps a 3:1 boundary on the panel',
     cursorFailures.length === 0);
   if (cursorFailures.length) console.log(cursorFailures.join('\n'));
-  check('danger hover and outline hover keep their parsed error ink readable',
+  check('danger idle and hover keep their parsed error ink readable on panel and panel2',
     dangerFailures.length === 0);
   if (dangerFailures.length) console.log(dangerFailures.join('\n'));
   check('retry sub-row idle and hover ink clear the contrast floor',
@@ -339,12 +346,22 @@ function contrastChecks(context, declaredContrast) {
 
   // Mutation proof: the parsed declarations, not copied constants, must feed
   // the checks above. A temporary in-memory edit to each guarded declaration
-  // must fail the check that owns it.
-  const raisedDangerTint = contrastContract(mutateCSSRule(dashboardCSS,
-    ['.btn-danger:hover'],
-    body => body.replace(/(var\(--err\)\s+)[0-9.]+%/, (_, prefix) => prefix + '28%')));
+  // must fail the check that owns it. The danger rungs may carry a literal
+  // percentage or a shared tint token, so the mutation replaces either form.
+  const dangerTintMutation = (selector, percent) => contrastContract(mutateCSSRule(dashboardCSS,
+    [selector],
+    body => body.replace(/(var\(--err\)\s+)(?:[0-9.]+%|var\(--[a-z0-9-]+\))/, (_, prefix) => prefix + percent)));
+  const raisedDangerTint = dangerTintMutation('.btn-danger:hover', '28%');
   check('raising the danger hover tint to 28% fails the contrast guard',
     raisedDangerTint.dangerHoverTint === 28 && dangerTintFailures(raisedDangerTint).length > 0);
+  // Surface-removal proof: the panel2 arm is load-bearing. The pre-fix 20%
+  // hover clears panel everywhere but fails five Black palettes on panel2,
+  // so a gate that dropped panel2 from its loop would pass this contract.
+  const hover20 = dangerTintMutation('.btn-danger:hover', '20%');
+  check('the danger gate composites over panel2, not only panel',
+    hover20.dangerHoverTint === 20 &&
+    dangerTintFailures(hover20).length > 0 &&
+    dangerTintFailures(hover20, ['panel']).length === 0);
   const duplicateDanger = cssSource(dashboardCSS) +
     '\n.btn-danger:hover { background: color-mix(in srgb, var(--err) 28%, transparent); color: var(--err); }\n';
   const duplicateDangerContract = contrastContract(duplicateDanger);

@@ -112,6 +112,29 @@ func StartupBoundChanges(cur, next *Config) []string {
 	return out
 }
 
+// ForceStartupBound copies every boot-bound (HotReload:false) schema field
+// from boot onto dst, so a reload publishes exactly the values the live
+// process runs: the runtime, routes and storage keep their boot shape, and
+// the effective document must not report a persisted change as applied.
+// Schema().HotReload is the one classification owner shared with
+// StartupBoundChanges and the Settings restart badge, so a new boot-bound
+// key is forced here without a per-key patch (M1). Values cross the same
+// export owner Map uses, so copied collections never alias the boot snapshot.
+func ForceStartupBound(dst, boot *Config) error {
+	if dst == nil || boot == nil {
+		return fmt.Errorf("config is required")
+	}
+	for _, f := range Schema() {
+		if f.HotReload {
+			continue
+		}
+		if err := dst.setField(f, exportValue(f, boot.fieldValue(f.Key))); err != nil {
+			return fmt.Errorf("%s: %w", f.Key, err)
+		}
+	}
+	return nil
+}
+
 // DiffKeys returns Schema keys whose exported values differ between a and b.
 func DiffKeys(a, b *Config) []string {
 	if a == nil || b == nil {

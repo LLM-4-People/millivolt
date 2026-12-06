@@ -302,13 +302,15 @@ func etagMatches(header, etag string) bool {
 //
 // The document carries no inline script: the pre-paint theme guard is
 // js/theme_boot.js and every shell control is bound by js/bind_static.js, so
-// script-src is 'self'. The two inline style attributes (theme preview bar
-// heights) still need the attribute allowance on style-src. img-src names the
-// favicon service and the host it redirects to (www.google.com serves
-// /s2/favicons, which answers from *.gstatic.com), plus data: for the inline
-// SVG fallbacks. Everything else is denied by default: no plugins, no framing,
-// no base or form retargeting, and no referrer for the explorer's location
-// hash.
+// script-src is 'self'. Inline style attributes still need the attribute
+// allowance on style-src: the static theme preview bars carry height
+// attributes, and core-rendered regions set inline styles from core-owned
+// values (chart and entity palette colors, quota meter fill widths), never
+// from guest strings. img-src names the favicon service and the host it
+// redirects to (www.google.com serves /s2/favicons, which answers from
+// *.gstatic.com), plus data: for the inline SVG fallbacks. Everything else
+// is denied by default: no plugins, no framing, no base or form retargeting,
+// and no referrer for the explorer's location hash.
 const dashboardCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' https://www.google.com https://*.gstatic.com data:; connect-src 'self'; font-src 'self'; " +
 	"worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; object-src 'none'; " +
@@ -344,7 +346,9 @@ func Handler(agg *AggAPI) http.Handler {
 		// Marshal's default HTML escaping is mandatory: records can contain
 		// </script>, HTML comments, and other untrusted provider/client text.
 		// An inert application/json script is parsed by the existing JS boot.
-		payload, err := json.Marshal(agg.bootstrap(r.Context(), agg.buf.SnapshotSince(0)))
+		// The seed passes no plugin revision echo: the first paint always
+		// carries the full plugin document (F16).
+		payload, err := json.Marshal(agg.bootstrap(r.Context(), agg.buf.SnapshotSince(0), ""))
 		if err != nil {
 			logging.Printf("", "dashboard: encode bootstrap: %v", err)
 			http.Error(w, "dashboard state unavailable", http.StatusInternalServerError)

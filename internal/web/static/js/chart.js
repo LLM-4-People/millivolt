@@ -985,6 +985,29 @@ function resizeChart() {
   if (_up.width !== w || _up.height !== h) _up.setSize({ width: w, height: h });
 }
 
+// watchChart gives the plot the same self-correcting sizing the explorer
+// gallery has: one ResizeObserver on the plot box. A view activation or
+// layout change that makes the box measurable (or changes its size) mounts
+// the first viable plot or resizes the existing one, instead of waiting for
+// the next chart cadence. The mechanism is "a measured canvas became
+// visible", so views.js stays chart-agnostic. rAF-gated with its own flag,
+// mirroring the window resize path: an existing plot needs only new pixel
+// dimensions; the first viable layout takes the full render.
+let _chartRO = null, _chartRaf = 0;
+function watchChart() {
+  const box = $('chart-traffic');
+  if (!box || _chartRO) return;
+  _chartRO = new ResizeObserver(() => {
+    if (_chartRaf) return;
+    _chartRaf = requestAnimationFrame(() => {
+      _chartRaf = 0;
+      if (!lastData) return;
+      if (_up) resizeChart(); else renderChart();
+    });
+  });
+  _chartRO.observe(box);
+}
+
 // resetChart tears down the mounted plot so the next render rebuilds its
 // options. Series strokes and axis colors are captured at construction, so a
 // palette switch must not keep the previous theme's canvas.

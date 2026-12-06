@@ -102,6 +102,36 @@ func TestCanonicalFieldFallbacksMatchOwners(t *testing.T) {
 	}
 }
 
+// TestPluginsSettingsFixtureLabelsMatchSchema pins the ui_harness settings
+// fixture's plugins field rows to config.Schema(), the one label and kind
+// owner, so a schema rename the fixture does not follow reddens here instead
+// of drifting silently (R2-C28). Key, label and kind are compared in schema
+// order, so an added, removed or reordered field fails too.
+func TestPluginsSettingsFixtureLabelsMatchSchema(t *testing.T) {
+	root := moduleRoot(t)
+	src, err := os.ReadFile(filepath.Join(root, "tests", "ui_harness", "sections", "plugins_settings.js"))
+	if err != nil {
+		t.Fatalf("read plugins_settings.js: %v", err)
+	}
+	rows := regexp.MustCompile(`\{ key: '([^']+)', label: '([^']+)', kind: '([^']+)' \}`).FindAllStringSubmatch(string(src), -1)
+	var want []config.Field
+	for _, field := range config.Schema() {
+		if field.Category == "plugins" {
+			want = append(want, field)
+		}
+	}
+	if len(want) == 0 || len(rows) != len(want) {
+		t.Fatalf("fixture has %d plugins rows, schema has %d", len(rows), len(want))
+	}
+	for i, field := range want {
+		key, label, kind := rows[i][1], rows[i][2], rows[i][3]
+		if key != field.Key || label != field.Label || kind != string(field.Kind) {
+			t.Errorf("fixture row %d = (%s, %s, %s), want schema (%s, %s, %s)",
+				i, key, label, kind, field.Key, field.Label, field.Kind)
+		}
+	}
+}
+
 // jsStringList extracts a single-line string-array literal (decl + ['a',
 // 'b', …]) from src, failing the test when the declaration is missing or
 // empty. Only the canonical-field lists use this shape; a multi-line array

@@ -352,10 +352,12 @@
      specificity, later wins) always beats the neutral base skin. Weight goes
      with impact: delete-matching = light red tint, DELETE EVERYTHING and a
      confirmed destructive operator action = solid red fill. */
-  .btn-danger { background: color-mix(in srgb, var(--err) 16%, transparent); border-color: var(--err); color: var(--err); }
-  /* Both danger hovers cap the tint at 20%: the error ink must stay above the
-     4.5 contrast floor on the panel in every palette and surface. */
-  .btn-danger:hover { background: color-mix(in srgb, var(--err) 20%, transparent); color: var(--err); }
+  .btn-danger { background: color-mix(in srgb, var(--err) var(--pill-tint), transparent); border-color: var(--err); color: var(--err); }
+  /* Both danger rungs ride the shared tint ladder (--pill-tint idle,
+     --pill-tint-strong hover): the error ink must stay above the 4.5 contrast
+     floor on every surface the button sits on - panel and the panel2 module
+     cards - in every palette (R2-C8). */
+  .btn-danger:hover { background: color-mix(in srgb, var(--err) var(--pill-tint-strong), transparent); color: var(--err); }
   .btn-danger-solid { background: var(--err); border-color: var(--err); color: var(--bg); font-weight: 600; }
   .btn-danger-solid:hover { background: var(--danger-hover); border-color: var(--danger-hover); color: var(--bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) var(--halo), transparent); }
   /* Accent-filled primary action (settings Apply, a console commit) -
@@ -430,6 +432,131 @@
      width lands on the RIGHT of the two-column layouts (gallery next to the
      fixed rail, request table next to the traffic chart). */
   main { padding: 20px 28px; width: 100%; }
+
+  /* Operator view switcher: a thin instrument strip above the panels. Tabs are
+     flat ledger labels - muted ink, the active one carries the accent baseline
+     and full ink. The strip is persistent chrome; the panels below it swap. */
+  .view-tabs {
+    display: flex; align-items: stretch; gap: 2px;
+    margin: 0 0 16px; border-bottom: 1px solid var(--border2);
+  }
+  .view-tab {
+    appearance: none; background: none; border: 0; border-bottom: 2px solid transparent;
+    margin-bottom: -1px; padding: 6px 14px; min-height: 30px;
+    color: var(--muted); font: 600 12px var(--mono); letter-spacing: .02em;
+    cursor: pointer; border-radius: 6px 6px 0 0;
+  }
+  .view-tab:hover { color: var(--text); background: color-mix(in srgb, var(--text) 4%, transparent); }
+  .view-tab.active { color: var(--text); border-bottom-color: var(--accent); }
+  .view-tab:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
+  .view-panel { min-width: 0; }
+  .view-panel:focus-visible { outline: var(--focus-outline); outline-offset: -1px; }
+  @media (max-width: 800px) {
+    .view-tabs { margin-bottom: 12px; }
+    .view-tab { min-height: var(--tap); flex: 1; }
+  }
+  @media (hover: none), (pointer: coarse) {
+    .view-tab { min-height: var(--tap); }
+  }
+
+  /* Plugins view: dense instrument panels for the boot-loaded module set and
+     the guest descriptors. These rows are read-only; management controls reuse
+     .btn. Every guest string is escaped and bounded (vt), and quota meters use
+     the shared rail language - no new palette. */
+  .plugin-card { margin-bottom: 16px; }
+  .plugin-note { margin: 0 0 10px; color: var(--muted); font: 11px/1.5 var(--sans); }
+  /* The receipt is raw live-region text and can carry guest-controlled inbox
+     file names and server diagnostics: it wraps anywhere instead of growing
+     the pane's scroll width. The vt-routed labels (module file, tool
+     description) keep their ellipsis-plus-title contract and must not inherit
+     a wrap rule that would break it. */
+  .plugin-status { min-height: 16px; margin: 0 0 10px; font: 11px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .plugin-status[data-tone="ok"] { color: var(--ok); }
+  .plugin-status[data-tone="warn"] { color: var(--warn); }
+  .plugin-status[data-tone="err"] { color: var(--err); }
+  .plug-empty { color: var(--muted); font: 11px var(--mono); margin: 6px 0; }
+  .plug-module { border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); padding: 10px 12px; margin-bottom: 8px; }
+  /* Module/descriptor headers are h3 and panel headers h4 (M14): reset the UA
+     heading margins so the card rhythm stays exactly the div layout's. */
+  .plug-module-hd { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0; }
+  .plug-id { font: 650 12px var(--mono); color: var(--text); overflow-wrap: anywhere; }
+  .plug-ver { font: 10.5px var(--mono); color: var(--accent); overflow-wrap: anywhere; }
+  /* Staged install rows reuse the module card; the marker chip carries the
+     restart state on the shared pill tint ladder (the strong rung: it flags
+     an operator-visible pending change). Staged rows render no actions. */
+  .plug-staged-marker { font: 600 10px var(--mono); padding: 1px 7px; border-radius: 4px; background: color-mix(in srgb, var(--warn) var(--pill-tint-strong), transparent); color: var(--warn); }
+  .plug-module-meta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; color: var(--muted); font: 10.5px var(--mono); }
+  .plug-file { max-width: 100%; }
+  .plug-caps { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+  .plug-cap { display: inline-block; padding: 1px 7px; border: 1px solid var(--border2); border-radius: 6px; background: var(--panel); color: var(--muted); font: 10px var(--mono); overflow-wrap: anywhere; }
+  .plug-none { color: var(--muted); font: 10px var(--mono); }
+  .plug-counts { display: flex; gap: 14px; margin-top: 7px; font: 10.5px var(--mono); color: var(--muted); }
+  .plug-bad { color: var(--err); }
+  .plug-warn { color: var(--warn); }
+  .plug-metrics { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font: 10.5px var(--mono); color: var(--muted); }
+  .plug-metric { overflow-wrap: anywhere; }
+  .plug-metric b { color: var(--text); font-weight: 600; }
+  .plug-delivery { display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); font: 10.5px var(--mono); color: var(--muted); }
+  .plug-delivery-label, .plug-recoveries-label { color: var(--text); font-weight: 600; }
+  .plug-recoveries { margin-top: 8px; font: 10.5px var(--mono); color: var(--muted); }
+  .plug-recoveries ul { margin: 4px 0 0; padding-left: 16px; }
+  .plug-recoveries li { overflow-wrap: anywhere; }
+  .plug-descriptor { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+  .plug-descriptor-hd { font: 650 11px var(--mono); color: var(--accent); margin: 0 0 6px; overflow-wrap: anywhere; }
+  .plug-tools-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+  .plug-tool { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font: 10.5px var(--mono); }
+  .plug-tool-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+  .plug-tool-desc { color: var(--muted); min-width: 0; }
+  .plug-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+  .plug-panel { border: 1px solid var(--border); border-radius: 7px; background: var(--panel2); padding: 8px 10px; min-width: 0; }
+  .plug-panel-hd { font: 600 10.5px var(--mono); color: var(--text); margin: 0 0 6px; overflow-wrap: anywhere; }
+  .plug-kv { margin: 0; display: flex; flex-direction: column; gap: 3px; }
+  .plug-kv-row { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 8px; font: 10.5px var(--mono); }
+  .plug-kv-row dt { color: var(--muted); overflow-wrap: anywhere; }
+  .plug-kv-row dd { margin: 0; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+  .plug-quota { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+  .plug-quota-label { font: 600 10px var(--mono); color: var(--muted); letter-spacing: .04em; }
+  .plug-quota-none, .plug-meter-none { color: var(--muted); font: 10.5px var(--mono); }
+  .plug-meter { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 8px; font: 10.5px var(--mono); }
+  .plug-meter-label { color: var(--muted); }
+  .plug-meter-rail { position: relative; height: 6px; border-radius: 3px; border: 1px solid var(--border); background: var(--tick-strip); overflow: hidden; }
+  .plug-meter-rail i { position: absolute; top: 0; bottom: 0; left: 0; background: color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 2px; }
+  .plug-meter-val { color: var(--text); white-space: nowrap; }
+  @media (max-width: 800px) {
+    .plug-panels { grid-template-columns: minmax(0, 1fr); }
+    .plug-kv-row { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  }
+
+  /* Plugin management controls: global trust actions, per-module actions and the
+     install/update form. Buttons reuse .btn; the form fields keep their draft
+     values across every tick because the form is static, never rebuilt. */
+  .plug-global { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+  .plug-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .plug-install { display: flex; flex-direction: column; gap: 10px; }
+  .plug-install-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .plug-install-label { color: var(--muted); font: 10.5px var(--mono); flex-basis: 100%; }
+  .plug-file-input, .plug-source-input {
+    min-height: 30px; padding: 4px 8px; border: 1px solid var(--border2); border-radius: 7px;
+    background: var(--panel2); color: var(--text); font: 11px var(--mono);
+  }
+  .plug-source-input, .plug-file-input { flex: 1; min-width: 180px; }
+  .plug-file-input:focus-visible, .plug-source-input:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
+  .plug-update-allow { margin-top: 2px; }
+  .plug-allow-label { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font: 10.5px var(--mono); cursor: pointer; }
+  /* The allowance checkbox is the card's one security control: its keyboard
+     ring uses the same --focus-outline token as the plugin fields (F12). */
+  .plug-allow-label input:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
+  .plug-candidate { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 7px; background: var(--panel2); padding: 7px 10px; margin-top: 6px; }
+  @media (max-width: 800px) {
+    .plug-file-input, .plug-source-input { min-height: var(--tap); flex-basis: 100%; }
+    .plug-actions .btn, .plug-global .btn, .plug-install .btn, .plug-candidate .btn { min-height: var(--tap); }
+    .plug-allow-label { min-height: var(--tap); }
+  }
+  @media (hover: none), (pointer: coarse) {
+    .plug-file-input, .plug-source-input { min-height: var(--tap); }
+    .plug-actions .btn, .plug-global .btn, .plug-install .btn, .plug-candidate .btn { min-height: var(--tap); }
+    .plug-allow-label { min-height: var(--tap); }
+  }
 
   .hold-edit { color: inherit; font: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
   .hold-edit:disabled { cursor: default; opacity: .7; }
@@ -546,6 +673,13 @@
        by exactly the header height. */
     body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
     main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+    /* The view strip is fixed chrome; the active panel takes the remaining
+       height. The traffic panel becomes the flex column main used to be, so the
+       KPI band, explorer and pair keep their locked sizing below; the plugins
+       panel scrolls inside its own region instead of stretching the page. */
+    .view-tabs { flex-shrink: 0; }
+    #view-traffic { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+    #view-plugins { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
     /* The status-line footer is a slim fixed-height rail in the locked column -
        it never shrinks and never grows, so it barely touches the log's space. */
     footer { flex-shrink: 0; }

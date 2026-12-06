@@ -91,7 +91,9 @@ func render(defaults map[string]string, flags []Flag) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			b.WriteString(help + "\n\n")
+			// Category help reads through the same paragraph owner as field
+			// and flag help, so a long category introduction stays scannable.
+			b.WriteString(helpParagraphs(help) + "\n\n")
 		}
 		for _, field := range fields {
 			block, err := settingBlock(field, defaults)

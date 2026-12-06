@@ -7,6 +7,7 @@ remain in `cmd/` and `scripts/`. Run commands below from the repository root.
 
 ```sh
 scripts/check.sh core
+scripts/check.sh demos
 scripts/check.sh go test -mod=readonly ./internal/config -count=1
 scripts/check.sh go test -mod=readonly -race ./... -count=1
 scripts/check.sh go vet ./...
@@ -18,7 +19,10 @@ npm test
 `scripts/check.sh` owns the local/CI check sequence. `go test ./...` without this
 entry point does **not** discover the relocated package tests; it can succeed
 with no tests run. Likewise, use the overlay-aware command for vet and module
-tidying so test code and test-only dependencies are included.
+tidying so test code and test-only dependencies are included. For test commands,
+a caller-supplied `-run` must still select a top-level test after `-skip`; the
+runner proves that with native `go test -list` before execution. Explicit
+benchmark-only probes may use `-run='^$'` with `-bench`.
 
 ## Go source layout
 
@@ -53,6 +57,17 @@ No global `go env -w` setting or persistent machine-specific manifest is needed.
 The runner owns `-overlay`, the working directory and the module file, and
 disables an inherited Go workspace. Use `gofmt` on the physical files under
 `tests/_go`, not the nonexistent virtual paths.
+
+Nested Go modules under `sdk/` and `demo-plugins/` are the one exception to
+the centralized layout: they compile their own native `*_test.go` files, and
+the layout guard accepts a test suffix only when a `go.mod` declares the
+module at or below the ecosystem tree root. The root overlay rule is
+unchanged everywhere else. `scripts/check.sh demos` is their gate: the SDK
+generation byte-check, format/build/vet/tests for every nested module
+(including the wasip1/wasm cross-vet of the guest adapters), the core ABI
+mirror parity test, and the producer reproducibility proof that builds each
+demo package twice under one key and compares digests. The CI unit job runs
+it after the core suite.
 
 These behaviors are verified against the Go version in the root module. See
 the official [Go command documentation](https://pkg.go.dev/cmd/go) for overlay
@@ -100,6 +115,7 @@ python3 -B -O -m tests.python.repository
 python3 -B -O -m tests.python.backup_db
 python3 -B -O -m tests.python.release
 python3 -B -O -m tests.python.browser
+python3 -B -O -m tests.browser_docs_site
 scripts/check.sh browser --target http://127.0.0.1:8081
 python3 -B -O -m tests.explorer_check --target http://127.0.0.1:8081 --docs-history /tmp/millivolt-docs-images
 scripts/check.sh container --image sha256:YOUR_LOCAL_IMAGE_ID
@@ -107,7 +123,12 @@ scripts/check.sh container --image sha256:YOUR_LOCAL_IMAGE_ID
 
 Browser commands require installed Playwright/Chromium and a verified private
 instance owned by `scripts/dev.sh`; they never start or restart it. Port 8080
-is rejected. Documentation-history capture additionally requires a validated
-sanitized copy and public example configuration before opening dashboard data.
-It cannot submit inference or operator mutations. Container checks own only
+is rejected. The docs-site width module is the one exception: it builds and
+serves the static site itself on an ephemeral loopback port and needs no dev
+instance. Documentation-history capture additionally requires a validated
+sanitized copy and `scripts/gallery/capture.yaml`, plus the demo plugin
+preparation and staging in
+[Documentation screenshots](../CONTRIBUTING.md#documentation-screenshots), before
+opening dashboard data. The public example alone is not sufficient. The capture
+itself cannot submit inference or operator mutations. Container checks own only
 their disposable local image/container/volume fixtures.

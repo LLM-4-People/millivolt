@@ -86,7 +86,33 @@ func Categories() []Category {
 		{ID: "models", Label: "Models", Help: "Model grouping rules - an ordered rewrite pipeline merging spelling variants of the same model in every grouped surface. Records keep their exact spelling; hot-reloads."},
 		{ID: "providers", Label: "Providers", Help: "Optional per-provider JSON field-name maps: usage/cost response keys, the models metadata endpoint merged into /v1/models, ensured tool names injected into relayed chat bodies, and optional upstream wire headers. Empty = auto-detect."},
 		{ID: "overrides", Label: "Request overrides", Help: "Scoped rewrites of the upstream request: set, replace or remove HTTP headers and set output-token ceilings per client, provider and/or model. Rules match exactly, all matching rules apply in list order, and the later rule wins. Default: an empty list, the feature fully off."},
+		{ID: "plugins", Label: "Plugins", Help: "Declarative YAML rule packs merged into the config at boot and on reload, plus boot-loaded sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) running in the embedded runtime under the ABI capability gates. Packs contribute allowlisted data keys only, never executable code, but those keys include traffic-affecting settings: request overrides, provider field maps and headers, provider aliases, model rules and sub-conversation tracking. Review pack contents like any other config change. Modules are untrusted guest code, verified against trust, pins and the version floor before loading. " + pluginsBootBoundHelp() + " A pack-contributed key cannot be written back through Settings: a save keeps the persisted file's own entries for that key, so a later pack merge cannot duplicate them."},
 	}
+}
+
+// pluginsBootBoundHelp derives the plugins category's reload sentence from
+// Schema(), the one HotReload classification owner: the summary can never
+// name a hand-picked subset of the boot-bound keys while the per-field rows
+// and restart badges classify all of them (M1). While every plugins key is
+// boot-bound the sentence says so; a hot key added later falls back to
+// naming exactly the boot-bound set.
+func pluginsBootBoundHelp() string {
+	var keys []string
+	hot := false
+	for _, f := range Schema() {
+		if f.Category != "plugins" {
+			continue
+		}
+		if f.HotReload {
+			hot = true
+		} else {
+			keys = append(keys, f.Key)
+		}
+	}
+	if !hot {
+		return "Every plugin key is boot-bound; restart to change them."
+	}
+	return "The boot-bound plugin keys are " + strings.Join(keys, ", ") + "; restart to change them."
 }
 
 // schemaRegistry builds the schema once per process and shares it across all
@@ -115,6 +141,9 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 		{Key: "idle_timeout", Category: "server", Label: "Idle timeout",
 			Help: "Keep-alive idle connections. No write timeout (it would kill SSE). Restart required.",
 			Kind: KindDuration, HotReload: false, Min: num(0), ZeroMeans: "no timeout"},
+		{Key: "request_header_max_bytes", Category: "server", Label: "Request header max bytes",
+			Help: "Inbound request header block (request line plus all header fields) the HTTP server accepts. Past it the request fails with 431 Request Header Fields Too Large before any handler or upstream send. This bounds headers only, distinct from max_request_bytes which bounds the request body. Restart required.",
+			Kind: KindBytes, HotReload: false, Min: num(RequestHeaderMaxBytesMin), Max: num(RequestHeaderMaxBytesMax)},
 		{Key: "request_body_idle_timeout", Category: "server", Label: "Request body idle timeout",
 			Help: "How long one inbound body read may wait for progress. Re-armed before every read and cleared at EOF or Close. Must not exceed request_body_read_timeout. Applies to requests started after reload.",
 			Kind: KindDuration, HotReload: true},
@@ -385,7 +414,7 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 			Help: "Partial-batch flush cadence. Must be > 0 (a zero ticker panics). Readiness convicts a wedged writer after one interval plus a progress window of four intervals clamped to 30s..2m. Restart required.",
 			Kind: KindDuration, HotReload: false},
 		{Key: "storage_query_timeout", Category: "storage", Label: "Query timeout",
-			Help: "Bounds dashboard SELECT queries. Must be > 0. Open and AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.",
+			Help: "Bounds dashboard SELECT and allowlisted read-only PRAGMA queries. Must be > 0. Open and AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.",
 			Kind: KindDuration, HotReload: false},
 		{Key: "storage_query_max_bytes", Category: "storage", Label: "Query result bytes",
 			Help: "Maximum JSON bytes returned by /metrics/query; also bounds SQLite string/blob values. Oversized results fail with HTTP 413, never truncate. Does not cap all SQLite working memory. Restart required.",
@@ -422,8 +451,8 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 
 		// ---- operator ----
 		{Key: "operator_trusted_proxies", Category: "operator", Label: "Trusted proxies",
-			Help: "IPs or CIDRs of the ingress hops whose appended X-Forwarded-For the operator gate's brute-force throttle may trust. Default empty: the header is never read and the throttle keys on the socket peer, so a directly exposed instance needs no configuration. List every hop between the client and this listener that correctly appends the client address (the shipped same-host NGINX example: 127.0.0.1/32 and ::1/128). With a trusted peer the gate merges every X-Forwarded-For line, walks right to left skipping trusted addresses, and keys on the first untrusted one; an unparseable element stops the walk and an all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that passes a client-supplied header through without appending is spoofable, and trusting every address (0.0.0.0/0 or ::/0) reopens that spoofing. Hot-reloads; no restart required.",
-			Kind: KindStrings, HotReload: true},
+			Help: fmt.Sprintf("IPs or CIDRs of the ingress hops whose appended X-Forwarded-For the operator gate's brute-force throttle may trust. Default empty: the header is never read and the throttle keys on the socket peer, so a directly exposed instance needs no configuration. List every hop between the client and this listener that correctly appends the client address (the shipped same-host NGINX example: 127.0.0.1/32 and ::1/128). With a trusted peer the gate merges every X-Forwarded-For line, walks right to left skipping trusted addresses, and keys on the first untrusted one; an unparseable element stops the walk and an all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that passes a client-supplied header through without appending is spoofable, and trusting every address (0.0.0.0/0 or ::/0) reopens that spoofing. At most %d entries. Hot-reloads; no restart required.", OperatorTrustedProxiesMax),
+			Kind: KindStrings, HotReload: true, Max: num(OperatorTrustedProxiesMax)},
 
 		// ---- dashboard ----
 		{Key: "dash_log_rows", Category: "dashboard", Label: "Request log rows",
@@ -457,6 +486,34 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 		{Key: "request_overrides", Category: "overrides", Label: "Request override rules",
 			Help: "Capped at 64 rules. Ordered rules that rewrite the upstream request before relay. A rule matches when every non-empty scope field equals the request's value exactly: client as the classified client, provider as the canonical label after provider_aliases, model as the recorded model id; an empty scope field matches anything. All matching rules apply in list order, and for the same header or body field the later rule wins. headers sets or replaces upstream headers (names are canonicalized, values must be non-empty single-line), remove_headers deletes them, and body sets max_tokens / max_completion_tokens (1..1000000) on a Chat Completions or Anthropic client body. Credential and protocol headers are rejected in an override at load (provider headers may use them; they apply after the credential). Credential class is judged by role, not by a list of vendor spellings: any name carrying authorization/auth, api-key, secret, password, credential, bearer, jwt, signature, cookie, key or token is refused, so x-auth-key, x-amz-credential, x-functions-key and x-subscription-key are covered. Identifier and accounting shapes stay admitted: key-id, cache-key, idempotency-key, and the token counters (x-prompt-tokens, x-token-count) plus the x-ratelimit-* and anthropic-ratelimit-* families. Protocol and framing names (host, content-type, content-length, transfer-encoding and the rest) and the whole x-proxy- control prefix are refused as well. The override applies after provider headers and the client's X-Proxy-Headers map and wins over both, with two enforced exceptions: the target's resolved auth header and Authorization are never set or removed by an override, and Accept-Encoding and Range are stripped after the override merge because the transport owns them. It covers inference sends only, never model discovery or token refresh. Body rewrites apply to Chat Completions or Anthropic client bodies before translation, whatever the target (a Responses client body is not rewritten), and re-stamp the recorded request cap; the Cursor bridge reads no body fields, so body is skipped for cursor targets while header rules still apply. An empty list leaves every request untouched. Hot-reloads.",
 			Kind: KindRequestOverrides, HotReload: true},
+		// ---- plugins ----
+		{Key: "plugins_enabled", Category: "plugins", Label: "Enable plugins",
+			Help: "Boot the plugin platform from plugin_dir: YAML rule packs merged into the config, and sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) loaded into the embedded runtime. Each pack may contribute only " + strings.Join(rulePackKeys, ", ") + "; any other key, oversized file, or invalid merged config fails closed. Rules append in filename order and all existing caps still apply. Modules are verified against trust, pins and the version floor before instantiation and run under the ABI capability gates. Pack contents are re-merged on reload; the switch itself is boot-bound. While false, boot opens no plugin document (the trust, credentials and lock files and the rule packs are not read), no scoped plugin credential is admitted on /mcp, and every plugin management mutation answers one disabled refusal while the status route still reports the off state. Config path validity still runs at load, so a mistyped path stays silent until the status shows it. Restart required.",
+			Kind: KindBool, HotReload: false},
+		{Key: "plugin_dir", Category: "plugins", Label: "Plugin directory",
+			Help: "Shared directory of direct .yaml/.yml rule packs (read in sorted filename order) and boot-loaded plugin modules (.wasm manifest pairs and .mvplugin archives). Empty disables both even when plugins_enabled is true. Files are size-capped and must be regular files; symlinks and unknown pack keys are refused. Changing the directory is boot-bound; the packs inside it are re-read on reload, while module changes need a restart. An enabled boot takes a process-lifetime exclusive single-writer claim before sweep or adoption, and a second process claiming the same directory fails boot. The kernel claim requires a local filesystem; on platforms without it, single-writer operation remains an operator convention. A relative path is resolved against the working directory and the absolute result must stay under 4096 bytes with no component over 255 bytes. Restart required.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_credentials_file", Category: "plugins", Label: "Scoped plugin credentials",
+			Help: "Optional JSON file of SHA-256 token digests and capability scopes for plugin clients. Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty disables scoped credentials; only the full operator token is accepted. The credentials file must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries, so a credentials file resolving inside either can be planted or flipped by a guest to grant attacker-chosen credentials, and is refused at load, naming both keys. Place it beside the operator config (for example /config/credentials.json). Entries are {id, hash, scopes}: a unique whitespace-free id, the token's lowercase-hex SHA-256, and a non-empty scope list from the MCP capability vocabulary, at most 64 entries in 64 KiB. Scoped MCP tokens must be 16 to 512 bytes when presented; the digest-only file cannot validate the raw token at load. Provision them with pluginpkg -credential (raw token via stdin) instead of hashing by hand; rotate by replacing an entry's hash and revoke by removing it, then restart. Restart required.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_trust_file", Category: "plugins", Label: "Trusted plugin signers",
+			Help: "Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned development manifests and rule packs; when set, every plugin manifest and every rule pack must carry a valid signer and signature, and a configured file with zero keys is a misconfiguration that fails boot. The trust file must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries, so a trust file resolving inside either can be planted or flipped by a guest to admit attacker-signed plugins, and is refused at load, naming both keys. Place it beside the operator config (for example /config/trust.json). Restart required.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_lock_file", Category: "plugins", Label: "Plugin digest pins",
+			Help: "Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A pinned module with a changed digest fails boot until the operator refreshes the pins. The lock must live outside plugin_dir and plugin_inbox_dir: those directories hold attacker-writable plugin entries while the lock commit follows deployment symlinks, so a lock resolving inside either is a plantable symlink-overwrite channel and is refused at load, naming both keys. Place it beside plugin_trust_file (for example /config/plugins.lock.json); a lock in any other attacker-writable directory outside product knowledge stays operator responsibility. Different plugin_dir values must not share this lock file: the cross-process single-writer claim fences plugin_dir, not a shared lock document, so one lock file for two directories leaves their read-modify-write commits unfenced. Restart required for pin changes to load.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_inbox_dir", Category: "plugins", Label: "Plugin inbox directory",
+			Help: "Optional directory of .mvplugin files scanned on demand by the operator install route. Empty disables inbox scanning. Files are size-capped and must be regular files; symlinks are refused. Requires plugin_dir and plugin_lock_file: the inbox install route stores verified modules in plugin_dir under the lock's digest pins, so an inbox without both is refused at load, naming the keys. A relative path is resolved against the working directory and the absolute result must stay under 4096 bytes with no component over 255 bytes. Restart required.",
+			Kind: KindString, HotReload: false, Max: num(RulePackMaxPathLen)},
+		{Key: "plugin_downloads_enabled", Category: "plugins", Label: "Allow plugin downloads",
+			Help: "Permit the operator install and update routes to fetch signed plugins from allowlisted GitHub release URLs. Remote plugin sources are refused while false. Requires " + pluginDownloadDependencyText(pluginDownloadDependencyKeys()) + ": remote installs and updates fetch signed plugins into plugin_dir under the lock's digest pins. Missing dependencies are refused at load by name. Restart required.",
+			Kind: KindBool, HotReload: false},
+		{Key: "plugin_http_allow_hosts", Category: "plugins", Label: "Plugin HTTP fetch hosts",
+			Help: fmt.Sprintf("Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest chooses the destination within the allowlist and reads the response body, so list only hosts a plugin should reach; the allowlist is not a credential guarantee. At most %d entries, each at most %d bytes: an exact lowercase host or host:port (bracketed IPv6 literal, numeric port 1-65535), with no scheme, userinfo, path, query, fragment, whitespace or wildcard. Restart required.", PluginHTTPAllowHostsMax, PluginHTTPAllowHostMaxLen),
+			Kind: KindStrings, HotReload: false, Max: num(PluginHTTPAllowHostsMax)},
+		{Key: "plugin_boot_recovery", Category: "plugins", Label: "Plugin boot recovery",
+			Help: "Heal an invalid active plugin archive at boot from its fully verified previous archive: the previous package must pass signature, pin-state and version-floor checks before it replaces the active file, and the recovery is logged and surfaced in the plugin status. False fails boot closed so the invalid archive can be inspected. Restart required.",
+			Kind: KindBool, HotReload: false},
 	})
 })
 
@@ -556,8 +613,13 @@ func (f Field) TypeLine(def any) string {
 			b.WriteString(" \u00b7 default: the shipped pipeline (lower \u00b7 strip vendor/ namespaces \u00b7 strip :tag \u00b7 strip serving decorations \u00b7 unify . and - between digits); restorable in Settings with \u21ba default pipeline")
 		}
 	case def != nil && f.Kind != KindProviders && f.Kind != KindAliases && f.Kind != KindStrings:
-		b.WriteString(" · default ")
-		b.WriteString(typeLineDefault(f, def))
+		// An empty default (an empty string) renders nothing, so omit the whole
+		// suffix rather than leave " · default " dangling with trailing
+		// whitespace at the end of the annotation (L12).
+		if d := typeLineDefault(f, def); d != "" {
+			b.WriteString(" · default ")
+			b.WriteString(d)
+		}
 	}
 	return b.String()
 }

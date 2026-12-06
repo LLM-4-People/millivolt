@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from .workflows_docs import (
+    DOCS_VALIDATION_COMMANDS,
     WORKFLOW_DOCS_ERROR,
     WORKFLOW_FAMILY_GLOB,
     WORKFLOW_FAMILY_YAML_GLOB,
@@ -21,6 +22,7 @@ from .workflows_escalation import escalation_proof_behavior_errors
 from .workflows_gate_proof import (
     GATE_FUNCTIONS,
     full_gate_behavior_errors,
+    merged_promotion_behavior_errors,
     suite_outcome_errors,
 )
 from .workflows_jobs import GATE_CHECK_NAMES
@@ -604,17 +606,25 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
         errors.append("check.yml: full-gate proof must define is_docs_path inline")
     if promotion_classifier and full_classifier and promotion_classifier != full_classifier:
         errors.append("check.yml: both inline is_docs_path declarations must be byte-identical")
+    full_history_validator = shell_declaration(full_gate_run, "validate_ungated_history")
+    if not full_history_validator:
+        errors.append("check.yml: full-gate proof must define the shared per-commit history validator")
     if promotion_run.count("is_docs_path() {") != 1 or full_gate_run.count("is_docs_path() {") != 1:
         errors.append("check.yml: each gate step must define exactly one inline is_docs_path")
     merged_step = next((step for step in required_steps
                         if step.get("name") == "Validate merged promotion"), {})
     merged_run = str(merged_step.get("run", ""))
     merged_docs_classifier = shell_declaration(merged_run, "is_docs_path")
+    merged_history_validator = shell_declaration(merged_run, "validate_ungated_history")
     if not merged_docs_classifier:
         errors.append("check.yml: merged promotion validation must define is_docs_path inline")
     elif promotion_classifier and merged_docs_classifier != promotion_classifier:
         errors.append("check.yml: the promotion and merged is_docs_path declarations "
                       "must be byte-identical")
+    if not merged_history_validator:
+        errors.append("check.yml: merged promotion validation must define the shared per-commit history validator")
+    elif full_history_validator and full_history_validator != merged_history_validator:
+        errors.append("check.yml: the open and merged history validators must be byte-identical")
     promotion_release = shell_declaration(promotion_run, "is_release_path")
     merged_release = shell_declaration(merged_run, "is_release_path")
     if not promotion_release:
@@ -631,6 +641,7 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
     errors.extend(docs_classifier_errors(merged_run, docs_patterns))
     errors.extend(release_classifier_errors(promotion_run, release_patterns, release_exemptions))
     errors.extend(release_classifier_errors(merged_run, release_patterns, release_exemptions))
+    errors.extend(merged_promotion_behavior_errors(merged_run))
     reduced = " ".join(pattern for pattern in release_patterns.split() if pattern != "internal/**")
     if not reduced or not release_classifier_errors(promotion_run, reduced, release_exemptions):
         errors.append("workflows self-check: dropping internal/** from the release filter must fail")
@@ -680,7 +691,7 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
             "--paginate --slurp",
             "actions/runs?$1&per_page=100",
             "commits/$1/check-runs?filter=all&per_page=100",
-            "git rev-list --count",
+            "git rev-list --count --first-parent",
             'select(.path == ".github/workflows/check.yml")',
             'select(.event == "push" or .event == "workflow_dispatch")',
             'select(.head_branch == "testing")',
@@ -689,7 +700,8 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
             "sort_by(.created_at, .id)",
             "branch=testing",
             "git merge-base --is-ancestor",
-            "diff --name-only --no-renames",
+            "validate_ungated_history",
+            "commits/$cursor",
             "sleep 10",
             "for attempt in 1 2 3 4 5 6",
             "--argjson suite",
@@ -733,7 +745,7 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
             errors.append("check.yml: a missing exact canonical run must fall through to the closest gated ancestor")
         if 'echo "::error::The canonical testing gate run for $HEAD_SHA succeeded but its check suite is $outcome."' not in full_gate_run:
             errors.append("check.yml: a successful run with an incomplete suite must fail the proof")
-        if 'echo "::error::No canonical testing gate run on testing is a gated ancestor of $HEAD_SHA."' not in full_gate_run:
+        if 'echo "::error::No canonical testing gate run on testing is a gated first-parent ancestor of $HEAD_SHA."' not in full_gate_run:
             errors.append("check.yml: no gated ancestor must fail with its exact message")
         errors.extend(suite_outcome_errors(full_gate_run))
         errors.extend(full_gate_behavior_errors(full_gate_run))
@@ -746,7 +758,8 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
             ('select(.event == "push" or .event == "workflow_dispatch")', "select(true)",
              "testing event filter"),
             ('select(.head_branch == "testing")', "select(true)", "testing branch filter"),
-            ("select(.check_suite.id == $suite)", "select(true)", "check-suite boundary"),
+            ('select(.check_suite.id == $suite)', "select(true)", "check-suite boundary"),
+            ('while [ "$cursor" != "$gated" ]; do', "while false; do", "per-commit history walk"),
             ('if ! is_docs_path "$path"; then', "if false; then", "fallback docs delta"),
         ):
             if old not in full_gate_run:
@@ -787,14 +800,7 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
                           + DOCS_ONLY_VALIDATION_IF)
         if missing_commands(docs_validation_run, ("set -euo pipefail",)):
             errors.append("check.yml: docs-only validation must keep set -euo pipefail as a command line")
-        docs_commands = (
-            "python3 -m pip install --require-hashes -r requirements-docs.txt",
-            "python3 -B -O -m tests.python.site",
-            "python3 -B -O -m tests.python.repository",
-            "python3 -B -O -m tests.python.workflows",
-            "python3 -B -m tests.repository_check",
-            "python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1",
-        )
+        docs_commands = DOCS_VALIDATION_COMMANDS
         missing_docs_commands = missing_commands(docs_validation_run, docs_commands)
         if missing_docs_commands:
             errors.append("check.yml: docs-only validation is missing command lines: "
@@ -804,6 +810,15 @@ def check_gate_proof(checks: dict, errors: list[str]) -> None:
             for line in docs_validation_run.splitlines())
         if not missing_commands(commented, ("python3 -B -O -m tests.python.site",)):
             errors.append("workflows self-check: a commented-out docs command must not satisfy the contract")
+        # Removal mutations: dropping any validation command (including the
+        # generated-byte-gate gen lines) from the docs-only step must redden
+        # the pin, mirroring the docs.yml comment-out proofs (R2-C4).
+        for command in docs_commands:
+            mutated = docs_validation_run.replace(command + "\n", "")
+            if mutated == docs_validation_run:
+                errors.append(f"workflows self-check: cannot remove the docs command: {command}")
+            elif not missing_commands(mutated, docs_commands):
+                errors.append(f"workflows self-check: removing a docs command must fail: {command}")
         if docs_validation.get("env", {}).get("GOTOOLCHAIN") != "local":
             errors.append("check.yml: docs-only validation must set GOTOOLCHAIN: local")
     setup_python = next((step for step in required_steps

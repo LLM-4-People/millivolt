@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -59,6 +60,176 @@ func TestDockerGoVersionMatchesModule(t *testing.T) {
 	if !strings.Contains(string(dockerfile), "COPY --chown=65532:65532 --chmod=0600 proxy.example.yaml /config/proxy.yaml\n") {
 		t.Fatal("image must seed the generated example as private runtime-owned configuration")
 	}
+}
+
+// TestPluginVolumeSmokeContract keeps the native image fixture tied to the
+// required persistence volume, its nonroot write probe, recovery copy and image
+// ownership declaration. Behavioral tests exercise the same owners below.
+func TestPluginVolumeSmokeContract(t *testing.T) {
+	root := filepath.Join("..", "..")
+	source, err := os.ReadFile(filepath.Join(root, "tests", "containercheck", "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"var smokeVolumeSpecs",
+		`{suffix: "plugins", target: "/plugins"}`,
+		"func smokeVolumes(",
+		"func smokeMounts(",
+		"func exercisePluginVolume(",
+		`exercisePluginVolume("/plugins", phase)`,
+		"range smokeVolumeSpecs",
+		"spec.target",
+		"os.ReadFile(path)",
+		"os.Remove(path)",
+		"file.Sync()",
+	} {
+		if !strings.Contains(string(source), want) {
+			t.Errorf("container smoke is missing %q", want)
+		}
+	}
+	dockerfile, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dockerfile), "COPY --from=build --chown=65532:65532 /out/plugins/ /plugins/\n") {
+		t.Error("Dockerfile must keep /plugins owned by the nonroot runtime UID/GID")
+	}
+}
+
+func TestSmokeVolumesAndMounts(t *testing.T) {
+	volumes := smokeVolumes("fixture")
+	wantVolumes := []string{"fixture-data", "fixture-config", "fixture-plugins"}
+	if !reflect.DeepEqual(volumes, wantVolumes) {
+		t.Fatalf("smoke volumes = %v, want %v", volumes, wantVolumes)
+	}
+	mounts, err := smokeMounts(volumes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMounts := []string{
+		"--mount", "type=volume,source=fixture-data,target=/data",
+		"--mount", "type=volume,source=fixture-config,target=/config",
+		"--mount", "type=volume,source=fixture-plugins,target=/plugins",
+	}
+	if !reflect.DeepEqual(mounts, wantMounts) {
+		t.Fatalf("smoke mounts = %v, want %v", mounts, wantMounts)
+	}
+	for _, bad := range [][]string{
+		nil,
+		{"fixture-data", "fixture-config"},
+		{"fixture-data", "fixture-config", ""},
+		{"fixture-data", "fixture-data", "fixture-plugins"},
+	} {
+		if _, err := smokeMounts(bad); err == nil {
+			t.Errorf("accepted incomplete or ambiguous smoke volumes %v", bad)
+		}
+	}
+}
+
+func TestPluginVolumeOwnerValidation(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		uid, gid         int
+		wantUID, wantGID int
+	}{
+		{"runtime owner", 65532, 65532, 65532, 65532},
+		{"root owner", 0, 0, 65532, 65532},
+		{"wrong group", 65532, 0, 65532, 65532},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validatePluginVolumeOwner(test.uid, test.gid, test.wantUID, test.wantGID)
+			if (err != nil) != (test.name != "runtime owner") {
+				t.Fatalf("owner validation = %v", err)
+			}
+		})
+	}
+}
+
+func TestExercisePluginVolume(t *testing.T) {
+	t.Run("create read remove", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := exercisePluginVolume(dir, "seed"); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, pluginVolumeProbeName)
+		if data, err := os.ReadFile(path); err != nil || string(data) != pluginVolumeProbeBody {
+			t.Fatalf("seed probe = %q, %v", data, err)
+		}
+		if err := exercisePluginVolume(dir, "verify"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("verify did not remove the probe: %v", err)
+		}
+		if err := exercisePluginVolume(dir, "verify"); err == nil {
+			t.Fatal("missing probe was accepted")
+		}
+	})
+	t.Run("existing probe is not overwritten", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, pluginVolumeProbeName)
+		if err := os.WriteFile(path, []byte("sentinel"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := exercisePluginVolume(dir, "seed"); err == nil {
+			t.Fatal("seed overwrote an existing probe")
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != "sentinel" {
+			t.Fatalf("existing probe changed: %q, %v", data, err)
+		}
+	})
+	t.Run("corrupt probe is retained", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, pluginVolumeProbeName)
+		if err := os.WriteFile(path, []byte("corrupt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := exercisePluginVolume(dir, "verify"); err == nil {
+			t.Fatal("corrupt probe was accepted")
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("failed verify removed evidence: %v", err)
+		}
+	})
+	t.Run("invalid directory", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "missing")
+		if err := exercisePluginVolume(missing, "seed"); err == nil {
+			t.Fatal("missing plugin volume was accepted")
+		}
+		regular := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(regular, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := exercisePluginVolume(regular, "seed"); err == nil {
+			t.Fatal("regular file was accepted as plugin volume")
+		}
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(t.TempDir(), link); err != nil {
+			t.Fatal(err)
+		}
+		if err := exercisePluginVolume(link, "seed"); err == nil {
+			t.Fatal("symlink was accepted as plugin volume")
+		}
+	})
+	t.Run("unknown phase", func(t *testing.T) {
+		if err := exercisePluginVolume(t.TempDir(), "unknown"); err == nil {
+			t.Fatal("unknown probe phase was accepted")
+		}
+	})
+	t.Run("nonroot write refusal", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses directory mode bits; the image probe runs as UID 65532")
+		}
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(dir, 0o700)
+		if err := exercisePluginVolume(dir, "seed"); err == nil {
+			t.Fatal("nonroot write to a read-only plugin volume succeeded")
+		}
+	})
 }
 
 func TestExampleConfigChecks(t *testing.T) {
@@ -209,8 +380,8 @@ fi
 }
 
 func TestComposeIsolationContract(t *testing.T) {
-	const normal = `{"name":"millivolt","services":{"millivolt":{"image":"released","container_name":"millivolt","read_only":true,"mem_limit":"1073741824","pids_limit":512,"ports":[{"host_ip":"127.0.0.1","published":"8080","target":8080}],"volumes":[{"type":"volume","source":"data","target":"/data"},{"type":"volume","source":"config","target":"/config"}]}},"volumes":{"data":{"name":"millivolt_data"},"config":{"name":"millivolt_config"}}}`
-	const dev = `{"name":"millivolt-dev","services":{"millivolt-dev":{"image":"built","container_name":"millivolt-dev","build":{"context":"/fixture"},"pull_policy":"build","read_only":true,"mem_limit":"1073741824","pids_limit":512,"ports":[{"host_ip":"127.0.0.1","published":"8081","target":8080}],"volumes":[{"type":"volume","source":"data","target":"/data"},{"type":"volume","source":"config","target":"/config"}]}},"volumes":{"data":{"name":"millivolt-dev_data"},"config":{"name":"millivolt-dev_config"}}}`
+	const normal = `{"name":"millivolt","services":{"millivolt":{"image":"released","container_name":"millivolt","read_only":true,"mem_limit":"1073741824","pids_limit":512,"ports":[{"host_ip":"127.0.0.1","published":"8080","target":8080}],"volumes":[{"type":"volume","source":"data","target":"/data"},{"type":"volume","source":"config","target":"/config"},{"type":"volume","source":"plugins","target":"/plugins"}]}},"volumes":{"data":{"name":"millivolt_data"},"config":{"name":"millivolt_config"},"plugins":{"name":"millivolt_plugins"}}}`
+	const dev = `{"name":"millivolt-dev","services":{"millivolt-dev":{"image":"built","container_name":"millivolt-dev","build":{"context":"/fixture"},"pull_policy":"build","read_only":true,"mem_limit":"1073741824","pids_limit":512,"ports":[{"host_ip":"127.0.0.1","published":"8081","target":8080}],"volumes":[{"type":"volume","source":"data","target":"/data"},{"type":"volume","source":"config","target":"/config"},{"type":"volume","source":"plugins","target":"/plugins"}]}},"volumes":{"data":{"name":"millivolt-dev_data"},"config":{"name":"millivolt-dev_config"},"plugins":{"name":"millivolt-dev_plugins"}}}`
 	if err := validateCompose([]byte(normal), []byte(dev)); err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +408,13 @@ func TestComposeIsolationContract(t *testing.T) {
 		strings.Replace(normal, `"mem_limit":"1073741824"`, `"mem_limit":"536870912"`, 1),
 		strings.Replace(normal, `"pids_limit":512`, `"pids_limit":1024`, 1),
 		strings.Replace(normal, `"container_name":"millivolt"`, `"container_name":"global"`, 1),
+		// The plugin volume is part of the persistence contract: upload
+		// staging and installed archives live beside plugin_dir, so a
+		// deployment without the writable /plugins volume is refused (M6).
+		strings.Replace(normal, `,{"type":"volume","source":"plugins","target":"/plugins"}`, "", 1),
+		strings.Replace(normal, `"plugins":{"name":"millivolt_plugins"}`, `"plugins":{"name":"millivolt_plugins","external":true}`, 1),
+		strings.Replace(normal, `"target":"/plugins"`, `"target":"/config"`, 1),
+		strings.Replace(normal, `"target":"/plugins"`, `"target":"/tmp"`, 1),
 		`{"services":{}}`, `null`, `invalid`,
 	} {
 		if err := validateCompose([]byte(bad), []byte(dev)); err == nil {
@@ -254,6 +432,7 @@ func TestComposeIsolationContract(t *testing.T) {
 		strings.Replace(dev, `"name":"millivolt-dev"`, `"name":"millivolt"`, 1),
 		strings.Replace(dev, `millivolt-dev_data`, `millivolt_data`, 1),
 		strings.Replace(dev, `"ports":[`, `"ports":[{"host_ip":"127.0.0.1","published":"8080","target":8080},`, 1),
+		strings.Replace(dev, `,{"type":"volume","source":"plugins","target":"/plugins"}`, "", 1),
 	} {
 		if err := validateCompose([]byte(normal), []byte(bad)); err == nil {
 			t.Errorf("accepted unsafe development Compose model %s", bad)

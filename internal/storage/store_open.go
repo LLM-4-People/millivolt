@@ -53,7 +53,7 @@ const sqliteBusyTimeout = 5 * time.Second
 // maintenance budget (both 10 minutes): both bound one full-history storage
 // operation, and an export is a delivery path, not a rebuild, so it is not
 // given a longer ceiling than maintenance. The interactive query timeout is a
-// separate bound for dashboard SELECTs.
+// separate bound for dashboard SELECT and read-only PRAGMA queries.
 const exportTimeout = 10 * time.Minute
 
 // maintenanceTimeout bounds long, non-interactive storage materialization and
@@ -75,12 +75,14 @@ type Options struct {
 	BatchCap int
 	// FlushInterval is how often the writer flushes a partial batch.
 	FlushInterval time.Duration
-	// QueryTimeout bounds ad-hoc dashboard SELECT queries so a slow query
-	// cannot hold a read connection indefinitely. Validate requires > 0;
-	// withQueryTimeout is the single choke point (a 0 fail-closes).
+	// QueryTimeout bounds ad-hoc dashboard SELECT and read-only PRAGMA
+	// queries so a slow query cannot hold a read connection indefinitely.
+	// Validate requires > 0; withQueryTimeout is the single choke point
+	// (a 0 fail-closes).
 	QueryTimeout time.Duration
-	// QueryMaxBytes/Rows bound ad-hoc SELECT results, not analytical scans.
-	// Both are required config values; zero fails closed, never defaults here.
+	// QueryMaxBytes/Rows bound ad-hoc query results (SELECT and read-only
+	// PRAGMA), not analytical scans. Both are required config values; zero
+	// fails closed, never defaults here.
 	QueryMaxBytes int
 	QueryMaxRows  int
 	// WriteTrackCap bounds the in-memory set of recently written record ids.
@@ -140,9 +142,10 @@ func IsClosed(err error) bool {
 	return false
 }
 
-// withQueryTimeout is the single choke point that bounds a dashboard SELECT
-// by QueryTimeout. Validate requires QueryTimeout > 0; a 0 fail-closes
-// (deadline already expired) rather than running unbounded.
+// withQueryTimeout is the single choke point that bounds a dashboard query
+// (SELECT or read-only PRAGMA) by QueryTimeout. Validate requires
+// QueryTimeout > 0; a 0 fail-closes (deadline already expired) rather than
+// running unbounded.
 func (s *Store) withQueryTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, s.opts.QueryTimeout)
 }
@@ -483,7 +486,7 @@ func Open(path string, opts Options) (*Store, error) {
 	ensureRequestStatistics(db)
 
 	// Read pool: with WAL, readers don't block the single writer. Dashboard
-	// queries run here so a slow SELECT can't starve insertBatch. The pool is
+	// queries run here so a slow query can't starve insertBatch. The pool is
 	// opened read-only as a second layer of defense behind validateQuery - the
 	// "file:" URI scheme is required for modernc.org/sqlite to honor mode=ro
 	// (a bare "path?mode=ro" is silently opened read-write). Only the busy

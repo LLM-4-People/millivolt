@@ -14,9 +14,19 @@ services:
       # config volume or Settings output. Empty leaves the gate armed but
       # disabled, so the dashboard stays denied until a value is set here.
       MILLIVOLT_OPERATOR_TOKEN: ${MILLIVOLT_OPERATOR_TOKEN:-}
+      # Guest http:fetch credentials are env-only too: a guest URL expands
+      # only the MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_<ID> family, never the
+      # operator token. Forward one variable per credential id a rule pack
+      # references, named with the id's uppercase image and separators as
+      # underscores; an unset name stays unavailable to guests. Example:
+      # MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_UPSTREAM: ${MILLIVOLT_PLUGIN_HTTP_CREDENTIAL_UPSTREAM:-}
     volumes:
       - data:/data
       - config:/config
+      # Writable plugin volume: rule packs, installed archives and upload
+      # staging live here, outside the read-only root and the small /tmp
+      # tmpfs. Point plugin_dir at /plugins in the saved config to use it.
+      - plugins:/plugins
     read_only: true
     # Resource bounds. The memory ceiling is what the runtime's own soft limit
     # derives from (80% of a detected cgroup ceiling, see go_memory_limit), so
@@ -55,3 +65,4 @@ services:
 volumes:
   data:
   config:
+  plugins:

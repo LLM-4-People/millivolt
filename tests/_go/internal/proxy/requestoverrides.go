@@ -14,15 +14,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 
 	"golang.org/x/net/http2"
@@ -342,9 +341,8 @@ func TestRequestOverridesInvalidJSONFailsClosed(t *testing.T) {
 	// Truncated JSON: parseLLMRequest passes it through (the invalid-JSON
 	// passthrough invariant) and the rewrite must fail closed on it too.
 	rawBody := `{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":`
-	var logBuf bytes.Buffer
-	log.SetOutput(&logBuf)
-	defer log.SetOutput(os.Stderr)
+	logBuf, restore := logtest.Capture()
+	defer restore()
 	status, respBody := postOverrideChat(t, srv.URL, upstream.URL, rawBody,
 		func(r *http.Request) { r.Header.Set("X-Proxy-Client", "ov-client") })
 	if status != http.StatusOK {
@@ -408,9 +406,8 @@ func TestRequestOverridesOversizeRewriteFailsClosed(t *testing.T) {
 	if len(rawBody) != 1010 {
 		t.Fatalf("fixture body = %d bytes, want 1010", len(rawBody))
 	}
-	var logBuf bytes.Buffer
-	log.SetOutput(&logBuf)
-	defer log.SetOutput(os.Stderr)
+	logBuf, restore := logtest.Capture()
+	defer restore()
 	status, respBody := postOverrideChat(t, srv.URL, upstream.URL, rawBody,
 		func(r *http.Request) { r.Header.Set("X-Proxy-Client", "ov-client") })
 	if status != http.StatusOK {

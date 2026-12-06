@@ -15,13 +15,17 @@ import (
 	"modernc.org/sqlite/lib"
 )
 
-// errNotSelect rejects any dashboard query that is not a single SELECT.
-var errNotSelect = errors.New("only a single SELECT statement is allowed")
+// errNotSelect rejects any dashboard query that is not a single SELECT or
+// read-only PRAGMA statement; its text names the whole accepted surface so the
+// refusal matches the widened gate and the MCP mirror. A PRAGMA-leading query
+// that is not an allowlisted read-only form refuses with errNotReadOnlyPragma
+// (query_pragma.go) instead - a distinct refusal class.
+var errNotSelect = errors.New("only a single SELECT or read-only PRAGMA statement is allowed")
 
 // ErrQueryLimit rejects the entire result; callers must never serve a prefix.
 var ErrQueryLimit = errors.New("query result exceeds its byte, row, or column limit")
 
-// Ad-hoc SELECTs cannot materialize thousands of independent large columns
+// Ad-hoc queries cannot materialize thousands of independent large columns
 // before the result-byte check. Internal safety guardrail, not user-tunable;
 // the canonical requests schema (including SELECT *) fits below this ceiling.
 const queryMaxColumns = 128
@@ -38,8 +42,8 @@ const (
 	queryRenderJSON = "json"
 )
 
-// Query owns ad-hoc SELECT execution time and result resource bounds. The
-// SELECT-only HTTP restriction stays in HandleQuery. SQLite working memory
+// Query owns ad-hoc query execution time and result resource bounds. The
+// HTTP statement gate stays in HandleQuery. SQLite working memory
 // (sorting/aggregate intermediates) is not a strict per-query heap budget.
 // The shared scan already encodes each row for the byte cap; this path keeps
 // only the decoded rows because it has no response body to build.
@@ -57,8 +61,8 @@ func (s *Store) Query(ctx context.Context, query string, args ...any) ([]map[str
 	return out, nil
 }
 
-// queryJSON executes the same bounded SELECT as Query and returns the complete
-// JSON array assembled from the per-row encodings the byte cap already
+// queryJSON executes the same bounded statement as Query and returns the
+// complete JSON array assembled from the per-row encodings the byte cap already
 // requires. This is the endpoint's one full-result encode: HandleQuery writes
 // these bytes directly instead of re-marshaling the rows. The array is only
 // returned after every row passed the caps, so a limit failure never leaves a
@@ -76,8 +80,9 @@ func (s *Store) queryJSON(ctx context.Context, query string, args ...any) ([]byt
 	return out, nil
 }
 
-// queryScan is the one ad-hoc SELECT execution owner shared by Query and the
-// HTTP endpoint. It applies the query-only SQLite limits, scans rows, enforces
+// queryScan is the one ad-hoc query execution owner shared by Query and the
+// HTTP endpoint, for SELECT and allowlisted read-only PRAGMA alike. It
+// applies the query-only SQLite limits, scans rows, enforces
 // QueryMaxRows and QueryMaxBytes against the same per-row json.Marshal length,
 // and routes each row to its caller's rendering: keepRow collects the decoded
 // map, jsonOut collects the JSON array, and each caller supplies exactly one.
@@ -216,14 +221,26 @@ func queryEngineLimit(err error) bool {
 }
 
 // validateQuery enforces the dashboard query contract: a single SELECT
-// statement, nothing else. The read pool is opened mode=ro as a second layer
-// of defense - but mode=ro only pins the MAIN database read-only: SQLite still
-// honors ATTACH on a read-only connection and opens the attached DB read-write.
-// So ATTACH (and other schema/mutation keywords that can ride a SELECT-leading
-// string) are denied here explicitly. The pinned modernc.org/sqlite v1.61.0
-// does expose an authorizer (AuthorizerRegisterer, installable per connection
-// through RegisterConnectionHook) and a _defensive=1 DSN switch, but neither
-// is wired into this build yet, so this keyword boundary remains the owner.
+// statement or one allowlisted read-only PRAGMA, nothing else. It returns the
+// canonical statement the caller must execute verbatim - the edge-trimmed
+// text both arms validated - so the validated string and the executed string
+// are one fact. Executing the raw input instead would let bytes the gate
+// never saw reach the engine: TrimSpace removes Unicode edge whitespace, but
+// the SQLite tokenizer treats those bytes as identifier characters, so a
+// trailing U+00A0 would turn an allowlisted pragma into an unknown one the
+// engine silently ignores - an empty success where the contract demands an
+// explicit refusal. The dispatcher only routes the prefix: the SELECT-leading
+// boundary is owned by validateSelectStatement below and the PRAGMA-leading
+// boundary by validatePragmaStatement (query_pragma.go), so neither arm
+// reworks the other. The read pool is opened mode=ro as a second layer of
+// defense - but mode=ro only pins the MAIN database read-only: SQLite still
+// honors ATTACH on a read-only connection and opens the attached DB
+// read-write. So ATTACH (and other schema/mutation keywords that can ride a
+// SELECT-leading string) are denied explicitly. The installed
+// modernc.org/sqlite v1.62.0 does expose an authorizer (AuthorizerRegisterer,
+// installable per connection through RegisterConnectionHook) and a
+// _defensive=1 DSN switch, but neither is wired into this build yet, so this
+// keyword boundary remains the owner.
 //
 // A keyword filter alone is not enough, because SQLite also exposes read-only
 // capabilities as ordinary table-valued functions that never spell a denied
@@ -233,14 +250,34 @@ func queryEngineLimit(err error) bool {
 // denied by name below. That authorizer would eventually let the engine answer
 // the same question; until it is installed, the names are the boundary and
 // docs/routes.md states the accepted surface.
-func validateQuery(q string) error {
+func validateQuery(q string) (string, error) {
 	t := strings.TrimSpace(q)
 	if t == "" {
-		return errNotSelect
+		return "", errNotSelect
 	}
-	if !strings.HasPrefix(strings.ToUpper(t), "SELECT") {
-		return errNotSelect
+	up := strings.ToUpper(t)
+	var err error
+	switch {
+	case strings.HasPrefix(up, "PRAGMA"):
+		err = validatePragmaStatement(t)
+	case strings.HasPrefix(up, "SELECT"):
+		err = validateSelectStatement(t)
+	default:
+		err = errNotSelect
 	}
+	if err != nil {
+		return "", err
+	}
+	return t, nil
+}
+
+// validateSelectStatement owns the SELECT-leading query boundary. t is already
+// trimmed and SELECT-leading. It denies the statement terminator, the
+// side-effecting keywords, the raw-page/PRAGMA table-valued functions, and any
+// access to request_debug: capture bodies are audit-class and the query route
+// is records-class, so the one body path is the capture endpoint, not ad-hoc
+// SQL. This is the route's data-class ceiling, enforced for every caller.
+func validateSelectStatement(t string) error {
 	// Single statement only: reject any statement terminator.
 	if strings.Contains(t, ";") {
 		return errNotSelect
@@ -273,6 +310,17 @@ func validateQuery(q string) error {
 			return errNotSelect
 		}
 	}
+	// request_debug holds the captured request/response bodies. It is an
+	// identifier like the keywords above, so the same word-boundary grammar
+	// applies: FROM request_debug, an alias, a schema-qualified or quoted
+	// spelling and a subquery all name the bare word and are denied, while a
+	// column literally named request_debug is denied with the table - the
+	// accepted cost. The live schema probe still returns the table's DDL as
+	// metadata from sqlite_schema; this denies reading its rows, not knowing
+	// it exists.
+	if containsWord(up, "REQUEST_DEBUG") {
+		return errNotSelect
+	}
 	return nil
 }
 
@@ -304,9 +352,11 @@ func isAlphaNum(c byte) bool {
 	return c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
 }
 
-// HandleQuery serves a JSON array of rows for a SELECT query passed as
-// ?q=... (URL-decoded). Enforces SELECT-only, single-statement, and a bounded
-// execution time. A nil store returns 503, never inference fallback.
+// HandleQuery serves a JSON array of rows for a SELECT or allowlisted
+// read-only PRAGMA passed as ?q=... (URL-decoded). Enforces the
+// single-statement gate and a bounded execution time, and executes exactly
+// the canonical statement validateQuery accepted, never the raw input. A nil
+// store returns 503, never inference fallback.
 // Same-origin dashboard endpoint; no CORS header.
 func (s *Store) HandleQuery(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -335,8 +385,8 @@ func (s *Store) HandleQuery(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "missing q")
 		return
 	}
-	query := q.Get("q")
-	if err := validateQuery(query); err != nil {
+	query, err := validateQuery(q.Get("q"))
+	if err != nil {
 		fail(http.StatusBadRequest, err.Error())
 		return
 	}

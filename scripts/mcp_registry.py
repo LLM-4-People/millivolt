@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "internal/mcp/server.go"
-TOOL = re.compile(r'addTool\(server, &sdk\.Tool\{\s*\n\s*Name:\s+"([a-z_]+)"')
+TOOL = re.compile(r'addTool\(server, s\.scopes, &sdk\.Tool\{\s*\n\s*Name:\s+"([a-z_]+)"')
 
 
 def registered_tools() -> list[str]:

@@ -15,9 +15,12 @@ import (
 // newMCPHandler builds the streamable HTTP MCP endpoint served at /mcp. It is
 // Bearer-only on top of the operator gate: the gate admits the dashboard
 // session cookie on gated paths, but an MCP request must present the operator
-// credential as a Bearer header, because the request's own credential is what
-// travels on the internal calls. A cookie-only request is denied here and can
-// therefore never mint an internal call.
+// credential or a scoped plugin credential as a Bearer header, because the
+// request's own credential is what travels on the internal calls. A
+// cookie-only request is denied here and can therefore never mint an internal
+// call. A scoped credential receives only the tools its capability set
+// grants; its internal calls are re-validated by the gate against the same
+// derived route table.
 //
 // dispatch is the proxy's own guarded handler. Each tool call becomes an
 // in-process request to that handler with the caller's Authorization header
@@ -31,14 +34,14 @@ import (
 // values are validated at the config boundary before the boot reaches here.
 func newMCPHandler(gate *operatorGate, dispatch http.Handler, limits mcp.Limits) http.Handler {
 	streamable := mcp.NewHTTPHandler(func(r *http.Request) *mcp.Service {
-		token, ok := bearerToken(r)
-		if !ok || !gate.valid(token) {
+		token, scopes, ok := gate.authorizeMCP(r)
+		if !ok {
 			return nil
 		}
-		service, err := mcp.NewServiceWithTransport(mcp.InProcessOrigin, token, limits, inProcessTransport{
+		service, err := mcp.NewServiceWithTransportAndScopes(mcp.InProcessOrigin, token, limits, inProcessTransport{
 			dispatch: dispatch,
 			timeout:  limits.Timeout,
-		})
+		}, scopes)
 		if err != nil {
 			// The wrapper validated the same credential this constructor
 			// validates, so a failure here is an internal inconsistency; the
@@ -49,8 +52,8 @@ func newMCPHandler(gate *operatorGate, dispatch http.Handler, limits mcp.Limits)
 		return service
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if token, ok := bearerToken(r); !ok || !gate.valid(token) {
-			denyOperator(w, http.StatusForbidden, "MCP requires the operator token as a Bearer credential; the session cookie is not accepted here")
+		if _, _, ok := gate.authorizeMCP(r); !ok {
+			denyOperator(w, http.StatusForbidden, "MCP requires the full operator token or a scoped plugin credential as a Bearer credential; the session cookie is not accepted here")
 			return
 		}
 		streamable.ServeHTTP(w, r)
@@ -92,8 +95,13 @@ func (t inProcessTransport) RoundTrip(request *http.Request) (*http.Response, er
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, t.timeout)
 		defer cancel()
-		request = request.WithContext(ctx)
 	}
+	// The internal mark is a context value, never a header: an external
+	// client cannot forge it, and the gate admits a scoped credential on an
+	// operator route only when the mark is present and the derived route
+	// table grants the call.
+	ctx = markInternalMCP(ctx)
+	request = request.Clone(ctx)
 	recorder := &inProcessRecorder{header: http.Header{}}
 	done := make(chan struct{})
 	go func() {

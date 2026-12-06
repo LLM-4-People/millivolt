@@ -43,7 +43,9 @@ import (
 //  5. handoff - the fresh binary is spawned with the dup()ed socket as fd 3;
 //     it bypasses claimPort (which would exe-identity-match and SIGTERM this
 //     still-draining parent), boots fully, signals readiness on fd 4, and
-//     serves the queued + new connections. The old process then exits.
+//     serves the queued + new connections. The old process then runs the
+//     shared process drain (plugin guests receive mv_shutdown, the store
+//     handle closes) and exits.
 //
 // A failure after the commit point kills the child and resumes serving on the
 // dup()ed socket (the store was only flushed, never closed, so metrics stay
@@ -128,6 +130,14 @@ type restartDeps struct {
 	// context (restartFlushTimeout), not the drain window, so a drain that
 	// spent its whole budget cannot cut the flush short.
 	flushStore func(context.Context) error
+	// claimPluginDir re-acquires the boot-bound single-writer claim before a
+	// failed handoff resumes serving. It is idempotent when the claim was
+	// never released, and a failure is fatal because an unclaimed writer must
+	// not keep accepting plugin mutations.
+	claimPluginDir func() error
+	// releasePluginDir drops the claim after drain and flush, before the child
+	// pipe and spawn. Runtime.Close and mv_shutdown never write plugin_dir.
+	releasePluginDir func() error
 	// drainTimeout reads the live config snapshot (restart_drain_timeout
 	// hot-reloads). 0 = wait indefinitely.
 	drainTimeout func() time.Duration
@@ -503,8 +513,17 @@ func (rs *restarter) run() {
 		logging.Printf("", "restart: drained in %s (drain window expired; in-flight streams were cut after a clean flush; restart_drain_timeout=%s)", time.Since(drainStart).Round(time.Millisecond), drainTo)
 	}
 
-	// prepareHandoff already drained every server and flushed metrics. The
-	// child may now open the database without overlapping predecessor writes.
+	// prepareHandoff already drained every server and flushed metrics. Release
+	// the plugin_dir claim under the mutation fence only after both barriers;
+	// the child takes its own claim at boot before signalling readiness. The
+	// claim fd is close-on-exec and is not inherited through ExtraFiles.
+	if rs.deps.releasePluginDir != nil {
+		if err := rs.deps.releasePluginDir(); err != nil {
+			rs.failAndResume(fmt.Errorf("release plugin_dir claim: %w", err), listenFile, bin)
+			return
+		}
+	}
+	// The child may now open the database without overlapping predecessor writes.
 	rs.setPhase(restartHandingOff, "")
 	readyR, readyW, err := os.Pipe()
 	if err != nil {
@@ -527,6 +546,22 @@ func (rs *restarter) run() {
 
 	logging.Printf("", "restart: handed off to pid %d; old process (pid %d) exiting", cmd.Process.Pid, rs.pid)
 	os.Remove(bin) // os.Exit skips defers; keep /tmp clean (safe: the child runs from its own inode)
+	handoffExit()
+}
+
+// handoffExit is the successful handoff's exit. It runs the same process
+// drain every other exit path runs - processDrain, the drainStore closure
+// main installs - so there is one shutdown path, not a second choreography:
+// the plugin fan-out refuses new enqueues, cancels its drain, accounts the
+// queued events and closes the runtime under its budget (guests receive
+// mv_shutdown), and the store handle closes cleanly after the handoff flush
+// already made everything durable and the child signalled readiness. A bare
+// os.Exit here skipped all of it, so guests never received mv_shutdown on a
+// UI-triggered restart. os.Exit skips defers, so the drain must be explicit.
+func handoffExit() {
+	if processDrain != nil {
+		processDrain()
+	}
 	os.Exit(0)
 }
 
@@ -647,6 +682,11 @@ func (rs *restarter) failAndResume(err error, listenFile *os.File, bin string) {
 	// is still serving. This covers a killed child, a garbled readiness, a
 	// failed resume and a pre-commit abort alike.
 	rs.refreshPIDFile()
+	if rs.deps.claimPluginDir != nil {
+		if err := rs.deps.claimPluginDir(); err != nil {
+			fatalDrain("restart: re-claim plugin_dir before resume: %v; resume failed - manual restart required", err)
+		}
+	}
 	if bin != "" {
 		os.Remove(bin)
 	}

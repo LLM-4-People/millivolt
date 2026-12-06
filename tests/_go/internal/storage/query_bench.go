@@ -20,7 +20,7 @@ func queryBenchStatement() string {
 		`', 1, 300) AS payload FROM (WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n<5000) SELECT n FROM c)`
 }
 
-// BenchmarkQueryEndpoint measures the bounded SELECT endpoint end to end:
+// BenchmarkQueryEndpoint measures the bounded query endpoint end to end:
 // statement execution, per-row cap accounting and the response encoding. It
 // also pins the fixture shape (row count and encoded row size) so the
 // before/after cost comparison is over the same payload.

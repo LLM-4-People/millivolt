@@ -76,6 +76,14 @@ read_header_timeout: 10s
 #   type: duration · range >= 0s (0s = no timeout) · default 2m
 idle_timeout: 2m
 
+# Inbound request header block (request line plus all header fields) the HTTP server
+# accepts. Past it the request fails with 431 Request Header Fields Too Large before any
+# handler or upstream send. This bounds headers only, distinct from max_request_bytes
+# which bounds the request body. Restart required.
+# Hot-reload: NO (restart required).
+#   type: bytes · range 1KiB..16MiB · default 1MiB
+request_header_max_bytes: 1MiB
+
 # How long one inbound body read may wait for progress. Re-armed before every read and
 # cleared at EOF or Close. Must not exceed request_body_read_timeout. Applies to requests
 # started after reload.
@@ -734,8 +742,8 @@ storage_batch_cap: 256
 #   type: duration · range > 0s · default 500ms
 storage_flush_interval: 500ms
 
-# Bounds dashboard SELECT queries. Must be > 0. Open and AggAPI bind at start (restart
-# required); pause/throttle persist reads the live snapshot.
+# Bounds dashboard SELECT and allowlisted read-only PRAGMA queries. Must be > 0. Open and
+# AggAPI bind at start (restart required); pause/throttle persist reads the live snapshot.
 # Hot-reload: NO (restart required).
 #   type: duration · range > 0s · default 10s
 storage_query_timeout: 10s
@@ -828,10 +836,10 @@ mcp_timeout: 30s
 # and keys on the first untrusted one; an unparseable element stops the walk and an
 # all-trusted chain keys on the socket peer. Trust must match reality: a listed hop that
 # passes a client-supplied header through without appending is spoofable, and trusting
-# every address (0.0.0.0/0 or ::/0) reopens that spoofing. Hot-reloads; no restart
-# required.
+# every address (0.0.0.0/0 or ::/0) reopens that spoofing. At most 64 entries.
+# Hot-reloads; no restart required.
 # Hot-reload: yes.
-#   type: list of string
+#   type: list of string · range <= 64
 operator_trusted_proxies: []
 
 # ---- Dashboard ----
@@ -1001,3 +1009,128 @@ provider_aliases: {}
 # Hot-reload: yes.
 #   type: ordered list of {client, provider, model, headers, remove_headers, body} upstream rewrite rules · default []
 request_overrides: []
+
+# ---- Plugins ----
+# Declarative YAML rule packs merged into the config at boot and on reload, plus
+# boot-loaded sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) running
+# in the embedded runtime under the ABI capability gates. Packs contribute allowlisted
+# data keys only, never executable code, but those keys include traffic-affecting
+# settings: request overrides, provider field maps and headers, provider aliases, model
+# rules and sub-conversation tracking. Review pack contents like any other config change.
+# Modules are untrusted guest code, verified against trust, pins and the version floor
+# before loading. Every plugin key is boot-bound; restart to change them. A
+# pack-contributed key cannot be written back through Settings: a save keeps the persisted
+# file's own entries for that key, so a later pack merge cannot duplicate them.
+# Boot the plugin platform from plugin_dir: YAML rule packs merged into the config, and
+# sandboxed WASM modules (.wasm manifest pairs and .mvplugin archives) loaded into the
+# embedded runtime. Each pack may contribute only model_rules, provider_aliases,
+# providers, request_overrides, sub_conversations; any other key, oversized file, or
+# invalid merged config fails closed. Rules append in filename order and all existing caps
+# still apply. Modules are verified against trust, pins and the version floor before
+# instantiation and run under the ABI capability gates. Pack contents are re-merged on
+# reload; the switch itself is boot-bound. While false, boot opens no plugin document (the
+# trust, credentials and lock files and the rule packs are not read), no scoped plugin
+# credential is admitted on /mcp, and every plugin management mutation answers one
+# disabled refusal while the status route still reports the off state. Config path
+# validity still runs at load, so a mistyped path stays silent until the status shows it.
+# Restart required.
+# Hot-reload: NO (restart required).
+#   type: bool · default false
+plugins_enabled: false
+
+# Shared directory of direct .yaml/.yml rule packs (read in sorted filename order) and
+# boot-loaded plugin modules (.wasm manifest pairs and .mvplugin archives). Empty disables
+# both even when plugins_enabled is true. Files are size-capped and must be regular files;
+# symlinks and unknown pack keys are refused. Changing the directory is boot-bound; the
+# packs inside it are re-read on reload, while module changes need a restart. An enabled
+# boot takes a process-lifetime exclusive single-writer claim before sweep or adoption,
+# and a second process claiming the same directory fails boot. The kernel claim requires a
+# local filesystem; on platforms without it, single-writer operation remains an operator
+# convention. A relative path is resolved against the working directory and the absolute
+# result must stay under 4096 bytes with no component over 255 bytes. Restart required.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096
+plugin_dir: ""
+
+# Optional JSON file of SHA-256 token digests and capability scopes for plugin clients.
+# Raw tokens are never stored here, and the file is separate from proxy.yaml. Empty
+# disables scoped credentials; only the full operator token is accepted. The credentials
+# file must live outside plugin_dir and plugin_inbox_dir: those directories hold
+# attacker-writable plugin entries, so a credentials file resolving inside either can be
+# planted or flipped by a guest to grant attacker-chosen credentials, and is refused at
+# load, naming both keys. Place it beside the operator config (for example
+# /config/credentials.json). Entries are {id, hash, scopes}: a unique whitespace-free id,
+# the token's lowercase-hex SHA-256, and a non-empty scope list from the MCP capability
+# vocabulary, at most 64 entries in 64 KiB. Scoped MCP tokens must be 16 to 512 bytes when
+# presented; the digest-only file cannot validate the raw token at load. Provision them
+# with pluginpkg -credential (raw token via stdin) instead of hashing by hand; rotate by
+# replacing an entry's hash and revoke by removing it, then restart. Restart required.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096
+plugin_credentials_file: ""
+
+# Optional JSON file of Ed25519 public keys keyed by signer id. Empty permits unsigned
+# development manifests and rule packs; when set, every plugin manifest and every rule
+# pack must carry a valid signer and signature, and a configured file with zero keys is a
+# misconfiguration that fails boot. The trust file must live outside plugin_dir and
+# plugin_inbox_dir: those directories hold attacker-writable plugin entries, so a trust
+# file resolving inside either can be planted or flipped by a guest to admit
+# attacker-signed plugins, and is refused at load, naming both keys. Place it beside the
+# operator config (for example /config/trust.json). Restart required.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096
+plugin_trust_file: ""
+
+# Optional JSON file pinning module filenames to SHA-256 digests. Empty means unpinned. A
+# pinned module with a changed digest fails boot until the operator refreshes the pins.
+# The lock must live outside plugin_dir and plugin_inbox_dir: those directories hold
+# attacker-writable plugin entries while the lock commit follows deployment symlinks, so a
+# lock resolving inside either is a plantable symlink-overwrite channel and is refused at
+# load, naming both keys. Place it beside plugin_trust_file (for example
+# /config/plugins.lock.json); a lock in any other attacker-writable directory outside
+# product knowledge stays operator responsibility. Different plugin_dir values must not
+# share this lock file: the cross-process single-writer claim fences plugin_dir, not a
+# shared lock document, so one lock file for two directories leaves their
+# read-modify-write commits unfenced. Restart required for pin changes to load.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096
+plugin_lock_file: ""
+
+# Optional directory of .mvplugin files scanned on demand by the operator install route.
+# Empty disables inbox scanning. Files are size-capped and must be regular files; symlinks
+# are refused. Requires plugin_dir and plugin_lock_file: the inbox install route stores
+# verified modules in plugin_dir under the lock's digest pins, so an inbox without both is
+# refused at load, naming the keys. A relative path is resolved against the working
+# directory and the absolute result must stay under 4096 bytes with no component over 255
+# bytes. Restart required.
+# Hot-reload: NO (restart required).
+#   type: string · range <= 4096
+plugin_inbox_dir: ""
+
+# Permit the operator install and update routes to fetch signed plugins from allowlisted
+# GitHub release URLs. Remote plugin sources are refused while false. Requires
+# plugin_trust_file, plugin_dir and plugin_lock_file: remote installs and updates fetch
+# signed plugins into plugin_dir under the lock's digest pins. Missing dependencies are
+# refused at load by name. Restart required.
+# Hot-reload: NO (restart required).
+#   type: bool · default false
+plugin_downloads_enabled: false
+
+# Exact host[:port] allowlist for the generic http:fetch plugin capability: the fetch
+# boundary for guest outbound requests. Empty disables all outbound guest fetches. A guest
+# chooses the destination within the allowlist and reads the response body, so list only
+# hosts a plugin should reach; the allowlist is not a credential guarantee. At most 64
+# entries, each at most 253 bytes: an exact lowercase host or host:port (bracketed IPv6
+# literal, numeric port 1-65535), with no scheme, userinfo, path, query, fragment,
+# whitespace or wildcard. Restart required.
+# Hot-reload: NO (restart required).
+#   type: list of string · range <= 64
+plugin_http_allow_hosts: []
+
+# Heal an invalid active plugin archive at boot from its fully verified previous archive:
+# the previous package must pass signature, pin-state and version-floor checks before it
+# replaces the active file, and the recovery is logged and surfaced in the plugin status.
+# False fails boot closed so the invalid archive can be inspected. Restart required.
+# Hot-reload: NO (restart required).
+#   type: bool · default true
+plugin_boot_recovery: true

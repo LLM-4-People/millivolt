@@ -17,6 +17,9 @@ services:
     volumes:
       - data:/data
       - config:/config
+      # Same writable plugin volume as the deployment Compose: development
+      # uploads stage beside plugin_dir, never in the small /tmp tmpfs.
+      - plugins:/plugins
     read_only: true
     # Same resource bounds as the deployment Compose: a runaway development
     # session must not take the host down either.
@@ -49,3 +52,4 @@ services:
 volumes:
   data:
   config:
+  plugins:

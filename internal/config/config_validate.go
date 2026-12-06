@@ -2,16 +2,21 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/LLM-4-People/millivolt/internal/metrics"
+	"github.com/LLM-4-People/millivolt/internal/physpath"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -28,6 +33,44 @@ func ValidURLPort(port string) bool {
 	}
 	n, err := strconv.Atoi(port)
 	return err == nil && n >= 1 && n <= 65535
+}
+
+// CanonicalPluginFetchHost is the one grammar owner for a plugin_http_allow_hosts
+// entry: an exact lowercase host or host:port (bracketed IPv6 literal, numeric
+// port 1-65535) with no scheme, userinfo, path, query, fragment, whitespace or
+// wildcard. It returns the canonical spelling, which for a valid entry is the
+// entry itself, or an error naming the dead form. The loader (validatePlugins)
+// and the runtime allowlist normalization (plugins.normalizeHTTPHosts) share it
+// so an entry that loads always keys the fetch boundary with the same spelling
+// the guest URL is matched against.
+//
+// Dead forms are refused, never clamped, like allowed_base_urls: a wildcard
+// (the match is exact, never a suffix pattern), an out-of-band or non-numeric
+// port, an unbracketed IPv6 literal, a bracketed non-IP host, a hostless port,
+// an empty trailing-port colon, or a percent-escape url.Parse folds all can
+// never match a guest fetch URL. url.Parse rejects the malformed authorities
+// outright; the round-trip (u.Host == entry) ensures the whole entry is consumed
+// as the authority and nothing was normalized away. A non-lowercase spelling is
+// refused separately so the allowlist keys one canonical image (the runtime
+// lowercases the guest host, so casing is not a match concern, only a single
+// stored spelling). Reachability is a runtime concern, never checked.
+func CanonicalPluginFetchHost(entry string) (string, error) {
+	if entry == "" || strings.TrimSpace(entry) != entry || strings.ContainsAny(entry, "/?#@ \t\r\n*") {
+		return "", fmt.Errorf("invalid host %q", entry)
+	}
+	u, err := url.Parse("https://" + entry)
+	if err != nil || u.Host != entry || u.Hostname() == "" {
+		return "", fmt.Errorf("invalid host %q", entry)
+	}
+	// A trailing colon parses to an empty port, which ValidURLPort admits as
+	// "absent"; an explicit empty port is a dead form, so refuse it here.
+	if !ValidURLPort(u.Port()) || strings.HasSuffix(entry, ":") {
+		return "", fmt.Errorf("invalid host %q", entry)
+	}
+	if canonical := strings.ToLower(entry); canonical != entry {
+		return "", fmt.Errorf("host %q must be lowercase: the allowlist keys one canonical spelling; use %q", entry, canonical)
+	}
+	return entry, nil
 }
 
 // Validate checks the merged config for type and range sanity, failing closed
@@ -140,6 +183,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("history_size: must be 1..1000000, got %d", c.HistorySize)
 	}
 	if err := checkByteSize("max_request_bytes", c.MaxRequestBytes, MaxRequestBytesMin, MaxRequestBytesMax); err != nil {
+		return err
+	}
+	if err := checkByteSize("request_header_max_bytes", c.RequestHeaderMaxBytes, RequestHeaderMaxBytesMin, RequestHeaderMaxBytesMax); err != nil {
 		return err
 	}
 	if err := checkByteSize("translated_response_max_bytes", c.TranslatedResponseMaxBytes, TranslatedResponseMaxBytesMin, TranslatedResponseMaxBytesMax); err != nil {
@@ -294,6 +340,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := validateClientErrorClass(c); err != nil {
+		return err
+	}
+	if err := validatePlugins(c); err != nil {
 		return err
 	}
 	// durations: negatives are always invalid. 0 is meaningful where documented
@@ -769,6 +818,232 @@ func validateClientErrorClass(c *Config) error {
 		return nil
 	}
 	return fmt.Errorf("client_error_class: %q must be one of %s", c.ClientErrorClass, clientErrorClassModes())
+}
+
+// pluginDownloadDependencies is the one complete dependency set for enabled
+// remote installs. Validation names every missing member; schema Help renders
+// the same list so admission and operator guidance cannot drift.
+var pluginDownloadDependencies = []struct {
+	key        string
+	configured func(*Config) bool
+}{
+	{key: "plugin_trust_file", configured: func(c *Config) bool { return c.PluginTrustFile != "" }},
+	{key: "plugin_dir", configured: func(c *Config) bool { return c.PluginDir != "" }},
+	{key: "plugin_lock_file", configured: func(c *Config) bool { return c.PluginLockFile != "" }},
+}
+
+func pluginDownloadDependencyKeys() []string {
+	keys := make([]string, 0, len(pluginDownloadDependencies))
+	for _, dependency := range pluginDownloadDependencies {
+		keys = append(keys, dependency.key)
+	}
+	return keys
+}
+
+func pluginDownloadDependencyText(keys []string) string {
+	switch len(keys) {
+	case 0:
+		return ""
+	case 1:
+		return keys[0]
+	case 2:
+		return keys[0] + " and " + keys[1]
+	default:
+		return strings.Join(keys[:len(keys)-1], ", ") + " and " + keys[len(keys)-1]
+	}
+}
+
+// validatePlugins owns the plugin platform's path and fetch-allowlist bounds.
+// Every path field is checked independently against the one rule-pack path
+// cap and names its own key: a nested or shared check would let an over-long
+// lock or inbox path load cleanly and fail later at boot, misattributed. The
+// placement gate then denies a trust, credentials or lock file that resolves
+// into a plugin directory, the one attacker-writable placement the
+// follow-commit contract and the boot trust reads cannot safely serve. The
+// allowlist is the fetch boundary for guest outbound
+// requests, so its shape is denied at load, never clamped: each entry passes
+// CanonicalPluginFetchHost, the one grammar owner the runtime normalization
+// shares, an exact lowercase host or host:port with no scheme, userinfo, path,
+// query, fragment, whitespace or wildcard.
+func validatePlugins(c *Config) error {
+	for _, path := range [...]struct {
+		key   string
+		value string
+	}{
+		{"plugin_dir", c.PluginDir},
+		{"plugin_credentials_file", c.PluginCredentialsFile},
+		{"plugin_trust_file", c.PluginTrustFile},
+		{"plugin_lock_file", c.PluginLockFile},
+		{"plugin_inbox_dir", c.PluginInboxDir},
+	} {
+		if len(path.value) > RulePackMaxPathLen {
+			return fmt.Errorf("%s: path must be at most %d bytes", path.key, RulePackMaxPathLen)
+		}
+		// A path with surrounding whitespace or a control byte is refused
+		// here, once, so no consumer can read the same spelling two ways:
+		// a whitespace-only plugin_dir used to skip rule packs (trimmed) and
+		// still be claimed as a directory named with spaces (untrimmed).
+		if trimmed := strings.TrimSpace(path.value); trimmed != path.value || strings.ContainsFunc(trimmed, unicode.IsControl) {
+			return fmt.Errorf("%s: path must not contain leading or trailing whitespace or control bytes", path.key)
+		}
+	}
+	// Each configured plugin directory must resolve, whatever else is
+	// configured: a spelling the resolver refuses (an existing non-directory
+	// with a trailing separator, for example) is refused here, once, instead
+	// of being learned by whichever consumer touches the directory first.
+	// The resolved directories are shared with the security-file placement
+	// gate, so each directory is still resolved once (R7-C8).
+	var dirs []pluginDirectory
+	for _, dir := range [...]struct{ key, value string }{
+		{"plugin_dir", c.PluginDir},
+		{"plugin_inbox_dir", c.PluginInboxDir},
+	} {
+		if dir.value == "" {
+			continue
+		}
+		resolved, err := physpath.ResolveTarget(dir.value)
+		if err != nil {
+			// The kernel resolves at most PATH_MAX-1 bytes of the absolute
+			// spelling, and a relative value is made absolute against the
+			// working directory, so a value inside the byte cap can still be
+			// unresolvable. The same errno reports a single component over
+			// NAME_MAX, which a symlink target can carry without showing it in
+			// the spelling, and the kernel does not say which cause it hit, so
+			// one message names both instead of the raw lstat text.
+			if errors.Is(err, syscall.ENAMETOOLONG) {
+				return fmt.Errorf("%s: path is too long to resolve (the absolute path must stay under %d bytes and no component may exceed %d bytes)", dir.key, RulePackMaxPathLen, maxPathComponentBytes)
+			}
+			return fmt.Errorf("%s: %w", dir.key, err)
+		}
+		dirs = append(dirs, pluginDirectory{key: dir.key, value: dir.value, resolved: resolved})
+	}
+	if err := validatePluginFilePlacement(c, dirs); err != nil {
+		return err
+	}
+	// Dead cross-field pairs are refused at load, naming every missing key,
+	// like the MCP byte-budget band: accepting a setting that can never take
+	// effect would leave a dead configuration and confusing help. Downloads
+	// fetch signed plugins and both install and update require plugin storage,
+	// so trust, directory and lock are one complete dependency set. The inbox
+	// route stores verified modules in plugin_dir under the lock's digest pins,
+	// so without both it always 400s (requirePluginStorage).
+	if c.PluginDownloadsEnabled {
+		var missing []string
+		for _, dependency := range pluginDownloadDependencies {
+			if !dependency.configured(c) {
+				missing = append(missing, dependency.key)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("plugin_downloads_enabled: requires %s: remote installs and updates fetch signed plugins into plugin_dir under the lock's digest pins; configure every dependency or disable plugin_downloads_enabled", pluginDownloadDependencyText(missing))
+		}
+	}
+	if c.PluginInboxDir != "" && (c.PluginDir == "" || c.PluginLockFile == "") {
+		return fmt.Errorf("plugin_inbox_dir: requires plugin_dir and plugin_lock_file: the inbox install route stores verified modules in plugin_dir under the lock's digest pins, so without both every inbox install refuses; configure them or clear plugin_inbox_dir")
+	}
+	if len(c.PluginHTTPAllowHosts) > PluginHTTPAllowHostsMax {
+		return fmt.Errorf("plugin_http_allow_hosts: at most %d entries are allowed", PluginHTTPAllowHostsMax)
+	}
+	for _, host := range c.PluginHTTPAllowHosts {
+		if len(host) > PluginHTTPAllowHostMaxLen {
+			return fmt.Errorf("plugin_http_allow_hosts: invalid host %q", host)
+		}
+		if _, err := CanonicalPluginFetchHost(host); err != nil {
+			return fmt.Errorf("plugin_http_allow_hosts: %w", err)
+		}
+	}
+	return nil
+}
+
+// pluginDirectory is one configured plugin directory with its resolved
+// physical location, resolved once by validatePlugins.
+type pluginDirectory struct {
+	key, value, resolved string
+}
+
+// validatePluginFilePlacement is the one placement owner for every plugin
+// security file: plugin_lock_file, plugin_trust_file and plugin_credentials_file.
+// It denies a file whose real path or any traversed physical prefix lies inside
+// plugin_dir or plugin_inbox_dir, fail-closed naming the offending file key and
+// the protected directory key. Those directories hold attacker-writable guest
+// entries under the R3-C1 local-write threat model. The lock commits through
+// atomicfile.WriteFile's follow contract (a deployment symlink is legitimate for
+// an operator-trusted path), so a co-located lock entry is a plantable
+// symlink-overwrite channel: a link flipped to an outside victim before Save
+// renames the lock document over it, and a failed Save embeds the attacker-chosen
+// target raw in the boot error (R4-C1). The trust and credentials files select
+// the signers and credential digests the process accepts at boot; a co-located
+// entry lets a guest replace the document or plant/flip a link to admit
+// attacker-signed plugins or attacker-chosen credentials (H1). The gate closes
+// the product-documented co-location channel at load for all three; a security
+// file in any other attacker-writable directory outside product knowledge stays
+// operator responsibility.
+//
+// plugin_inbox_dir is protected exactly like plugin_dir: it receives untrusted
+// .mvplugin drops by design, so its entries are attacker-writable and a security
+// file whose resolution reads the inbox is plantable or flippable there too. An
+// empty file key skips (disabled); with no security file configured, or with
+// no protected directory, there is nothing to contain.
+//
+// Resolution mirrors the kernel through the shared physpath owner: the RAW
+// spelling is walked component by component, never lexically cleaned first, so
+// a ".." after a symlink component steps to the link target's physical parent
+// and an intermediate link component cannot smuggle the file inside (V4-1). The
+// literal entry location is checked even when the file is a link pointing out,
+// and a link resolving into a plugin directory is refused too - including a
+// dangling leaf whose destination does not exist yet and any in-dir hop of the
+// leaf's link chain, which an attacker can plant or flip (V4-2). Containment
+// covers EVERY traversed physical prefix in both walks, not just the leaf
+// chain: an intermediate real directory, link or literally-appended absent
+// component inside a plugin directory is attacker-flippable regardless of the
+// final target, so a resolution that reads one is refused (V4F-1). Only
+// entirely-outside resolutions are accepted. A non-existent component is
+// appended literally so a file before its first commit still resolves. The
+// protected directories arrive already resolved from validatePlugins, which
+// resolves each one once and shares it with every file key. Plugin keys are
+// boot-bound, so this runs at load validation.
+func validatePluginFilePlacement(c *Config, dirs []pluginDirectory) error {
+	// With no security file configured there is nothing to contain.
+	if c.PluginLockFile == "" && c.PluginTrustFile == "" && c.PluginCredentialsFile == "" {
+		return nil
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	for _, file := range [...]struct{ key, value string }{
+		{"plugin_lock_file", c.PluginLockFile},
+		{"plugin_trust_file", c.PluginTrustFile},
+		{"plugin_credentials_file", c.PluginCredentialsFile},
+	} {
+		if file.value == "" {
+			continue
+		}
+		res, err := physpath.Resolve(file.value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file.key, err)
+		}
+		// The literal entry, the fully resolved target, and every physical
+		// location the resolution traverses are each a location an attacker can
+		// plant or flip when it lies inside a plugin directory, so the gate
+		// refuses all of them.
+		locations := append([]string{res.Literal, res.Resolved}, res.Traversed...)
+		for _, dir := range dirs {
+			for _, loc := range locations {
+				if pathInside(loc, dir.resolved) {
+					return fmt.Errorf("%s: %q must not resolve inside or traverse %s (%q): the plugin directories hold attacker-writable entries, so a plugin security file whose resolution reads them can be planted or flipped by a guest; place it outside them, beside the operator config",
+						file.key, file.value, dir.key, dir.value)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// pathInside reports whether child resolves to parent itself or a path beneath
+// it, comparing real path components so /plugins-other is not inside /plugins.
+func pathInside(child, parent string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ParseOperatorTrustedProxy parses one operator_trusted_proxies entry into

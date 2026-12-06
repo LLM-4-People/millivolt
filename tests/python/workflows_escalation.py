@@ -402,6 +402,48 @@ def flake_sweep_errors(script: str) -> list[str]:
     return errors
 
 
+def demos_sweep_errors(script: str) -> list[str]:
+    """Pin the plugin demos gate: its entry point, its usage line and the
+    fifteen command lines that give the gate its content.
+
+    The mode can be emptied while every contract suite stays green, and the
+    CI unit job then runs a block that checks nothing. The block is checked
+    on its own text, so a command elsewhere in scripts/check.sh cannot stand
+    in for one the gate dropped.
+    """
+    errors = []
+    if not re.search(r"(?m)^  demos\)$", script):
+        errors.append("scripts/check.sh: demos entry point is missing")
+        return errors
+    if not re.search(r"(?m)^usage=.*\bdemos\b", script):
+        errors.append("scripts/check.sh: usage must document the demos entry point")
+    match = re.search(r"(?ms)^  demos\)\n(.*?)^    ;;", script)
+    if not match:
+        errors.append("scripts/check.sh: demos block has no end")
+        return errors
+    for label, pattern in (
+        ("the SDK generation check", r"(?m)^\s*\(cd sdk && go run -mod=readonly \./cmd/gen -check\)"),
+        ("the skill reference check", r"(?m)^\s*\(cd sdk && go run -mod=readonly \./cmd/gen -skill -check\)"),
+        ("the WASI cross vet", r"(?m)^\s*GOOS=wasip1 GOARCH=wasm go vet -mod=readonly \./\.\.\."),
+        ("the core ABI mirror parity", r"(?m)^\s*scripts/check\.sh go test -count=1 -run TestABIContract \./internal/plugins"),
+        ("the first producer build", r"(?m)^\s*go run -mod=readonly \./cmd/pluginpkg -dir \"\$demo\" -out \"\$demo_dir/a\" \\"),
+        ("the producer rebuild", r"(?m)^\s*go run -mod=readonly \./cmd/pluginpkg -dir \"\$demo\" -out \"\$demo_dir/b\" \\"),
+        ("the signing key save", r"-save-key \"\$demo_dir/key\" -signer gate"),
+        ("the signing key reuse", r"-key \"\$demo_dir/key\" -signer gate"),
+        ("the per-module gofmt", r"(?m)^\s*unformatted=\"\$\(gofmt -l \.\)\""),
+        ("the per-module build", r"(?m)^\s*go build -mod=readonly \./\.\.\."),
+        ("the per-module vet", r"(?m)^\s*go vet -mod=readonly \./\.\.\."),
+        ("the per-module test", r"(?m)^\s*go test -mod=readonly -count=1 \./\.\.\."),
+        ("the archive digest comparison", r"sha256sum \"\$archive_a\""),
+        ("the archive digest refusal", r"die \"archive digest drift: \$demo\""),
+        ("the module digest comparison", r"jq -r \.module_sha256 \"\$demo_dir/a\.json\""),
+        ("the module digest refusal", r"die \"module digest drift: \$demo\""),
+    ):
+        if not re.search(pattern, match.group(1)):
+            errors.append(f"scripts/check.sh: demos gate must keep {label}")
+    return errors
+
+
 def check_escalation_suite(errors: list[str]) -> None:
     escalation = load(WORKFLOWS / "escalation.yml")
     errors.extend(escalation_workflow_errors(escalation))
@@ -442,3 +484,19 @@ def check_escalation_suite(errors: list[str]) -> None:
         if not escalation_workflow_errors(mutated):
             errors.append(f"workflows self-check: {label} in escalation.yml must fail")
     errors.extend(flake_sweep_errors((ROOT / "scripts/check.sh").read_text(encoding="utf-8")))
+    script = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
+    errors.extend(demos_sweep_errors(script))
+    # The pin must be red on a dropped gate and on an emptied one; the flake
+    # block is a different owner and must leave the demos pin green.
+    for label, mutate in (
+        ("dropping the plugin demos mode", lambda text: re.sub(r"(?ms)^  demos\)\n.*?^    ;;\n", "", text)),
+        ("emptying the plugin demos mode", lambda text: re.sub(
+            r"(?ms)(^  demos\)\n(?:[^\n]*\n)*?\s*\(cd sdk && go run -mod=readonly \./cmd/gen -skill -check\)[^\n]*\n).*?(^    ;;)",
+            r"\1\2", text)),
+        ("dropping the demos usage word", lambda text: re.sub(r"(?m)^(usage=.*)\| demos ", r"\1", text)),
+    ):
+        if not demos_sweep_errors(mutate(script)):
+            errors.append(f"workflows self-check: {label} in scripts/check.sh must fail")
+    dropped_flake = re.sub(r"(?ms)^  flake\)\n.*?^    ;;\n", "", script)
+    if demos_sweep_errors(dropped_flake):
+        errors.append("workflows self-check: the demos pin must not depend on the flake block")

@@ -7,10 +7,11 @@ Adding a view means adding a Plate, never editing a second capture list.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from urllib.parse import quote
 
-from playwright.async_api import Page
+from playwright.async_api import Page, TimeoutError as PlaywrightTimeoutError
 
 from scripts.gallery import GALLERY, Plate, manifest
 from scripts.gallery.model import VIEWPORTS
@@ -22,8 +23,10 @@ READY_TIMEOUT = 40000
 CAPTURE_SETTLE = 250
 
 
-def navigation(base: str, filters, dim: str) -> str:
+def navigation(base: str, filters, dim: str, view: str = "") -> str:
     pairs = [*filters, ("by", dim)]
+    if view:
+        pairs.append(("view", view))
     return base + "/#/" + "/".join(
         quote(str(part), safe="") for pair in pairs for part in pair)
 
@@ -110,6 +113,13 @@ async def apply_mode(page: Page, mode: str) -> None:
     A reload would discard a drawer, a filter or an open tray, so the two
     halves of a plate must come from one document. applyState is the shared
     owner of that mutation for both surfaces.
+
+    A theme switch starts a transition on nearly every styled element. The
+    shutter disables animations by finishing whatever is running, and each
+    finish starts further transitions, so a shot that begins over thousands
+    of live animations can stall. apply_mode therefore returns only when the
+    page holds no animation and its render flags are clear, and a switch whose
+    animations outlast the wait fails with the count still running.
     """
     await page.evaluate("""mode => {
         if (typeof applyState !== 'function') {
@@ -121,10 +131,18 @@ async def apply_mode(page: Page, mode: str) -> None:
         await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }""")
-    await page.wait_for_function("""() =>
-        (typeof _renderDirty === 'undefined' || (!_renderDirty && !_renderQueued))""",
-        timeout=READY_TIMEOUT)
-    await page.wait_for_timeout(CAPTURE_SETTLE)
+    try:
+        await page.wait_for_function("""() => {
+            if (typeof document.getAnimations !== 'function') {
+                throw new Error('document.getAnimations is not available');
+            }
+            return (typeof _renderDirty === 'undefined' || (!_renderDirty && !_renderQueued)) &&
+                document.getAnimations().length === 0;
+        }""", timeout=READY_TIMEOUT)
+    except PlaywrightTimeoutError as error:
+        count = await page.evaluate("() => document.getAnimations().length")
+        require(False, f"theme switch left {count} animations running after "
+                      f"{READY_TIMEOUT} ms: {error}")
 
 
 async def _goto(page: Page, base: str, dim: str) -> None:
@@ -335,6 +353,26 @@ async def scene_theme(page: Page, base: str, plate: Plate, count: int) -> None:
     await page.locator("#theme-menu").wait_for(state="visible")
 
 
+async def scene_plugins(page: Page, base: str, plate: Plate, count: int) -> None:
+    setup = plate.setup
+    await set_viewport(page, str(setup["viewport"]))
+    await page.goto(navigation(base, (), "model", "plugins"), wait_until="domcontentloaded")
+    await wait_ready(page, "model", count)
+    await page.wait_for_function("""staged => {
+        const modules = pluginDoc?.status?.modules;
+        const installs = pluginDoc?.installs;
+        if (!Array.isArray(modules) || !modules.length || !Array.isArray(installs)) return false;
+        if (currentDashView !== 'plugins' || document.getElementById('view-plugins')?.hidden) return false;
+        const loaded = document.querySelectorAll('#plugin-modules .plug-module:not(.plug-staged)').length;
+        const rows = document.querySelectorAll('#plugin-modules .plug-module').length;
+        const pending = installs.filter(entry => entry && (entry.staged === 'load' || entry.staged === 'unload'));
+        if (loaded !== modules.length || rows !== loaded + pending.length) return false;
+        if (document.querySelectorAll('#plugin-modules .plug-staged').length !== pending.length) return false;
+        if (staged && (pluginDoc.restart_pending !== true || !pending.some(entry => entry.staged === 'load'))) return false;
+        return !_renderQueued && !_renderDirty && typeof _pluginModulesDirty === 'boolean' && !_pluginModulesDirty;
+    }""", arg=bool(setup.get("staged")), timeout=READY_TIMEOUT)
+
+
 SCENES = {
     "page": scene_page,
     "element": scene_element,
@@ -343,6 +381,7 @@ SCENES = {
     "drawer": scene_drawer,
     "console": scene_console,
     "settings": scene_settings,
+    "plugins": scene_plugins,
     "chart": scene_chart,
     "chart-menu": scene_chart_menu,
     "theme": scene_theme,
@@ -356,6 +395,7 @@ SELECTORS = {
     "drawer": "#drawer",
     "console": "#operator-console",
     "settings": "#settings-sheet",
+    "plugins": "#view-plugins",
     "chart": ".traffic-card",
     "chart-menu": None,
     "theme": "#theme-menu",
@@ -405,11 +445,25 @@ async def _capture(page: Page, base: str, plate: Plate, count: int, staging: Pat
 
 async def run(page: Page, base: str, staging: Path, count: int,
               errors: list[str] | None = None) -> None:
-    """Capture every registered plate into staging, then stamp the manifest."""
-    for plate in GALLERY.plates:
-        await _capture(page, base, plate, count, staging)
+    """Capture every registered plate into staging, then stamp the manifest.
+
+    Each plate reports its id on stderr before and after its scene, so a
+    failed run names the plate it died on. The final JSON summary on stdout
+    stays the only stdout output.
+    """
+    for index, plate in enumerate(GALLERY.plates, 1):
+        total = len(GALLERY.plates)
+        print(f"capturing {index}/{total} {plate.id} ({plate.kind})",
+              file=sys.stderr, flush=True)
+        try:
+            await _capture(page, base, plate, count, staging)
+        except Exception as error:
+            raise RuntimeError(
+                f"plate {index}/{total} {plate.id} ({plate.kind}) "
+                f"failed: {type(error).__name__}: {error}") from error
         if errors:
             require(not errors, errors)
+        print(f"captured  {index}/{total} {plate.id}", file=sys.stderr, flush=True)
     manifest.write(staging, GALLERY, count)
 
 

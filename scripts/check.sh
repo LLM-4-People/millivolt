@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 die() { echo "check: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "required tool not found: $1"; }
-usage="usage: scripts/check.sh [core | static | shard [INDEX/TOTAL] | race [INDEX/TOTAL] | flake | go COMMAND [ARGS...] | browser --target URL | container --image SHA256 | release -revision SHA [-tag vVERSION]]"
+usage="usage: scripts/check.sh [core | static | shard [INDEX/TOTAL] | race [INDEX/TOTAL] | flake | demos | go COMMAND [ARGS...] | browser --target URL | container --image SHA256 | release -revision SHA [-tag vVERSION]]"
 mode="${1:-core}"
 
 check_dir=""
@@ -31,6 +31,10 @@ run_background() {
 
 python_suites() {
   python3 -B -O -m tests.python.repository
+  # The figure mutation gate: every pinned census row's named test must fail
+  # when its figure changes. One scratch clone per run, about one minute;
+  # opt-in outside core because of that cost.
+  MILLIVOLT_FIGURE_MUTATION=1 python3 -B -O -m tests.python.repository PublishedContracts.test_plugin_document_pins_are_load_bearing
   python3 -B -m tests.repository_check
   python3 -B -O -m tests.python.site
   python3 -B -O -m tests.python.mcp_docs
@@ -60,7 +64,7 @@ static_checks() {
   # gate that actually runs it.
   python3 -B -m tests.go mod tidy -diff
   # Explicit command paths make missing command source fail on a fresh checkout.
-  go list ./cmd/proxy ./cmd/stress ./cmd/release ./cmd/mvctl
+  go list ./cmd/proxy ./cmd/stress ./cmd/release ./cmd/mvctl ./cmd/pluginpkg
   go build -mod=readonly -o "$check_dir/" ./...
   python3 -B -m tests.go vet -mod=readonly ./...
 }
@@ -185,6 +189,59 @@ case "$mode" in
     python3 -B -m tests.go test -race -count=5 -run "$flake_scheduler" ./internal/scheduler
     python3 -B -m tests.go test -race -count=5 -run "$flake_cmd_proxy" ./cmd/proxy
     ;;
+  demos)
+    (( $# <= 1 )) || die "$usage"
+    for tool in go gofmt jq python3; do need "$tool"; done
+    # The plugin ecosystem gate: SDK generation byte-check, the generated skill
+    # references byte-check, every nested module's format/build/vet/tests, the
+    # core ABI mirror parity, and the producer reproducibility proof. The CI
+    # static job runs it.
+    (cd sdk && go run -mod=readonly ./cmd/gen -check) || die "sdk generation drift"
+    (cd sdk && go run -mod=readonly ./cmd/gen -skill -check) || die "skill reference drift"
+    # Module discovery is mechanical: a new demo module cannot hide from the
+    # gate, and the layout guard's nested-module exception matches it.
+    modules=(sdk)
+    for manifest in demo-plugins/*/go.mod; do
+      [ -e "$manifest" ] || continue
+      modules+=("$(dirname "$manifest")")
+    done
+    for module in "${modules[@]}"; do
+      (
+        cd "$module"
+        unformatted="$(gofmt -l .)"
+        [ -z "$unformatted" ] || die "gofmt required in $module: $unformatted"
+        go build -mod=readonly ./...
+        go vet -mod=readonly ./...
+        # The WASI adapter only compiles for wasip1/wasm; native vet never
+        # sees it, so the cross target is vetted explicitly.
+        GOOS=wasip1 GOARCH=wasm go vet -mod=readonly ./...
+        go test -mod=readonly -count=1 ./...
+      ) || die "nested module checks failed: $module"
+    done
+    # The host side of the same contract: the core mirror pinned to schema.json.
+    scripts/check.sh go test -count=1 -run TestABIContract ./internal/plugins || die "core ABI mirror parity failed"
+    # Reproducibility: produce each demo twice under one key and compare the
+    # archive and module digests. The producer itself verifies every package
+    # through the real core host in both trust arms before writing it.
+    if compgen -G "demo-plugins/*/plugin.json" >/dev/null; then
+      demo_dir="$(mktemp -d /tmp/millivolt-demos.XXXXXX)"
+      trap 'rm -rf -- "$demo_dir"' EXIT
+      for declaration in demo-plugins/*/plugin.json; do
+        demo="$(dirname "$declaration")"
+        go run -mod=readonly ./cmd/pluginpkg -dir "$demo" -out "$demo_dir/a" \
+          -save-key "$demo_dir/key" -signer gate >"$demo_dir/a.json" || die "producer failed: $demo"
+        go run -mod=readonly ./cmd/pluginpkg -dir "$demo" -out "$demo_dir/b" \
+          -key "$demo_dir/key" -signer gate >"$demo_dir/b.json" || die "producer rebuild failed: $demo"
+        archive_a="$(jq -r .archive "$demo_dir/a.json")"
+        archive_b="$(jq -r .archive "$demo_dir/b.json")"
+        [ "$(sha256sum "$archive_a" | cut -d' ' -f1)" = "$(sha256sum "$archive_b" | cut -d' ' -f1)" ] ||
+          die "archive digest drift: $demo"
+        [ "$(jq -r .module_sha256 "$demo_dir/a.json")" = "$(jq -r .module_sha256 "$demo_dir/b.json")" ] ||
+          die "module digest drift: $demo"
+        echo "demos: $demo reproducible (archive $(jq -r .archive_sha256 "$demo_dir/a.json"))"
+      done
+    fi
+    ;;
   go)
     (( $# >= 2 )) || die "$usage"
     need python3
@@ -196,6 +253,9 @@ case "$mode" in
     (( $# == 3 )) && [ "$2" = --target ] || die "$usage"
     need python3
     # -B leaves no bytecode in the source tree; -O proves guards stay enabled.
+    # The docs-site module owns its disposable static build and ephemeral
+    # loopback server, so it runs without the dev instance.
+    python3 -B -O -m tests.browser_docs_site
     python3 -B -O -m tests.python.browser
     python3 -B -O -m tests.browser_check --target "$3"
     python3 -B -O -m tests.explorer_check --target "$3"

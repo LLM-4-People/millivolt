@@ -1,5 +1,6 @@
 """Deterministic ownership and native-tool regressions for the Go overlay."""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -270,6 +271,86 @@ func TestPrivate(t *testing.T) {
             runner.run(["test"], self.root)
         self.assertTrue(paths)
         self.assertTrue(all(not path.parent.exists() for path in paths))
+
+    def test_effective_test_flag_uses_last_value_and_stops_at_args(self):
+        environment = {"GOFLAGS": "-run=GOFLAGS -skip=GOFLAGSSkip"}
+        self.assertEqual(runner._effective_test_flag(
+            ["-run", "First", "-run=Last", "-args", "-run", "Binary"],
+            environment, ("-run",)), "Last")
+        self.assertEqual(runner._effective_test_flag(
+            ["-skip=LastSkip"], environment, ("-skip",)), "LastSkip")
+        self.assertEqual(runner._effective_test_flag(
+            ["-run"], environment, ("-skip",)), "GOFLAGSSkip")
+        self.assertEqual(runner._first_regexp_component("TestPrivate/Child"), "TestPrivate")
+        self.assertEqual(runner._first_regexp_component("Test[P/r]ivate"), "Test[P/r]ivate")
+        self.assertEqual(runner._first_regexp_component("(TestPrivate)/Child"), "(TestPrivate)")
+        self.assertEqual(runner._first_regexp_component("(TestPrivate/Child)"), "(TestPrivate/Child)")
+        with self.assertRaisesRegex(RuntimeError, "requires a value"):
+            runner._effective_test_flag(["-run"], {}, ("-run",))
+        self.assertEqual(runner._listed_test_names(
+            "TestPrivate\nok  \texample.invalid/fixture\n"), {"TestPrivate"})
+        self.assertEqual(runner._listed_test_names(json.dumps(
+            {"Action": "output", "Output": "TestPrivate\n"})), {"TestPrivate"})
+        with self.assertRaisesRegex(RuntimeError, "invalid Go test listing JSON"):
+            runner._listed_test_names("{not json}\n")
+
+    def test_live_mcp_json_proof_requires_both_run_and_pass_events(self):
+        def event(name, action):
+            return json.dumps({"Action": action, "Test": name}) + "\n"
+
+        valid = "".join(event(name, action) for name in runner.LIVE_MCP_TESTS
+                        for action in ("run", "output", "pass"))
+        runner.live_mcp_proof(io.StringIO(valid))
+        cases = {
+            "one test skipped": valid.replace(
+                event(runner.LIVE_MCP_TESTS[1], "run"),
+                event(runner.LIVE_MCP_TESTS[1], "skip")),
+            "one test missing": event(runner.LIVE_MCP_TESTS[0], "run")
+            + event(runner.LIVE_MCP_TESTS[0], "pass"),
+            "pass without run": valid.replace(
+                event(runner.LIVE_MCP_TESTS[0], "run"), ""),
+            "test failure": valid.replace(
+                event(runner.LIVE_MCP_TESTS[0], "pass"),
+                event(runner.LIVE_MCP_TESTS[0], "fail")),
+            "failure after pass": valid + event(runner.LIVE_MCP_TESTS[0], "fail"),
+            "invalid JSON": "{not json}\n",
+        }
+        for label, document in cases.items():
+            with self.subTest(label=label), self.assertRaises(RuntimeError):
+                runner.live_mcp_proof(io.StringIO(document))
+        with self.assertRaisesRegex(RuntimeError, "invalid live MCP proof event"):
+            runner.live_mcp_proof(io.StringIO("[]\n"))
+
+    @unittest.skipUnless(shutil.which("go"), "Go is required for native overlay integration")
+    def test_run_selection_rejects_zero_matches_and_honors_effective_flags(self):
+        with patch.dict(os.environ, {"GOFLAGS": "", "GOPROXY": "off", "GOSUMDB": "off"}):
+            with self.assertRaisesRegex(RuntimeError, "matched no top-level tests"):
+                runner.run(["test", "-run", "TestMissing", "./..."], self.root)
+            self.assertEqual(runner.run(
+                ["test", "-run", "TestMissing", "-run=TestPrivate", "./..."], self.root), 0)
+            self.assertEqual(runner.run(
+                ["test", "-run=TestPrivate/Missing", "./..."], self.root), 0)
+            with self.assertRaisesRegex(RuntimeError, "after -skip"):
+                runner.run(["test", "-run=TestPrivate", "-skip", "TestPrivate", "./..."],
+                           self.root)
+            with self.assertRaisesRegex(RuntimeError, "after -skip"):
+                runner.run(["test", "-run=TestPrivate", "-skip", "Test[P/r]rivate", "./..."],
+                           self.root)
+            self.assertEqual(runner.run(
+                ["test", "-run=TestPrivate", "-skip", "TestMissing", "./..."], self.root), 0)
+            # A slash-separated skip can filter every child while the matched
+            # top-level parent still runs, so it cannot make this a zero-test run.
+            self.assertEqual(runner.run(
+                ["test", "-run=TestPrivate", "-skip", "TestPrivate/Child", "./..."], self.root), 0)
+            with patch.dict(os.environ, {"GOFLAGS": "-run=TestMissing"}):
+                with self.assertRaisesRegex(RuntimeError, "matched no top-level tests"):
+                    runner.run(["test", "./..."], self.root)
+                self.assertEqual(runner.run(
+                    ["test", "-run=TestPrivate", "./..."], self.root), 0)
+            # Performance probes intentionally disable tests while measuring
+            # benchmarks; the zero-test guard must not reject that explicit mode.
+            self.assertEqual(runner.run(
+                ["test", "-run=^$", "-bench=.", "./..."], self.root), 0)
 
     @unittest.skipUnless(shutil.which("go"), "Go is required for native overlay integration")
     def test_native_private_access_fixture_paths_and_test_registration(self):

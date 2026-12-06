@@ -113,9 +113,10 @@ retry attempts. Use the dashboard capture drawer when full bodies are needed.
 `query` accepts `--query-timeout DURATION`; the default is the shipped MCP
 query bound, and an explicit value must be greater than zero. The shared HTTP
 client carries that shipped bound on its query path too, which is the one
-`chart` takes. The statement must be a single `SELECT` without a semicolon,
-using the same pre-check as the MCP query tool. The SQL text is sent as one `q`
-parameter and is never logged.
+`chart` takes. The statement must be a single `SELECT` or allowlisted
+read-only `PRAGMA` without a semicolon, using the same pre-check as the MCP
+query tool; the proxy's allowlist remains the authority. The SQL text is sent
+as one `q` parameter and is never logged.
 
 `chart` prints the server-authoritative series: bucket geometry, percentile and
 stat arrays, blended cost per million tokens and the buckets themselves. Its

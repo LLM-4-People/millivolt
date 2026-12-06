@@ -141,7 +141,8 @@ func TestIndexAndFaviconMethods(t *testing.T) {
 		t.Fatalf("HEAD / leaked %d body bytes", rec.Body.Len())
 	}
 	// The shell carries no inline script, so the policy claims script-src
-	// without 'unsafe-inline'; the two inline style attributes keep the
+	// without 'unsafe-inline'; the inline style attributes (theme preview
+	// heights, core-rendered palette colors and meter fills) keep the
 	// attribute allowance on style-src.
 	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'none'") ||
 		!strings.Contains(got, "object-src 'none'") || !strings.Contains(got, "base-uri 'none'") ||

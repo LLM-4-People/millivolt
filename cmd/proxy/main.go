@@ -27,6 +27,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/logging"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
+	"github.com/LLM-4-People/millivolt/internal/plugins"
 	"github.com/LLM-4-People/millivolt/internal/proxy"
 	"github.com/LLM-4-People/millivolt/internal/storage"
 	"github.com/LLM-4-People/millivolt/internal/web"
@@ -53,6 +54,17 @@ var (
 	liveConfigPath     string
 	liveListenOverride string
 	liveDBOverride     string
+	// livePluginDirOverride is the -plugin-dir flag value, applied by the
+	// same applyCLIOverrides owner as listen/db and stripped from Settings
+	// write-back by the same Overrides map.
+	livePluginDirOverride string
+	// livePluginTrust is the boot-loaded plugin trust store. Trust changes
+	// are boot-bound; reload re-merges rule packs with this one verifier.
+	livePluginTrust *plugins.Trust
+	// livePluginCredentials is the boot-loaded scoped credential store. The
+	// operator gate admits its digests on /mcp and on the MCP transport's
+	// marked internal calls; the full operator token remains the superset.
+	livePluginCredentials *plugins.Credentials
 	// dashPayload memoizes the bootstrap's exported config payload by live
 	// config POINTER identity: a reload always publishes a fresh clone, so the
 	// cache is invalidated by the swap itself and never by a time window. It
@@ -63,28 +75,76 @@ var (
 	modelCanonMemo config.ModelCanonMemo
 )
 
+// methodRefusal is the one method decision behind rejectUnless and
+// rejectUnlessJSON: it reports whether the request's method is refused and
+// the reason text, which is the audit twin of the answer body, so a refusal
+// and its audit line can never word themselves differently. A handler may
+// name several supported methods; with several, the reason joins them with
+// a comma ("GET, POST only (request was DELETE)").
+func methodRefusal(r *http.Request, methods ...string) (reason string, refused bool) {
+	for _, allowed := range methods {
+		if r.Method == allowed {
+			return "", false
+		}
+	}
+	return strings.Join(methods, ", ") + " only (request was " + r.Method + ")", true
+}
+
+// allowedMethods is the Allow header of a method gate: the supported methods
+// in the order the handler named them.
+func allowedMethods(methods []string) string {
+	return strings.Join(methods, ", ")
+}
+
+// eitherOnly is the answer body of a method gate with several supported
+// methods ("GET or POST only"). One method keeps each gate's own wording.
+func eitherOnly(methods []string) string {
+	return strings.Join(methods, " or ") + " only"
+}
+
 // rejectUnless is the RFC 9110 method gate for mux handlers in this
 // file. Mux patterns stay unmethoded so a wrong-method request cannot
-// fall through to the LLM proxy; Allow lists the one supported method. The
-// returned reason is the audit twin of the answer body, so a refusal and its
-// audit line can never word themselves differently.
-func rejectUnless(w http.ResponseWriter, r *http.Request, method string) (refusal string) {
-	if r.Method == method {
+// fall through to the LLM proxy; Allow lists the supported methods.
+func rejectUnless(w http.ResponseWriter, r *http.Request, methods ...string) (refusal string) {
+	reason, refused := methodRefusal(r, methods...)
+	if !refused {
 		return ""
 	}
-	w.Header().Set("Allow", method)
-	adminjson.WriteError(w, http.StatusMethodNotAllowed, method+" only")
-	return method + " only (request was " + r.Method + ")"
+	w.Header().Set("Allow", allowedMethods(methods))
+	answer := methods[0] + " only"
+	if len(methods) > 1 {
+		answer = eitherOnly(methods)
+	}
+	adminjson.WriteError(w, http.StatusMethodNotAllowed, answer)
+	return reason
+}
+
+// rejectUnlessJSON is rejectUnless for the operator surfaces whose error
+// contract is an application/json body (adminjson.WriteErrorJSON): same
+// method decision, same Allow header, same audit twin.
+func rejectUnlessJSON(w http.ResponseWriter, r *http.Request, methods ...string) (refusal string) {
+	reason, refused := methodRefusal(r, methods...)
+	if !refused {
+		return ""
+	}
+	w.Header().Set("Allow", allowedMethods(methods))
+	answer := methods[0]
+	if len(methods) > 1 {
+		answer = eitherOnly(methods)
+	}
+	adminjson.WriteErrorJSON(w, http.StatusMethodNotAllowed, answer)
+	return reason
 }
 
 // newHTTPServer builds the proxy's http.Server: the caller-supplied request
 // timeouts (the boot config's values, or the live config's read under liveMu
-// by the restart handoff's clone), no WriteTimeout (it would cut off
-// long-lived SSE streams), and the shared base context cancelled on shutdown
-// so in-flight SSE streams abort immediately and Shutdown is never gated on
-// their timeout. The main server and the restart handoff's clone share this
-// one constructor.
-func newHTTPServer(handler http.Handler, readHeaderTimeout, idleTimeout time.Duration, policy func() deadlinePolicy, srvCtx context.Context) *http.Server {
+// by the restart handoff's clone), the inbound request-header byte cap
+// (over-cap headers answer 431 before any handler), no WriteTimeout (it would
+// cut off long-lived SSE streams), and the shared base context cancelled on
+// shutdown so in-flight SSE streams abort immediately and Shutdown is never
+// gated on their timeout. The main server and the restart handoff's clone
+// share this one constructor.
+func newHTTPServer(handler http.Handler, readHeaderTimeout, idleTimeout time.Duration, maxHeaderBytes int, policy func() deadlinePolicy, srvCtx context.Context) *http.Server {
 	return &http.Server{
 		// The deadline layer arms a per-request body-read bound and a per-write
 		// progress bound, so no handler can pin a connection forever while the
@@ -92,6 +152,7 @@ func newHTTPServer(handler http.Handler, readHeaderTimeout, idleTimeout time.Dur
 		Handler:           secureTransportHeaders(deadlineHandler{next: handler, policy: policy}),
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 		// No WriteTimeout: it would cut off long-lived SSE streams.
 		BaseContext: func(net.Listener) context.Context { return srvCtx },
 	}
@@ -194,6 +255,52 @@ func fatalDrain(format string, args ...any) {
 	os.Exit(1)
 }
 
+// pluginDocuments carries the boot-loaded plugin policy: the scoped credential
+// store, the trust store, the rule-pack-merged config and the committed locks.
+// A disabled platform opens no plugin document: every store is nil and the
+// config passes through unmerged, so a malformed or missing trust, credential,
+// lock or pack file cannot fail a disabled boot, and the nil credential store
+// makes the operator gate refuse every scoped /mcp admission (H3).
+type pluginDocuments struct {
+	credentials *plugins.Credentials
+	trust       *plugins.Trust
+	locks       *plugins.Locks
+	cfg         *config.Config
+}
+
+// loadPluginDocuments is the one plugin document boot-order owner: credentials
+// -> trust -> rule packs (merged under the same trust verifier) -> locks. The
+// static archive-set verifier is separate and read-only: LoadDirWithPolicy runs
+// it for boot and Verify, and restore calls it directly without loading guests.
+// The plugins_enabled switch gates the whole order before any document is opened.
+// Every enabled failure is fail-closed with its named document class; a
+// malformed trust or lock document never boots a partially verified plugin
+// set. Config path validity is separate and still runs at load while disabled
+// (config.Validate owns it); a typo-in-path stays silent until the status
+// path string shows it.
+func loadPluginDocuments(cfg *config.Config) (*pluginDocuments, error) {
+	if !cfg.PluginsEnabled {
+		return &pluginDocuments{cfg: cfg}, nil
+	}
+	credentials, err := plugins.LoadCredentials(cfg.PluginCredentialsFile)
+	if err != nil {
+		return nil, fmt.Errorf("plugin credentials: %w", err)
+	}
+	trust, err := plugins.LoadTrust(cfg.PluginTrustFile)
+	if err != nil {
+		return nil, fmt.Errorf("plugin trust: %w", err)
+	}
+	merged, _, err := config.ApplyRulePacks(cfg, trust.RulePackVerifier(cfg.PluginDir))
+	if err != nil {
+		return nil, fmt.Errorf("rule packs: %w", err)
+	}
+	locks, err := plugins.LoadLocks(cfg.PluginLockFile)
+	if err != nil {
+		return nil, fmt.Errorf("plugin locks: %w", err)
+	}
+	return &pluginDocuments{credentials: credentials, trust: trust, locks: locks, cfg: merged}, nil
+}
+
 // storageOptions is the one translation from configuration to the durable
 // store's runtime options. Serving and the offline -migrate-db mode share it,
 // so a schema-normalizing open uses the same limits as a real boot.
@@ -223,6 +330,7 @@ func main() {
 	// real config. Empty = keep the config-file/default value.
 	listenOverride := flag.String("listen", "", "override listen address (e.g. 127.0.0.1:8081); keeps instances on distinct ports")
 	dbOverride := flag.String("db-path", "", `override storage DB path ("" = config value; "none" = disable durable storage)`)
+	pluginDirOverride := flag.String("plugin-dir", "", "override plugin dir (rule packs and modules; empty = config value)")
 	// Offline migration: open the named database, apply every schema migration
 	// and one-time repair, then exit without serving. The documentation-copy
 	// workflow uses it to normalize a derived publication before sealing its
@@ -240,6 +348,7 @@ func main() {
 	liveConfigPath = *configPath
 	liveListenOverride = *listenOverride
 	liveDBOverride = *dbOverride
+	livePluginDirOverride = *pluginDirOverride
 	outputs := 0
 	for _, enabled := range []bool{*printVersion, *printConfig, *printExampleConfig} {
 		if enabled {
@@ -309,6 +418,36 @@ func main() {
 	recordReloadStatus(true, "", skipped, nil)
 	if err := applyCLIOverrides(cfg); err != nil {
 		log.Fatalf("config: %v", err)
+	}
+	// Plugin platform boot order: credentials -> trust -> rule packs (merged
+	// under the same trust verifier) -> locks -> runtime. The enable switch
+	// gates the whole order: a disabled platform opens no plugin document and
+	// admits no scoped credential (H3). Every enabled failure is fail-closed
+	// with one log line before the fatal exit; a malformed trust or lock
+	// document never boots a partially verified plugin set.
+	docs, err := loadPluginDocuments(cfg)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	cfg = docs.cfg
+	trust := docs.trust
+	livePluginCredentials = docs.credentials
+	livePluginTrust = trust
+	locks := docs.locks
+	var pluginRuntime *plugins.Runtime
+	var pluginDelivery *pluginDelivery
+	if cfg.PluginsEnabled {
+		pluginRuntime, err = plugins.NewRuntime(context.Background())
+		if err != nil {
+			log.Fatalf("plugin runtime: %v", err)
+		}
+		pluginRuntime.SetLockPath(cfg.PluginLockFile)
+		pluginRuntime.SetHTTPAllowHosts(cfg.PluginHTTPAllowHosts)
+		pluginRuntime.SetBootRecovery(cfg.PluginBootRecovery)
+		if err := pluginRuntime.LoadDirWithPolicy(context.Background(), cfg.PluginDir, trust, locks); err != nil {
+			log.Fatalf("plugin modules: %v", err)
+		}
+		pluginDelivery = newPluginDelivery(pluginRuntime)
 	}
 	// Publish the operator's classification extensions before storage opens:
 	// the one-time in_band_status backfill classifies legacy rows, and it must
@@ -394,6 +533,11 @@ func main() {
 	if store != nil {
 		proxySrv.AttachPausePersist(store)
 	}
+	if pluginDelivery != nil {
+		// The request path only enqueues; the dispatcher goroutine owns the
+		// guest fan-out (R1-4). Wired before serving starts.
+		proxySrv.PluginHook = pluginDelivery.publish
+	}
 	// Publish live state for config reload (SIGHUP + /admin/reload).
 	liveCfg = cfg
 	bootCfg = cfg.Clone()
@@ -403,10 +547,12 @@ func main() {
 
 	// The operator gate's credential is process-bound (env only, re-read on
 	// restart or handoff, never on reload). Failing the boot on an invalid
-	// credential keeps deny-by-default honest - no silent weaker policy.
+	// credential keeps deny-by-default honest - no silent weaker policy. The
+	// boot-loaded scoped credential store rides the same gate: scoped
+	// digests are admitted only on /mcp and the marked internal MCP calls.
 	// The trust list, unlike the credential, hot-reloads: the resolver reads
 	// the live snapshot per request (the drainTimeout precedent below).
-	gate := newOperatorGate(mustOperatorToken(), newTrustedProxiesResolver())
+	gate := newOperatorGateWithCredentials(mustOperatorToken(), livePluginCredentials, newTrustedProxiesResolver())
 
 	mux, handler := newOperatorMux(gate, cfg)
 	// Liveness and readiness are the open server routes besides inference:
@@ -451,6 +597,16 @@ func main() {
 	agg.Throttle = func() any { return proxySrv.ThrottleSnapshot() }
 	agg.Debug = func() any { return proxySrv.DebugSnapshot() }
 	agg.Storm = func() any { return proxySrv.StormSnapshot() }
+	// The plugin status view rides the bootstrap with the same document as
+	// GET /admin/plugins. A nil runtime answers the disabled, empty status,
+	// so the section is safe when plugins are off; the config half reads the
+	// boot snapshot because every plugin key is boot-bound, while the pack
+	// origins read the LIVE merged snapshot (a reload re-merges packs). The
+	// validated revision echo lets the provider omit unchanged descriptors
+	// (F16); the admin GETs and the embedded seed always answer full.
+	agg.Plugins = func(pluginsRev string) any {
+		return pluginBootstrapDocument(pluginsRev, pluginRuntime, bootCfg, pluginDelivery, trust, liveRulePackOrigins)
+	}
 	// Model canonicalization rules (config.CanonicalModel semantics) ride the
 	// bootstrap so the client mirror groups identically to the server fold;
 	// read live per request so a Settings save hot-applies on the next tick.
@@ -499,6 +655,14 @@ func main() {
 	mux.Handle(string(mcp.RouteConfig), adminConfigHandler())
 	registerBackupRoutes(mux)
 
+	// Plugin management: the one registration owner maps every plugin route
+	// from the boot-bound enable switch. Enabled, the boot-loaded runtime and
+	// trust store are the policy owners and the source client is the
+	// allowlisted GitHub fetcher; disabled, every mutation answers the one
+	// refusal and the status document still renders the off state (H3).
+	pluginSource := plugins.NewGitHubSource()
+	registerPluginAdminRoutes(mux, pluginRuntime, bootCfg, pluginDelivery, trust, pluginSource, liveRulePackOrigins)
+
 	mux.HandleFunc(string(mcp.RouteReload), reloadHandler())
 
 	// Root serves the dashboard; web.DashPrefix is the allowlisted CSS/JS
@@ -539,6 +703,12 @@ func main() {
 			if err := store.Close(); err != nil {
 				logging.Printf("", "storage close: %v", err)
 			}
+		}
+		// Plugin fan-out drains last: the delivery shutdown cancels the
+		// dispatcher's drain context (in-flight guest calls terminate),
+		// accounts the remaining queued events, and closes the runtime.
+		if pluginDelivery != nil {
+			pluginDelivery.shutdown()
 		}
 	}
 	processDrain = drainStore
@@ -583,7 +753,7 @@ func main() {
 			responseWrite: liveCfg.ResponseWriteTimeout,
 		}
 	}
-	httpSrv := newHTTPServer(handler, cfg.ReadHeaderTimeout, cfg.IdleTimeout, deadlinePolicyFn, srvCtx)
+	httpSrv := newHTTPServer(handler, cfg.ReadHeaderTimeout, cfg.IdleTimeout, int(cfg.RequestHeaderMaxBytes), deadlinePolicyFn, srvCtx)
 	// Serve in a goroutine; main blocks on the shutdown signal so we can shut
 	// down gracefully and close storage only after in-flight requests finish.
 
@@ -603,8 +773,9 @@ func main() {
 			// reloadConfig (the drainTimeout precedent below).
 			liveMu.Lock()
 			readHeaderTimeout, idleTimeout := liveCfg.ReadHeaderTimeout, liveCfg.IdleTimeout
+			maxHeaderBytes := int(liveCfg.RequestHeaderMaxBytes)
 			liveMu.Unlock()
-			return newHTTPServer(handler, readHeaderTimeout, idleTimeout, deadlinePolicyFn, srvCtx)
+			return newHTTPServer(handler, readHeaderTimeout, idleTimeout, maxHeaderBytes, deadlinePolicyFn, srvCtx)
 		},
 		closeFeeds: buf.CloseFeeds,
 		flushStore: func(ctx context.Context) error {
@@ -643,6 +814,12 @@ func main() {
 		},
 		args:    os.Args[1:],
 		pidFile: *pidFile,
+		claimPluginDir: func() error {
+			return plugins.ClaimDir(cfg.PluginDir)
+		},
+		releasePluginDir: func() error {
+			return plugins.ReleaseDir(cfg.PluginDir)
+		},
 	})
 	// Self-restart eligibility rides the boot payload, so a binary that can
 	// never restart (a -trimpath build, no source tree, no go toolchain) does
@@ -856,6 +1033,18 @@ func lastReloadDropped() []string {
 	return append([]string{}, reloadStatus.droppedKeys...)
 }
 
+// liveRulePackOrigins reads the merged live snapshot's rule-pack origins
+// under liveMu, the one read owner shared by the Settings write-back guard
+// and the plugin status document's three call sites. The snapshot is
+// immutable after publication (a reload swaps the pointer, never the
+// object), so the returned slice is safe to encode after the lock is
+// released. A reload re-merges packs, so a boot-only read would go stale.
+func liveRulePackOrigins() []config.RulePackOrigin {
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	return liveCfg.RulePackOrigins
+}
+
 // adminConfigHandler wires the /admin/config handler. Boot and the reload
 // status tests share this one constructor so the ReloadStatus wiring
 // cannot silently drift out of main.
@@ -867,6 +1056,9 @@ func adminConfigHandler() *config.Handler {
 	if liveDBOverride != "" {
 		ov["db_path"] = liveDBOverride
 	}
+	if livePluginDirOverride != "" {
+		ov["plugin_dir"] = livePluginDirOverride
+	}
 	return &config.Handler{
 		Path:    liveConfigPath,
 		Startup: bootCfg,
@@ -876,6 +1068,17 @@ func adminConfigHandler() *config.Handler {
 			return liveCfg.Clone()
 		},
 		Overrides: ov,
+		// RulePacks reports the live snapshot's pack origins so the Settings
+		// write-back guard keeps pack-contributed keys out of the persisted
+		// file. The shared liveRulePackOrigins owner reads under liveMu; an
+		// empty set answers nil so serveGet keeps its empty-array default.
+		RulePacks: func() any {
+			origins := liveRulePackOrigins()
+			if len(origins) == 0 {
+				return nil
+			}
+			return origins
+		},
 		// Settings POST holds Handler.mu then reloadMu (Serialize), so its
 		// read/validate/write/reload cannot interleave with a backup restore
 		// (which holds reloadMu alone) or another reload trigger. Persist is
@@ -936,15 +1139,21 @@ func applyCLIOverrides(cfg *config.Config) error {
 	default:
 		cfg.DBPath = liveDBOverride
 	}
+	if livePluginDirOverride != "" {
+		cfg.PluginDir = livePluginDirOverride
+	}
 	return cfg.Validate()
 }
 
 // reloadConfig re-reads the config file and hot-applies the reloadable subset
 // to the running proxy with zero dropped requests. It returns the list of
 // startup-bound fields that changed (listen, storage write pipeline, Open/AggAPI
-// query timeout, HTTP server timeouts, history size): those consumers stay at
-// boot values, but the snapshot is still swapped (GET effective shows them)
-// and they are reported as restart_required. The live cfg pointer is
+// query timeout, HTTP server timeouts, history size, the plugin platform keys):
+// those consumers stay at boot values, and ForceStartupBound keeps the published
+// snapshot at the same boot values so the effective document reports the policy
+// the process actually runs (M1). The persisted changes are reported as
+// restart_required; next-boot consumers (backup staging and status) read the
+// persisted document, not the running snapshot. The live cfg pointer is
 // repointed to a fresh clone so a second reload diffs against the latest
 // snapshot.
 //
@@ -1068,8 +1277,33 @@ func reloadConfigLocked() ([]string, error) {
 	}
 	// Compute which startup-bound fields changed (these can't move on a live
 	// process) so we can report them as restart-required. Schema().HotReload
-	// is the single source of that classification.
+	// is the single source of that classification. The diff runs against the
+	// LOADED FILE before the boot-bound keys are forced back to boot values
+	// below: a persisted boot-bound change must surface as restart_required
+	// even though the live snapshot keeps the boot value (R1-15).
 	skipped := config.StartupBoundChanges(bootCfg, fresh)
+	// Rule packs re-merge on every reload under the boot-loaded trust
+	// verifier. Every boot-bound key is forced to its boot value first, so
+	// neither a pack nor a file edit can move the subsystem's boot shape on
+	// a live process, and the effective document reports the policy the
+	// process actually enforces (M1: plugin_trust_file included, so a
+	// persisted trust change cannot publish a state the boot verifier does
+	// not match). The merged snapshot carries RulePackOrigins for the
+	// Settings write-back guard. A failed merge keeps the current config.
+	packCfg := fresh.Clone()
+	if err := config.ForceStartupBound(packCfg, bootCfg); err != nil {
+		err = fmt.Errorf("boot-bound config: %w", err)
+		logging.Printf("", "config reload failed (keeping current): %v", err)
+		recordReloadStatus(false, err.Error(), dropped, nil)
+		return nil, err
+	}
+	fresh, _, err = config.ApplyRulePacks(packCfg, livePluginTrust.RulePackVerifier(packCfg.PluginDir))
+	if err != nil {
+		err = fmt.Errorf("rule packs: %w", err)
+		logging.Printf("", "config reload failed (keeping current): %v", err)
+		recordReloadStatus(false, err.Error(), dropped, nil)
+		return nil, err
+	}
 	// A changed provider_aliases map rewrites stored history through the
 	// single-conn write pool (same serialization a filtered Clear relies
 	// on). Run before the snapshot swap so a failed rename keeps the

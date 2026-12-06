@@ -1096,6 +1096,9 @@ if (!_wasHidden) armDashboardTicks();
 // A by-only hash change is view state: repaint the explorer and fetch just the
 // new breakdown, leaving the log window, chart, drawer and footer intact.
 onNavigate(() => {
+  // The routed hash also carries the operator's dashboard view (view/<id>);
+  // apply it on every navigation, including a scope change that returns early.
+  if (typeof syncDashView === 'function') syncDashView();
   const st = explorerState();
   const scopeKey = explorerScopeKey(st.filters);
   _routedHash = location.hash;
@@ -1195,6 +1198,15 @@ function fetchBootstrap(mode, after) {
   if (mode === 'resume' && feedId && lastSeq > 0) {
     q.push('since=' + String(lastSeq), 'feed=' + encodeURIComponent(feedId));
   }
+  // The plugin revision echo (F16): a matching echo lets the server omit the
+  // descriptor document, and the pane merges its retained descriptors by
+  // reference. Full resyncs omit the echo and always receive the full
+  // document; the retained owner is plugins.js. The revision is validated
+  // 64-hex, so it needs no URL escaping.
+  if (mode !== 'full' && typeof pluginRetainedRevision === 'function') {
+    const pluginsRev = pluginRetainedRevision();
+    if (pluginsRev) q.push('plugins_rev=' + pluginsRev);
+  }
   const embedded = mode === 'full' ? takeEmbeddedBootstrap() : null;
   const response = embedded ? Promise.resolve(embedded)
     : operatorJson('/metrics/bootstrap' + (q.length ? '?' + q.join('&') : ''));
@@ -1267,6 +1279,9 @@ function applyBootstrapState(p, revisions = captureOperatorRevisions()) {
   if (p.debug) applyDebugState(p.debug, revisions.debug);
   applyRestartState(p.restart);
   applyStormState(p.storm);
+  // The plugin management document rides the same bootstrap; apply it through
+  // the shared plugins gate (revision/busy) and its signature-gated renderer.
+  if (p.plugins && typeof applyPluginState === 'function') applyPluginState(p.plugins, revisions.plugins);
   if (p.storage && typeof p.storage.enabled === 'boolean' && isCount(p.storage.dropped)) {
     storageState = p.storage;
     refreshFooterState();
@@ -1278,6 +1293,7 @@ function bootDashboard() {
 }
 
 watchGallery(); // self-correcting gallery sizing from the very first paint
+watchChart(); // self-correcting plot sizing on view activation and layout change
 bootDashboard();
 if (window.isSecureContext && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});

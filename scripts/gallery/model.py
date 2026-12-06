@@ -74,6 +74,7 @@ SCENE_KEYS = MappingProxyType({
     "console": frozenset({"section", "viewport", "composer"}),
     "settings": frozenset({"category", "viewport"}),
     "drawer": frozenset({"viewport", "group"}),
+    "plugins": frozenset({"viewport", "selector", "staged"}),
     "attempts": frozenset({"viewport"}),
     "chart": frozenset({"preset", "pct", "viewport", "window"}),
     "chart-menu": frozenset({"viewport"}),
@@ -87,6 +88,7 @@ REQUIRED_KEYS = MappingProxyType({
     "console": frozenset({"section", "viewport"}),
     "settings": frozenset({"category", "viewport"}),
     "drawer": frozenset({"viewport"}),
+    "plugins": frozenset({"viewport"}),
     "attempts": frozenset({"viewport"}),
     "chart": frozenset({"preset", "viewport"}),
     "chart-menu": frozenset({"viewport"}),
@@ -156,7 +158,7 @@ def validate(stations: tuple[Station, ...], plates: tuple[Plate, ...]) -> None:
         group = plate.setup.get("group")
         if group is not None and group not in DRAWER_GROUPS:
             errors.append(f"{plate.id}: unknown drawer group {group!r}")
-        for flag in ("composer", "full_page"):
+        for flag in ("composer", "full_page", "staged"):
             if flag in plate.setup and not isinstance(plate.setup[flag], bool):
                 errors.append(f"{plate.id}: {flag} must be a boolean")
         if "require_fit" in plate.setup and not isinstance(plate.setup["require_fit"], str):

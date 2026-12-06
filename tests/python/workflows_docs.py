@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -11,6 +12,235 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from .workflows_support import ROOT, non_comment_lines, shell_declaration
+
+# The one docs-only validation command set: docs.yml and check.yml's
+# docs-only promotion validation must both run every line, because the full
+# unit gate does not run on Markdown-only pushes or docs-only promotions.
+# The gen lines byte-gate the generated Markdown surfaces (the SDK contract
+# and the skill references) on exactly those paths (R2-C4); both are offline
+# stdlib-only runs, so the docs job needs no module downloads. The bounded
+# config -run line guards the generated settings reference and the prose
+# default claims (R3-C3): docs/settings.md and the root prose pages classify
+# as docs-only, so their Go owners must run on this path too, not only in the
+# code-bearing shard. The bounded sdk -run line guards the hand-written skill
+# contract prose (SKILL.md, sdk/README.md, demo-plugins/README.md) whose pins
+# otherwise run only in the demos leg (R4-C2); sdk/go.mod is stdlib-only, so it
+# is offline too. The MCP documentation command owns docs/mcp.md and
+# docs/routes.md, and the bounded pluginpkg command owns the demo README
+# manifest examples. The readability line closes the root README.md wall-of-text
+# arm, the one non-embedded readability source (R4-C2). Go is already set up on
+# both consumers for the MCP line. The completeness census in
+# tests.python.workflows ties every non-embedded docs-only surface to a gate
+# here, so a new uncovered surface reddens instead of drifting green.
+DOCS_VALIDATION_COMMANDS = (
+    "python3 -m pip install --require-hashes -r requirements-docs.txt",
+    "python3 -B -m tests.repository_check",
+    "python3 -B -O -m tests.python.docs_readability",
+    "python3 -B -O -m tests.python.site",
+    "python3 -B -O -m tests.python.gallery",
+    "python3 -B -O -m tests.python.repository",
+    "python3 -B -O -m tests.python.workflows",
+    "python3 -B -O -m tests.python.mcp_docs",
+    "python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1",
+    "python3 -B -m tests.go test -mod=readonly ./internal/config -count=1 -run 'TestSettingsReferenceMatchesTheCode|TestSettingsReferenceCoversEveryOwner|TestProseDefaultsMatchTheSettingsReference'",
+    "python3 -B -m tests.go test -mod=readonly ./cmd/pluginpkg -count=1 -run '^TestDemoReadmeManifestExamples$'",
+    "(cd sdk && go run -mod=readonly ./cmd/gen -check)",
+    "(cd sdk && go run -mod=readonly ./cmd/gen -skill -check)",
+    "(cd sdk && go test -mod=readonly -count=1 -run 'TestSkillCapabilityListMatchesSchema|TestSkillBuildModeMatchesProducer|TestSkillAbiProseMatchesSchema|TestBuildModeCopyCompleteness' ./abi/v1/)",
+)
+
+
+# The non-embedded docs-only surface census (R4-C2). DOCS_VALIDATION_COMMANDS
+# is the enforced minimum; this census mechanically derives every docs-only-
+# classified surface (git ls-files matching the promotion classifier patterns)
+# and requires each to carry a declared classification. Embedded twins rely on
+# the site byte gate unless DOCS_TWIN_CONTRACTS requires an additional owner.
+# A COVERED surface names the owner gate that must be present in
+# DOCS_VALIDATION_COMMANDS; a DESCRIPTIVE-PROSE surface has no contract gate by
+# explicit declaration; a DEFERRED-AUTH surface names the user authorization its
+# gate landing is sequenced with. A new unclassified surface or a removed
+# COVERED gate reddens, so the hand-enumerated owner list cannot silently miss a
+# sibling surface.
+#
+# Gate identifiers are distinctive fragments of the owner command lines, not
+# copies: the census asserts some owner line carries the fragment, so removing
+# the line reddens without duplicating the command string here.
+DOCS_SURFACE_CLASSIFICATION = (
+    ("skills/millivolt-plugin/SKILL.md", "covered", "TestSkillCapabilityListMatchesSchema"),
+    ("skills/millivolt-plugin/references/*.md", "covered", "-skill -check"),
+    ("sdk/README.md", "covered", "TestSkillCapabilityListMatchesSchema"),
+    ("sdk/abi/v1/contract.md", "covered", "./cmd/gen -check)"),
+    ("demo-plugins/README.md", "covered", "TestSkillCapabilityListMatchesSchema"),
+    ("README.md", "covered", "tests.python.docs_readability"),
+    ("docs/images/brand/*", "covered", "tests.python.site"),
+    ("docs/images/diagrams/*", "descriptive-prose", None),
+    ("site-src/**", "covered", "tests.python.site"),
+    ("scripts/build_site.py", "covered", "tests.python.site"),
+    ("internal/docs/docs.json", "covered", "tests.python.site"),
+    ("requirements-docs.txt", "covered", "requirements-docs.txt"),
+    (".github/workflows/docs.yml", "covered", "tests.python.workflows"),
+    (".github/workflows/pages.yml", "covered", "tests.python.workflows"),
+    ("DESIGN.md", "covered", "TestProseDefaultsMatchTheSettingsReference"),
+    ("PRODUCT.md", "covered", "tests.python.repository"),
+    ("tests/README.md", "descriptive-prose", None),
+    (".github/pull_request_template.md", "descriptive-prose", None),
+    ("demo-plugins/dashboard-focus/README.md", "descriptive-prose", None),
+    ("demo-plugins/opencode-usage-limits/README.md", "descriptive-prose", None),
+)
+
+# Embedded docs.json twins normally rely on the site byte gate. These pages
+# also have source-owned contracts, so their twin row must carry that owner gate
+# on both docs-only paths. The census consults this table before its default
+# twin skip; an unlisted twin keeps the site-only contract.
+DOCS_TWIN_CONTRACTS = (
+    ("docs/mcp.md", "covered", "tests.python.mcp_docs"),
+    ("docs/routes.md", "covered", "tests.python.mcp_docs"),
+)
+
+# The gallery evidence gate (tests.python.gallery: render.check,
+# manifest.verify, caption pins and the capture-config byte check) runs on both
+# docs-only paths. The census derives the plate set from capture.json, so every
+# recaptured plate stays classified and a removed owner gate reddens.
+GALLERY_SURFACE_CLASSIFICATION = ("covered", "tests.python.gallery")
+
+
+def docs_census_registry(root: Path) -> tuple[set[str], set[str]]:
+    """Read and validate the embedded-twin and gallery registries."""
+    try:
+        document = json.loads((root / "internal/docs/docs.json").read_text(encoding="utf-8"))
+        pages = document["pages"]
+        if not isinstance(pages, list):
+            raise ValueError("docs.json pages must be a list")
+        twins = set()
+        for page in pages:
+            if not isinstance(page, dict) or not isinstance(page.get("path"), str):
+                raise ValueError("docs.json page must carry a string path")
+            twins.add(page["path"])
+        capture = json.loads((root / "docs/images/capture.json").read_text(encoding="utf-8"))
+        plates = capture["plates"]
+        if not isinstance(plates, list):
+            raise ValueError("capture plates must be a list")
+        gallery = {"docs/images/capture.json"}
+        for plate in plates:
+            if not isinstance(plate, dict) or not isinstance(plate.get("path"), str):
+                raise ValueError("capture plate must carry a string path")
+            gallery.add("docs/" + plate["path"])
+        return twins, gallery
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"cannot read the embedded twins or capture registry: {error}") from error
+
+
+def docs_surface_errors(surfaces, twins, gallery, commands,
+                        classifications=DOCS_SURFACE_CLASSIFICATION,
+                        twin_contracts=DOCS_TWIN_CONTRACTS,
+                        gallery_classification=GALLERY_SURFACE_CLASSIFICATION) -> list[str]:
+    """Classify an already discovered docs-only surface set."""
+    errors = []
+    contracts = {}
+    for path, kind, gate in twin_contracts:
+        if path in contracts:
+            errors.append(f"docs census: duplicate twin contract for {path}")
+        contracts[path] = (kind, gate)
+        if path not in twins:
+            errors.append(f"docs census: required twin {path} is absent from the embedded registry")
+    for surface in sorted(set(surfaces)):
+        if surface in twins:
+            contract = contracts.get(surface)
+            if contract is None:
+                continue
+            kind, gate = contract
+            if kind != "covered" or not gate:
+                errors.append(f"docs census: required twin {surface} must name a covered owner gate")
+            elif not any(gate in line for line in commands):
+                errors.append(f"docs census: required twin {surface} owner gate {gate!r} is absent from DOCS_VALIDATION_COMMANDS")
+            continue
+        if surface in gallery:
+            kind, gate = gallery_classification
+        else:
+            kind, gate = next(((kind, gate) for pattern, kind, gate in classifications
+                               if fnmatchcase(surface, pattern)), (None, None))
+        if kind is None:
+            errors.append(f"docs census: non-embedded docs-only surface {surface} has no classification")
+        elif kind == "covered" and (not gate or not any(gate in line for line in commands)):
+            errors.append(f"docs census: {surface} owner gate {gate!r} is absent from DOCS_VALIDATION_COMMANDS")
+    return errors
+
+
+def docs_surface_census_errors(patterns: str, *, root: Path | None = None) -> list[str]:
+    """Require every docs-only surface to carry its effective classification.
+
+    The surface set is derived mechanically: git ls-files matching the
+    promotion classifier's shell-case patterns (a case `*` matches `/`, which
+    fnmatchcase models). A docs.json twin normally relies on the site byte gate,
+    but DOCS_TWIN_CONTRACTS is consulted first so a required source contract
+    cannot disappear behind that skip. The gallery evidence set comes from the
+    capture registry, so a recaptured plate stays classified while an
+    unregistered new image reddens as unclassified.
+    """
+    root = Path(__file__).resolve().parents[2] if root is None else root
+    result = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True,
+                            text=True, timeout=30, check=False)
+    if result.returncode != 0:
+        return ["docs census: git ls-files failed: " + (result.stderr or result.stdout).strip()]
+    try:
+        twins, gallery = docs_census_registry(root)
+    except ValueError as error:
+        return ["docs census: " + str(error)]
+    case_patterns = patterns.split()
+    surfaces = [surface for surface in result.stdout.splitlines()
+                if any(fnmatchcase(surface, pattern) for pattern in case_patterns)]
+    return docs_surface_errors(surfaces, twins, gallery, DOCS_VALIDATION_COMMANDS)
+
+
+def docs_census_behavior_errors() -> list[str]:
+    """Exercise every census refusal and the covered gallery gate."""
+    commands = DOCS_VALIDATION_COMMANDS
+    required_twins = {"docs/mcp.md", "docs/routes.md"}
+    without_mcp = tuple(line for line in commands if "tests.python.mcp_docs" not in line)
+    without_readability = tuple(line for line in commands if "tests.python.docs_readability" not in line)
+    without_gallery = tuple(line for line in commands if "tests.python.gallery" not in line)
+    cases = (
+        ("unclassified surface", ["docs/new.md"], required_twins, set(), commands, "no classification"),
+        ("covered surface with gate removed", ["README.md"], required_twins, set(),
+         without_readability, "owner gate"),
+        ("gallery surface with gate removed", ["docs/images/capture.json"], required_twins,
+         {"docs/images/capture.json"}, without_gallery, "owner gate"),
+        ("required twin with gate removed", ["docs/mcp.md"], required_twins, set(),
+         without_mcp, "required twin"),
+        ("duplicate twin contract", [], required_twins, set(), commands, "duplicate twin",
+         (("docs/mcp.md", "covered", "tests.python.mcp_docs"),
+          ("docs/mcp.md", "covered", "tests.python.mcp_docs"))),
+    )
+    errors = []
+    for case in cases:
+        label, surfaces, twins, gallery, selected_commands, needle, *rest = case
+        selected = docs_surface_errors(
+            surfaces, twins, gallery, selected_commands,
+            twin_contracts=rest[0] if rest else DOCS_TWIN_CONTRACTS)
+        if not any(needle in error for error in selected):
+            errors.append(f"workflows self-check: docs census {label} must fail with {needle!r}")
+    covered_gallery = docs_surface_errors(
+        ["docs/images/capture.json"], {"docs/mcp.md", "docs/routes.md"},
+        {"docs/images/capture.json"}, commands)
+    if covered_gallery:
+        errors.append("workflows self-check: the covered gallery gate must stay classified")
+    with tempfile.TemporaryDirectory(prefix="millivolt-docs-census-") as temp:
+        root = Path(temp)
+        (root / "internal/docs").mkdir(parents=True)
+        (root / "docs/images").mkdir(parents=True)
+        (root / "internal/docs/docs.json").write_text('{"pages": "bad"}', encoding="utf-8")
+        (root / "docs/images/capture.json").write_text('{"plates": []}', encoding="utf-8")
+        try:
+            docs_census_registry(root)
+        except ValueError as error:
+            if "pages must be a list" not in str(error):
+                errors.append(f"workflows self-check: malformed registry must name its defect: {error}")
+        else:
+            errors.append("workflows self-check: a malformed embedded registry must fail")
+        git_errors = docs_surface_census_errors("docs/**", root=root)
+        if not any("git ls-files failed" in error for error in git_errors):
+            errors.append("workflows self-check: a git ls-files failure must fail the census")
+    return errors
 
 
 def github_glob(pattern: str, path: str) -> bool:
@@ -183,8 +413,15 @@ RELEASE_PATH_SAMPLES = (
     ("cmd/proxy/main.go", True),
     ("internal/docs/docs.go", True),
     ("internal/docs/docs.json", False),
+    ("internal/plugins/wasmfixture/wasmfixture.go", False),
     ("internal/web/static/js/theme_boot.js", True),
     ("scripts/licenses/main.go", True),
+    # Nested SDK, demo, skill and packaging modules are build inputs or
+    # operator tooling, not files copied into the proxy image.
+    ("sdk/abi/v1/schema.go", False),
+    ("demo-plugins/dashboard-focus/main.go", False),
+    ("skills/millivolt-plugin/SKILL.md", False),
+    ("cmd/pluginpkg/main.go", False),
     # Everything else is release-free. Tests and workflows still need the
     # full gate when they are not docs-only, but they do not ship.
     ("docs/operations.md", False),
@@ -254,10 +491,12 @@ def release_pattern_errors(patterns: str) -> list[str]:
 
 
 def release_exemption_errors(exemptions: str) -> list[str]:
-    """Keep generated documentation content out of the release trigger."""
-    if "internal/docs/docs.json" not in exemptions.split():
-        return ["check.yml: the generated docs index must be release-free"]
-    return []
+    """Keep generated docs and test-only fixture builders out of releases."""
+    errors = []
+    for pattern in ("internal/docs/docs.json", "internal/plugins/wasmfixture/**"):
+        if pattern not in exemptions.split():
+            errors.append(f"check.yml: {pattern} must be release-free")
+    return errors
 
 
 def dockerfile_copy_sources(text: str) -> list[str]:

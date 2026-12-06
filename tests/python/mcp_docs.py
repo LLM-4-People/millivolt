@@ -8,7 +8,8 @@ This module reads the real owners instead of trusting a copy:
 * every registered tool is exactly one docs/mcp.md table row, in order;
 * every "<n> tools" mention in tracked Markdown equals the registration count;
 * every route the MCP client owns appears in the operations route table;
-* every operator path docs/mcp.md names is a route the client owns.
+* every operator path docs/mcp.md names is a route the client owns;
+* the shared query surface documents its allowlisted read-only PRAGMA arm.
 """
 
 import re
@@ -80,6 +81,24 @@ class MCPDocs(unittest.TestCase):
         owned = set(owned_routes().values())
         named = set(DOC_PATH.findall(MCP_DOC.read_text(encoding="utf-8")))
         self.assertEqual(named - owned, set())
+
+    def test_query_surface_documents_the_pragma_arm(self):
+        """The shared query gate accepts allowlisted read-only PRAGMAs, so the
+        tool row, the route row and the accepted-surface section must name
+        them; a doc cannot silently drift back to SELECT-only. The allowlist
+        itself has one owner, internal/storage/query_pragma.go, and is not
+        restated here."""
+        query_row = next(line for line in MCP_DOC.read_text(encoding="utf-8").splitlines()
+                         if line.startswith("| `query` |"))
+        self.assertIn("PRAGMA", query_row)
+        routes = ROUTES.read_text(encoding="utf-8")
+        route_row = next(line for line in routes.splitlines()
+                         if line.startswith("| `GET /metrics/query"))
+        self.assertIn("PRAGMA", route_row)
+        start = routes.index("The gated query route")
+        surface = routes[start:routes.index("Column meanings come from", start)]
+        self.assertIn("PRAGMA", surface)
+        self.assertIn("allowlist", surface)
 
 
 if __name__ == "__main__":

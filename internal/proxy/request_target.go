@@ -174,6 +174,7 @@ func resolveTarget(r *http.Request, cfg *config.Config) (*target, error) {
 		baseURL:    strings.TrimRight(baseURL, "/"),
 		authHeader: "Authorization",
 		authPrefix: "Bearer ",
+		host:       parsed.Host,
 		// The provider label is derived from the base URL, never supplied by
 		// the client, so a given upstream always maps to the same identity in
 		// the dashboard regardless of what each client calls it.

@@ -8,10 +8,13 @@ import tempfile
 from pathlib import Path
 
 from .workflows_docs import (
+    DOCS_VALIDATION_COMMANDS,
     WORKFLOW_FAMILY_GLOB,
     WORKFLOW_FAMILY_YAML_GLOB,
     WORKFLOW_SUFFIXES,
     docs_coverage_errors,
+    docs_census_behavior_errors,
+    docs_surface_census_errors,
     github_glob,
     github_glob_errors,
 )
@@ -199,14 +202,7 @@ def check_docs_site(checks: dict, errors: list[str]) -> None:
     if "pull_request" not in docs_on:
         errors.append("docs.yml: docs site changes need a pull request trigger")
     docs_text = all_run_text(docs)
-    docs_commands = (
-        "python3 -m pip install --require-hashes -r requirements-docs.txt",
-        "python3 -B -m tests.repository_check",
-        "python3 -B -O -m tests.python.site",
-        "python3 -B -O -m tests.python.repository",
-        "python3 -B -O -m tests.python.workflows",
-        "python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1",
-    )
+    docs_commands = DOCS_VALIDATION_COMMANDS
     missing_docs = missing_commands(docs_text, docs_commands)
     if missing_docs:
         errors.append("docs.yml: docs-only validation is missing command lines: "
@@ -214,6 +210,12 @@ def check_docs_site(checks: dict, errors: list[str]) -> None:
     for command in docs_commands:
         if not missing_commands(comment_commands(docs_text, (command,)), (command,)):
             errors.append(f"workflows self-check: a commented-out docs command must fail: {command}")
+    # The completeness census derives every non-embedded docs-only surface from
+    # the same classifier patterns the promotion uses and requires a declared
+    # classification with its COVERED gate present in the owner list (R4-C2).
+    required_env = (checks.get("jobs", {}).get("required", {}).get("env", {}) or {})
+    errors.extend(docs_surface_census_errors(str(required_env.get("DOCS_PATH_PATTERNS", ""))))
+    errors.extend(docs_census_behavior_errors())
     docs_paths = docs_push.get("paths") or []
     docs_pr_paths = (docs_on.get("pull_request") or {}).get("paths") or []
     if docs_paths != docs_pr_paths:

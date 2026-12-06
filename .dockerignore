@@ -26,6 +26,8 @@
 **/*.out
 **/*.prof
 **/*.pprof
+**/*.wasm
+**/*.mvplugin
 **/*.db
 **/*.db-*
 **/*.sqlite

@@ -197,8 +197,236 @@ exports as sensitive data.
 This helper backs up the database, not configuration. Operators can also
 download a self-checked config and/or database archive from
 [Settings backup and restore](containers.md#settings-backup-and-restore). For image-only
-deployments and both persistent volumes, use
+deployments and the persistent volumes, use
 [container backup and restore](containers.md#image-only-backup-and-restore).
+
+Plugin state is outside the Settings archive: the archives and rule packs in
+`plugin_dir`, the trust, lock and credentials files beside the operator config,
+and the optional inbox are separate files on their volumes. Back them up with
+those volumes.
+
+A config restore preflights the restored plugin documents with
+the same boot order (credentials, trust, rule packs, locks), then runs the shared
+read-only static plugin-set verifier against the effective config under CLI
+overrides. It refuses an enabled config whose documents or archives would fail
+the next boot before writing anything. The verifier checks archive shape, trust,
+committed pins, the version floor, duplicate ids, compile/export shape, pending
+transaction state and boot-recovery eligibility. It does not claim the live
+plugin directory, adopt, sweep, recover, save locks, instantiate guests or run
+lifecycle functions. A disabled platform opens no plugin document or archive and
+a missing lock is empty committed state.
+
+## Plugin operations
+
+The optional plugin platform is deny by default and boot-bound. Enable it with
+`plugins_enabled`, set `plugin_dir`, and configure trust, pins, credentials,
+inbox, downloads and the fetch allowlist as needed. Every plugin key is
+restart-bound; the generated [settings reference](settings.md#plugins) lists each
+field's default and range. The [plugin ecosystem](plugin-ecosystem.md) owns the
+model and the [package contract](plugin-package.md) owns the archive rules.
+
+### Produce and trust a package
+
+The producer builds, signs, packages and verifies one archive through the real
+core host before writing it:
+
+```sh
+go run ./cmd/pluginpkg -dir demo-plugins/dashboard-focus -out /tmp/packages \
+  -key /path/to/operator.key -signer release
+```
+
+Without `-key` it generates a scratch development key; `-save-key` persists the
+seed so a second run reproduces the exact archive. The stdout summary carries
+`ed25519_public`; put it in the operator trust file, which holds public keys only:
+
+```json
+{"keys": [{"id": "release", "ed25519_public": "<64 lowercase hex>"}]}
+```
+
+With no `plugin_trust_file`, unsigned development manifests and rule packs load.
+With trust configured, every manifest and rule pack must verify, and remote
+installs always require trust. A configured trust file with zero keys is a
+misconfiguration and fails boot. Never commit a private signing key.
+
+### Install, update, rollback
+
+Both `plugin_dir` and `plugin_lock_file` must be configured before any
+management mutation; otherwise the route refuses with 400. Install accepts one
+multipart upload, one GitHub release source, or an inbox scan. All three stage
+verified files and report `restart_required: true`; restart to load them, then
+re-check status.
+
+```sh
+curl -X POST http://127.0.0.1:8080/admin/plugins/install \
+  -H "Authorization: Bearer $MILLIVOLT_OPERATOR_TOKEN" \
+  -F "file=@/tmp/packages/dashboard-focus.mvplugin"
+```
+
+A GitHub source needs `plugin_downloads_enabled`, a configured trust file,
+`plugin_dir` and `plugin_lock_file`; enabling downloads without any one of those
+dependencies is refused at config load by name.
+
+The inbox needs `plugin_inbox_dir` and the same storage pair. The inbox is a
+queue: a committed scan removes each installed archive after its audit receipt,
+so rescans report no new work,
+while invalid files stay in place with a per-file failure report. Update checks
+report newer verified candidates
+without mutating files; an update stages one newer release and retains the
+verified current archive for rollback. A current archive that no longer matches
+its recorded install state refuses the update. Added capabilities require
+explicit confirmation (`confirm_capability_change`); a downgrade requires
+`allow_downgrade`.
+
+```sh
+curl -H "Authorization: Bearer $MILLIVOLT_OPERATOR_TOKEN" \
+  'http://127.0.0.1:8080/admin/plugins/updates/check?id=dashboard-focus'
+curl -X POST http://127.0.0.1:8080/admin/plugins/update \
+  -H "Authorization: Bearer $MILLIVOLT_OPERATOR_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"id":"dashboard-focus"}'
+```
+
+Rollback restores the recorded previous archive after full verification and keeps
+the rolled-from version as the new previous, so it stays reversible. Status
+projects that retained target and classifies the next action as `rollback`,
+`rollforward`, or a neutral `switch` for a same-version byte change. The update
+and rollback receipts derive `restart_required` from the target archive digest
+against the boot-loaded bytes: rolling back to the already-running archive
+reports no restart.
+
+Uninstall removes the archive and its install state. Update
+and rollback consult the managed install record: a verified `.mvplugin` archive
+placed directly in the plugin directory is adopted into the lock at boot (source
+`boot`), so it gains a record and the managed actions work on it; a legacy
+`.wasm` pair carries no record and is refused honestly as not installed. The
+dashboard disables Check updates, Roll back and Uninstall for that boot-captured
+unmanaged row with an explicit no-install-record reason; global Pin remains
+independent.
+
+Two UI honesty notes. The check-driven update flow surfaces only server-verified
+newer candidates, so the downgrade confirmation is unreachable from it by design;
+a downgrade would need a separate explicit-source affordance. A staged-unload
+id has no enabled row mutations, and a missing retained rollback target disables
+the rollback action with a reason instead of offering a guaranteed refusal.
+
+### Verify and pin
+
+`POST /admin/plugins` with `{"action":"verify"}` re-reads every committed archive
+without running guest code and uses the same read-only static plugin-set verifier
+as boot and restore: manifest and digest shape, trust signatures, committed pins,
+the version floor, duplicate ids, compile/export shape, pending transaction state
+and recovery eligibility.
+
+An all-ok report means the set passes every static boot
+check and compiles with the full lifecycle export surface; boot additionally
+instantiates each module and runs its start function and `mv_init`, so a guest
+whose initialization fails still refuses at boot. Verify keeps the committed
+per-file view: an invalid active archive remains a failed Verify row even when
+the configured boot-recovery policy could heal it from a verified previous
+archive. The dashboard receipt keeps each failed file's server detail as escaped
+text, bounds it with a named UI safety limit, and marks any truncation explicitly.
+
+While `plugins_enabled` is false, every plugin mutation (verify and pin
+included) answers one 403 disabled refusal before any storage or body check,
+and boot opens no plugin document; the status route still reports the off
+state. `{"action":"pin"}` records
+every module's current digest in the lock file; pin requires `plugin_lock_file`
+and is refused otherwise. Both actions are global and report every module. A
+pinned module whose digest changes fails boot until the pins are refreshed.
+Deleting the lock document drops every committed pin and install record,
+because a missing file reads as empty committed state.
+
+### Boot-bound loading and recovery
+
+Modules load at boot and run isolated per request; management actions stage
+changes for the next restart. After crash reconciliation and the uninstall sweep,
+boot runs the shared read-only static plugin-set verifier over the effective
+directory. The verifier compiles and checks every lifecycle export before any
+guest is instantiated, and boot reuses those compiled modules rather than
+compiling a second time.
+
+An invalid active archive fails boot closed unless
+`plugin_boot_recovery` (default on) can statically verify and compile its recorded
+previous archive. The recovery is logged prominently and surfaced in the status
+`recoveries` list; setting the toggle false fails boot closed so the invalid
+archive can be inspected. Recovery never bypasses trust.
+
+Boot reconciles three crash windows before loading. An interrupted update or
+rollback leaves a pending archive transaction. Boot restores the complete old or
+new role pair selected by the committed lock, without running guest code or
+writing the lock. Corrupt or stale pending state fails boot closed. This
+committed-state reconciliation is required even when `plugin_boot_recovery` is
+off.
+
+A verified active archive with no install record is adopted into the lock after
+the full static boot policy: the pin and an install state with source `boot` and
+an adoption-time `installed_at` are saved atomically, and a failed save fails
+boot rather than loading an unrecorded archive. Uninstall staging entries
+(`.<id>.mvplugin(.prev)?-uninstall-<n>`) are swept before the scan: a recorded
+original that is absent is restored by rename, other staging entries are
+removed, symlinks are never followed, and the sweep never writes the lock.
+
+Pending-commit recovery, adoption and the uninstall sweep run under the same
+process-wide mutation fence as every operator mutation. Recovery and the sweep
+never write the lock; adoption commits through the atomic lock owner. Before any
+of them can write, an enabled boot takes an exclusive, nonblocking kernel claim
+on `plugin_dir` and holds it for the process lifetime. Linux, Darwin, DragonFly,
+FreeBSD, NetBSD, OpenBSD and illumos use `flock` on a close-on-exec directory
+file descriptor. A second enabled process claiming the same directory fails
+boot before sweep, adoption or module load.
+
+The descriptor is not inherited by the handoff child. During a dashboard
+restart, the parent releases the claim after request drain and store flush,
+before creating the readiness pipe or spawning the child; the child claims the
+directory during boot before it signals readiness. A failed handoff re-claims
+before the parent resumes.
+
+The claim requires a local filesystem. NFS directory locking cannot provide
+the required exclusive lock through the read-only directory descriptor, so an
+NFS `plugin_dir` fails closed at boot and is not a supported topology. On
+platforms without the tagged `flock` implementation, the claim is a no-op and
+the single-writer requirement remains an operator convention. When
+`plugins_enabled` is false, boot opens no plugin document, takes no claim and
+refuses every mutation.
+
+The claim is keyed by the absolute `plugin_dir` path, not by the lock document.
+Different plugin directories must therefore use different
+`plugin_lock_file` paths: two enabled processes with different directories but
+one shared lock document can still race its read-modify-write. No second lock
+is taken. Absolute-path identity does not resolve symlinked parent aliases, so
+two aliases of one directory can self-conflict in a process.
+
+Release waits for the in-process mutation fence. A handler that started its
+mutation before release is fenced to completion; a drain-expiry straggler
+that had not started is the same accepted cut class as an in-flight store
+request and can still overlap the child. Do not treat the claim as a promise
+that every expired request has finished.
+
+### Observe delivery and failures
+
+`GET /admin/plugins` reports the loaded modules with their failure and denial
+counts and latest observations, the guest descriptors, and the delivery queue:
+its capacity and the counted drop total (a send landing after the final shutdown
+sweep is neither delivered nor counted).
+
+It also reports the committed install set (`installs`) projected against the
+loaded modules, with the server-authoritative `restart_pending` fact, so a
+staged install, update, rollback or uninstall stays visible after a page
+reload instead of living only in a session receipt. Loaded `.mvplugin` modules
+carry the boot-captured `archive_sha256`. The projection compares that digest
+with the committed install digest as well as the version, because capabilities
+are inside the hashed archive: a same-version reinstall with different bytes
+stays staged until restart.
+
+A missing lock document is empty committed state;
+only a real read or parse failure answers `installs_error`. The dashboard renders
+that failure as persistent unknown committed state, preserves loaded-module
+truth, and disables every lock-dependent management action with one accessible
+reason until a later valid document clears it.
+
+The bootstrap carries the same document, so the Plugins view shows queue-full
+loss instead of hiding it. A drop is a best-effort observability loss, never
+an inference failure; guest failures and denials are counted per module and
+logged with the record id.
 
 ## Performance and footprint
 

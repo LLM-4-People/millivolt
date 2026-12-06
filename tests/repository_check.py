@@ -7,12 +7,15 @@ from urllib.parse import unquote, urlsplit
 
 from .support import (ROOT,
                        SPARK_HEIGHT_CSS,
+                       LOG_CAPTURE_OWNER,
                        artifact_gzip_choke_point_errors,
                        dead_css_class_errors, duplicate_js_function_errors,
-                       git_environment, js_template_comment_errors, palette_mirror_errors,
+                       git_environment, js_template_comment_errors, log_capture_corpus,
+                       palette_mirror_errors, python_positional_maxsplit_errors,
+                       raw_log_capture_errors,
                        removed_vocabulary_errors, site_palette_errors, source_inventory,
                        spark_height_mirror_errors, static_pairs, tap_target_errors,
-                       test_layout_errors, vendor_notice_errors)
+                       test_layout_errors, tracked_plugin_binary_errors, vendor_notice_errors)
 
 IGNORED_PATHS = (
     "AGENTS.md", "agents.md", "internal/AGENTS.md",
@@ -25,6 +28,11 @@ IGNORED_PATHS = (
     "exports/history.jsonl", "profile.pprof", "proxy.test", "bin/proxy",
     "dist/proxy", "test-results/result.json", "playwright-report/index.html",
     "docs_datadoghq_com_.txt", "grafana_com_.txt",
+    # Plugin binaries are producer output (cmd/pluginpkg), never source.
+    "demo-plugins/dashboard-focus/module.wasm",
+    "demo-plugins/dashboard-focus/dashboard-focus.mvplugin",
+    "demo-plugins/opencode-usage-limits/module.wasm",
+    "demo-plugins/opencode-usage-limits/opencode-usage-limits.mvplugin",
 )
 PUBLIC_PATHS = (
     "proxy.example.yaml", "cmd/proxy/main.go", "cmd/stress/main.go",
@@ -46,6 +54,12 @@ PUBLIC_PATHS = (
     ".github/workflows/check.yml",
     ".github/workflows/docs.yml",
     ".github/dependabot.yml", ".github/pull_request_template.md", ".env.example",
+    # The plugin ecosystem owners are public source, never ignored.
+    "sdk/go.mod", "sdk/abi/v1/schema.json", "sdk/abi/v1/messages.go",
+    "demo-plugins/opencode-usage-limits/go.mod",
+    "demo-plugins/opencode-usage-limits/plugin.json",
+    "demo-plugins/dashboard-focus/go.mod",
+    "demo-plugins/dashboard-focus/plugin.json",
 )
 # Deliberately limited to the inline/reference-link syntax used by these docs.
 LINK = re.compile(r'!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s)]+)')
@@ -206,6 +220,23 @@ def gzip_corpus(root, names):
     return corpus
 
 
+def python_hygiene_corpus(root, names):
+    """The Python hygiene detector's corpus: every tracked .py file under
+    tests/ and scripts/, the gate and tooling code the pinned interpreter
+    runs. Binary assets never decode and never enter the corpus."""
+    corpus = []
+    for name in names:
+        if not name.endswith('.py') or not name.startswith(('tests/', 'scripts/')):
+            continue
+        try:
+            text = (root / name).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if '\0' not in text:
+            corpus.append((name, text))
+    return corpus
+
+
 def check(root):
     root = Path(root).resolve()
     inventory = source_inventory(root, (*IGNORED_PATHS, *PUBLIC_PATHS))
@@ -213,6 +244,8 @@ def check(root):
     # The Go choke-point detector consumes (name, text) pairs like the
     # static detectors; gzip_corpus owns the assembly.
     gzip_pairs = gzip_corpus(root, inventory[1])
+    log_pairs = log_capture_corpus(root, inventory[1])
+    python_pairs = python_hygiene_corpus(root, inventory[1])
     return (markdown_errors(root, inventory[1]) + publication_errors(root, inventory)
             + test_layout_errors(inventory[1])
             + dead_css_class_errors(pairs)
@@ -224,7 +257,10 @@ def check(root):
             + vendor_notice_errors(pairs)
             + palette_mirror_errors(pairs)
             + site_palette_errors(pairs)
-            + artifact_gzip_choke_point_errors(gzip_pairs))
+            + artifact_gzip_choke_point_errors(gzip_pairs)
+            + raw_log_capture_errors(log_pairs)
+            + python_positional_maxsplit_errors(python_pairs)
+            + tracked_plugin_binary_errors(root))
 
 
 def main():
@@ -238,7 +274,8 @@ def main():
           "typography, dead stylesheet classes, coarse-pointer tap targets, "
           "duplicated helpers, retired vocabulary, vendored-notice versions, "
           "template comments, spark height mirror, static palette mirror, site palette "
-          "ownership, artifact gzip choke point")
+          "ownership, artifact gzip choke point, test log capture ownership, "
+          "Python positional-maxsplit hygiene, tracked plugin binaries")
 
 
 if __name__ == "__main__":

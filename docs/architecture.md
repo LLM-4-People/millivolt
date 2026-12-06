@@ -11,8 +11,10 @@ covers change and verification rules; [protocol](protocol.md) and the
 
 | Owner | Responsibility |
 | --- | --- |
-| [cmd/proxy](../cmd/proxy/main.go) | Config/CLI, dependency wiring, routes, process lifecycle. Restart, log, backup and operator-gate handlers have separate existing files. |
-| [internal/config](../internal/config/config.go) | Config/defaults/validation, split by subject into `config_types.go`, `config_defaults.go`, `config_clone.go`, `config_load.go`, `config_validate.go` and `config_validate_overrides.go`; schema, YAML generation, revision-checked Settings, model-rule execution, and the credential-class header vocabulary and redactor in `credentials.go`. |
+| [cmd/proxy](../cmd/proxy/main.go) | Config/CLI, dependency wiring, routes, process lifecycle. Restart, log, backup, operator-gate and plugin-admin handlers have separate existing files; [plugin_delivery.go](../cmd/proxy/plugin_delivery.go) owns the bounded async record fan-out. |
+| [internal/config](../internal/config/config.go) | Config/defaults/validation, split by subject into `config_types.go`, `config_defaults.go`, `config_clone.go`, `config_load.go`, `config_validate.go` and `config_validate_overrides.go`; schema, YAML generation, revision-checked Settings, model-rule execution, and the credential-class header vocabulary and redactor in `credentials.go`. [rulepacks.go](../internal/config/rulepacks.go) merges allowlisted rule-pack keys through the same validation boundary and stamps the pack origins the Settings write guard reads. |
+| [internal/boundedread](../internal/boundedread/boundedread.go) | The one bounded regular-file read contract: pre-open stat, open, post-open stat and a capped read, with caller-formatted refusals and raw `*os.PathError` chains. `config.ReadDocument`, the rule-pack reader and `plugins.ReadBoundedFile` are thin wrappers over it; the leaf imports no config or plugins code, so both sides share one fail-closed read without an import cycle. |
+| [internal/errtext](../internal/errtext/errtext.go) | The one C0/DEL neutralization owner for external error text: `Escape` renders every control byte as a visible escape so guest or external text can never forge physical log or audit lines. `plugins.guestErrorText`, the trust refusal owner and the rule-pack apply boundary read it; the leaf imports no config or plugins code, so both sides share one escape without an import cycle. |
 | [internal/settingsdoc](../internal/settingsdoc/settingsdoc.go) | Renders the generated [settings reference](settings.md) from `Schema()`, the defaults passed through the YAML writer and the proxy flag registration; [cmd/docgen](../cmd/docgen/main.go) exposes it as `-write` and `-check`, and the config suite fails when the page drifts. |
 | [internal/backup](../internal/backup/archive.go) | Streamed self-checked operator archive format (VACUUM INTO snapshot + zstd + SHA-256), with byte- and file-backed database members. One decoder core serves byte and file callers; restore stages its upload and decoded database as private files instead of heap copies. `params/params.go` owns the backup/restore query keys, boolean spelling, restore modes and archive magic shared by the HTTP handlers and `mvctl`; the leaf imports no encoder, SQLite or zstd. |
 | [internal/proxy](../internal/proxy/proxy.go) | Routing, admission integration, retry/relay, request metadata, scoped request overrides, native-run ownership, operator state/capture; inbound/outbound protocol selection and canonical paths in [protocol.go](../internal/proxy/protocol.go); the quota-pause reaction owner [quotapause.go](../internal/proxy/quotapause.go) (settleQuotaFailure/addQuotaHold) and GET/POST /admin/quota. |
@@ -25,6 +27,11 @@ covers change and verification rules; [protocol](protocol.md) and the
 | [cmd/mvctl](../cmd/mvctl/main.go) | the human operator client: command dispatch, per-command flags, human and JSON rendering, and destructive-action guards. It reuses `internal/mcp` for the operator HTTP client, `internal/config` for setting kinds and bands, and `internal/backup` for archive and query grammar. |
 | [internal/mcp](../internal/mcp) | The MCP tool server for the operator plane: one HTTP client owner (credential, request building, error extraction), one scope-filter owner, one tool registry served by the proxy's streamable HTTP `/mcp` endpoint, the destructive-call guards, and the streamable HTTP handler the proxy mounts at `/mcp`. It owns no analytical projection of its own; the three docs tools read `internal/docs` locally. |
 | [internal/docs](../internal/docs/docs.go) | Embedded generated documentation index: strict decode of `docs.json`, ordered list, section read and ranked search for `docs_list`, `docs_search` and `docs_read`. The checked-in file is produced by `scripts/build_site.py --write-manifest`, and a source-hash test rejects a stale copy. |
+| [internal/plugins](../internal/plugins/runtime.go) | The signed plugin platform: the wazero runtime and capability-gated host imports, the trust and lock owners, the `.mvplugin` package format, the fetch boundary, install/update/rollback, and the rule-pack verifier adapter. The manifest decoder mirrors the SDK schema without importing it. |
+| [internal/plugincred](../internal/plugincred/context.go) | The request-scoped provider credential carrier across the proxy/plugin boundary: header, value and the exact provider host, never persisted in records, logs, descriptors or responses. |
+| [internal/mcp/capabilities.go](../internal/mcp/capabilities.go) | The scoped-credential capability vocabulary and the one route-requirement table the tool-level boundary is derived from, so admission, registration and enforcement cannot drift. |
+| [sdk](../sdk/README.md) | The in-repo ABI v1 owner: `abi/v1/schema.json`, the generated wire types and contract document, the Go guest toolkit, the neutral mock host, the conformance suite and the `cmd/gen` generator. Core never imports it; a contract test pins the host mirror to the schema. |
+| [cmd/pluginpkg](../cmd/pluginpkg/main.go) | The one producer: builds the WASI guest, stamps `min_millivolt` from VERSION, signs, packages and verifies the archive through the real core host in both trust arms before writing it. |
 | [scripts/gallery](../scripts/gallery) | The documentation capture registry, scene composition, capture manifest and generated gallery page. `tests/docs_capture.py` executes the scenes against a private redacted instance; `scripts/site_plates.py` upgrades registered images into the published plate chrome. |
 
 ## Logging
@@ -34,7 +41,10 @@ log lines. It wraps the standard logger's sink and gives a request-scoped line
 the record id minted at the read boundary, so the line joins its stored row,
 capture and neighbouring lines. Process and operator-state lines pass no id.
 `log.Fatal` exits and the earliest flag errors that precede the process logger
-stay direct.
+stay direct. Test capture crosses
+[logtest](../internal/logging/logtest/logtest.go), the one synchronized sink
+owner every test package shares: the global logger is written by fixture
+goroutines concurrently with test reads, so a raw buffer sink races them.
 
 ## Release identity and promotion
 
@@ -249,6 +259,22 @@ Important coverage includes request metadata/parser fuzz tests,
 efficiency/race tests. Proxy requests must not perform history scans or wait
 for SQLite accounting.
 
+The optional plugin fan-out stays off this path. Inside the deferred finalizer,
+after `Record` finalizes the row and before the debug-capture save, the proxy
+makes one nonblocking enqueue of the redacted record and its request-scoped
+provider credential ([plugin_delivery.go](../cmd/proxy/plugin_delivery.go)). The
+finalizer-before-begin registration is unchanged, so a failing sink still retires
+the pending view.
+
+A dispatcher goroutine owns the guest calls; a full bounded queue drops the
+newest event and counts the drop, never blocking the request finalize,
+the admission slot or the capture save. The credential rides the event as
+transient queue memory bound to the request's own provider host; the dispatcher
+derives a drain-aware call context, and shutdown cancels in-flight guest calls
+and accounts every remaining queued event as dropped. The counted total excludes
+a send landing after the final shutdown sweep, which is neither delivered nor
+counted.
+
 ## Finalized records, pending lifecycle and replay
 
 `PublishLive(begin/update)` snapshots pending state without adding durable
@@ -419,19 +445,27 @@ that the writer's near-term tick retries, and `Store.Close` makes the final
 attempt after the read pool is closed, without failing the committed deletion.
 
 The restricted SQL console (`GET /metrics/query` and the MCP `query` tool) is
-gated in `validateQuery`: one `SELECT`, no `;`, no
+gated in `validateQuery`, a prefix dispatcher with two arms. The SELECT arm
+(`validateSelectStatement`) accepts one `SELECT`, no `;`, no
 `ATTACH`/`DETACH`/`PRAGMA`/`LOAD_EXTENSION` word, and no
-`sqlite_dbpage`/`dbstat`/`pragma_*`/`readfile`/`writefile`.
+`sqlite_dbpage`/`dbstat`/`pragma_*`/`readfile`/`writefile`. The PRAGMA arm
+(`validatePragmaStatement`, `internal/storage/query_pragma.go`) accepts only
+the allowlisted read-only pragmas in the strict `PRAGMA name` /
+`PRAGMA name(argument)` form; assignments, side-effecting and unknown pragmas
+and `database_list` are refused. Both arms share the one bounded `queryScan`
+on the read pool, and the surface is identical for every caller.
 
 The scan is lexical over the raw text, string literals included, and the read
 pool's `mode=ro` pins only the main database; SQLite still opens an `ATTACH`ed
 file writable.
 
-Follow-up gap: the pinned modernc.org/sqlite v1.61.0 exposes an authorizer per
+Follow-up gap: the installed modernc.org/sqlite v1.62.0 exposes an authorizer per
 physical connection (`AuthorizerRegisterer`, installed through
 `RegisterConnectionHook`) and a `_defensive=1` DSN mode, and this build wires
 in neither. An authorizer policy at read-pool open plus defensive mode would
-turn the keyword list into defense in depth instead of the only owner.
+turn the keyword list into defense in depth instead of the only owner. The
+PRAGMA allowlist stays the owner even then: the authorizer's `SQLITE_PRAGMA`
+callback cannot distinguish the read form from the assignment form.
 
 Operator backup and restore stage database-sized work as private files.
 `backup.EncodeFile` streams the packed snapshot, encoded archive and
@@ -554,9 +588,10 @@ provider/client/key/conversation/status equalities into SQLite before
 decoding; model filters are always Go-owned.
 
 The Go scope matcher remains authoritative for canonical models, status
-classes, errors, tools, time buckets and live-only classes. Ad-hoc SELECT
-results are encoded once during the bounded scan and the endpoint writes that
-array directly; row/byte cap failure still precedes every response byte.
+classes, errors, tools, time buckets and live-only classes. Ad-hoc query
+results (SELECT and allowlisted PRAGMA alike) are encoded once during the
+bounded scan and the endpoint writes that array directly; row/byte cap
+failure still precedes every response byte.
 
 Explorer uses dictionary IDs, scoped predicates and bitsets. The projection
 also owns two derived tables keyed by its immutable build: the interned
@@ -854,6 +889,93 @@ throttle provider is refused and the known names are offered; both checks
 accept any name when it is empty, and the throttle provider check also accepts
 one when the debug read fails, while the capture tool refuses when the same
 read fails. See the [MCP server guide](mcp.md).
+
+### Scoped plugin admission
+
+[capabilities.go](../internal/mcp/capabilities.go) is the one capability owner: a
+closed vocabulary, the route-requirement table, and the tool-level boundary
+derived from it. A tool's required set is the union of its declared routes'
+requirements, computed once, so admission, registration omission and the gate's
+internal-call enforcement read one source instead of parallel maps. The table is
+total over the closed route set; an unmapped route or method is denied
+fail-closed.
+
+The gate's `authorizeMCP` is the single admission read shared by the endpoint
+wrapper and the per-request service builder: it admits the full operator token
+(the nil superset) or a boot-loaded scoped plugin credential. A scoped credential
+is accepted only on `/mcp` and on the transport's context-marked internal calls
+([scope.go](../cmd/proxy/scope.go)); the mark is a context value an HTTP client
+cannot forge. It never mints a dashboard cookie, never reaches the dashboard
+plane, and is lockout-neutral. The credential store
+([internal/plugins/credentials.go](../internal/plugins/credentials.go)) keeps
+SHA-256 digests and scopes, compares in constant time, and admits exactly the
+spellings the capability owner parses. The single-entry server cache keys on the
+credential plus its scope set. See [security](../SECURITY.md#plugin-platform).
+
+## Plugin platform
+
+The optional plugin platform is deny by default and boot-bound. Core loads the
+credential file, trust store and lock document, merges rule packs, then verifies
+and pre-instantiates every active module; a bad manifest, signature, pin, digest,
+export or version floor fails the whole boot. The platform never hot-swaps a
+running module: install, update, rollback and uninstall stage verified files
+and report `restart_required`. Pin commits only the lock document, stages no
+module files, and returns the `pinned` list with `restart_required: true`.
+
+### Sandbox and imports
+
+[runtime.go](../internal/plugins/runtime.go) embeds wazero with a hard 8 MiB
+linear-memory ceiling and context-bound termination. Guests get no filesystem,
+network, environment or arguments; the six capability-gated host imports are the
+only I/O. Calls on one instance are serialized; a refusal returns the denial
+sentinel and is counted, never a silent no-op. Guest output is validated whole
+against the descriptor bounds before publication; an over-cap document is
+refused, never truncated. The canonical ABI owner is
+[sdk/abi/v1/schema.json](../sdk/abi/v1/schema.json); the host mirror is pinned to
+it by a contract test, and the generated SDK contract is the author-facing
+document.
+
+### Trust, packages and the version floor
+
+[trust.go](../internal/plugins/trust.go) owns the Ed25519 verifier set, the
+fixed manifest signing payload and the digest-pin/install-record document. With
+no trust file, unsigned development manifests load; with trust configured, every
+manifest and rule pack must verify. [archive.go](../internal/plugins/archive.go)
+owns the bounded `.mvplugin` format; [install.go](../internal/plugins/install.go)
+and [update.go](../internal/plugins/update.go) own the crash-consistent
+check-and-commit under one process-wide mutation fence, with restore on a failed
+commit. The `min_millivolt` floor is stamped from the repository VERSION by the
+producer and enforced by `CheckMinMillivolt`, the one comparison owner, at every
+load, install and update boundary; the canonical SemVer precedence in
+[version.go](../version.go) answers.
+
+### Rule packs and the origins write guard
+
+[config/rulepacks.go](../internal/config/rulepacks.go) merges only allowlisted
+data keys (`model_rules`, `provider_aliases`, `providers`, `request_overrides`,
+`sub_conversations`) through the normal validation boundary, in sorted filename
+order, with per-pack and total entry caps. These keys can affect traffic, so a
+pack passes the same trust policy as a module via the
+[rule-pack verifier adapter](../internal/plugins/rulepacks.go); a configured
+trust with a nil verifier fails closed. `ApplyRulePacks` stamps runtime
+`RulePackOrigins`, and the Settings write path
+([config/admin.go](../internal/config/admin.go)) drops pack-contributed keys from
+a save so the persisted file keeps its own entries and a later merge cannot
+duplicate them.
+
+### Delivery, recovery and logging
+
+The bounded async fan-out and its counted drop accounting live in
+[plugin_delivery.go](../cmd/proxy/plugin_delivery.go) (see the request-path
+section). Boot recovery
+([runtime.go](../internal/plugins/runtime.go)) heals an invalid active archive
+from a fully verified previous archive only while `plugin_boot_recovery` allows
+it, logging the recovery prominently and surfacing it in status; false fails boot
+closed. Every plugin log line rides [internal/logging](../internal/logging/logging.go)
+with the record id minted at the read boundary, and every admin mutation emits
+one `auditLog` line ([audit.go](../cmd/proxy/audit.go)) for its terminal outcome,
+including refusals. The status document is built by one owner shared by
+`GET /admin/plugins` and the bootstrap Plugins section.
 
 ## Dashboard render owners
 

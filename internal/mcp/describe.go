@@ -27,7 +27,8 @@ func sortedSet(names map[string]bool) []string {
 // sets and the server's own result limits.
 type DescribeOutput struct {
 	// Schema is the live SQLite schema exactly as the running database holds
-	// it, read through the same bounded SELECT reader every query uses.
+	// it, read through the same bounded SELECT and read-only PRAGMA reader
+	// every query uses.
 	Schema []SchemaObject `json:"schema" jsonschema:"live sqlite_schema contents for the running database"`
 	// Storage reports whether durable storage is on. With it off, query,
 	// captures and the durable log page cannot work.
@@ -487,8 +488,8 @@ var tableDocs = []TableDoc{
 		},
 		Notes: []string{
 			"idx_requests_log is the only request-log index: a started_at range bounds the ordered scan, while the exact log-page predicates it pushes down (provider, client, key_hash, conversation_id and the canonical numeric displayed status: status_code, or in_band_status when one exists) are rechecked against each scanned row. Model filters are Go-owned because canonical matching trims stored spellings and applies the configured rules. There is no index on error_type or cost.",
-			"debug = 1 rows are exactly the requests with a readable capture document (until debug_capture_ttl expires), and a purge of those rows " +
-				"deletes the capture document with them.",
+			"debug = 1 rows are the requests a capture session matched; the stored document is readable until debug_capture_ttl expires, " +
+				"but a failed save leaves no document (audit_capture_get answers 404), and a purge of those rows deletes the capture document with them.",
 			"The req_* family records the request PARAMETERS the client asked for, not what the upstream did. Most columns use 0 for an unset value, " +
 				"so 0 and absent read the same there. The exception is the nine optional parameters tracked by req_param_presence: " +
 				"req_max_tokens, req_temperature, req_top_p, req_n, req_presence_pen, req_frequency_pen, req_seed, req_parallel_tools and req_top_logprobs, " +
@@ -508,7 +509,7 @@ var tableDocs = []TableDoc{
 			{Name: "payload", Type: "TEXT", Meaning: "request and response headers and bodies; SENSITIVE even after credential redaction"},
 		},
 		Notes: []string{
-			"Only the capture endpoint returns a decoded payload; selecting payload here returns one JSON string per row.",
+			"The query route refuses request_debug: its captured bodies are audit-class, and only audit_capture_get returns a decoded payload.",
 			"Capture requires durable storage. With db_path empty, creating a capture session is refused with 503 `durable storage is disabled` and creates no session; every read-back is a 404.",
 		},
 	},

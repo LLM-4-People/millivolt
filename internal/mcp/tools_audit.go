@@ -309,16 +309,19 @@ type AuditCapturesListOutput struct {
 }
 
 // auditListNote states the mechanism so the model does not assume a listing
-// endpoint exists. The request_debug sidecar predicate is part of that
-// mechanism: debug = 1 alone marks a matched request, whose document can still
-// be absent after a failed save or expired past debug_capture_ttl. The id
-// predicate is the other part: the capture route trims a record id before
-// lookup while the sidecar key is stored verbatim, so an empty or padded id
-// could be listed but never read back.
+// endpoint exists. debug = 1 marks a request a capture session matched. The
+// listing is sidecar-free: the query route denies request_debug (its bodies are
+// audit-class), so the list cannot probe the sidecar and a listed id's document
+// may still be absent after a failed save or expired past debug_capture_ttl,
+// with audit_capture_get answering 404 for it. The id predicate keeps canonical
+// ids: the capture route trims a record id before lookup while the sidecar key
+// is stored verbatim, so an empty or padded id could be listed but never read
+// back.
 const auditListNote = "the proxy has no capture listing endpoint: this list is a bounded SELECT over requests WHERE debug = 1 " +
-	"whose request_debug sidecar exists and has not expired, so every listed id has a readable capture document and nothing " +
-	"that expired or was never captured appears. Record ids are canonical (non-empty, no surrounding whitespace) because the " +
-	"capture route trims an id before lookup, which is the only spelling it can read back"
+	"(a capture session matched the request). It does not probe the request_debug sidecar, so a listed id's document may be " +
+	"absent after a failed save or expired past debug_capture_ttl, and audit_capture_get answers 404 for it. Record ids are " +
+	"canonical (non-empty, no surrounding whitespace) because the capture route trims an id before lookup, which is the only " +
+	"spelling it can read back"
 
 // AuditCapturesList pages captured requests through a bounded SQL probe.
 func (s *Service) auditCapturesList(ctx context.Context, in AuditCapturesListInput) (*AuditCapturesListOutput, error) {

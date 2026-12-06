@@ -167,6 +167,17 @@ async function operatorErrorBody(r, fallback) {
   throw err;
 }
 
+// operatorFailureText is the one refusal-wording owner: the server's own
+// answer when the body carried it, otherwise the caller's action context
+// prepended to the reason, so the operator learns what was not changed as
+// well as why. A reason that already is the action context (a malformed
+// report throws the caller's own fail text) is said once, never doubled.
+function operatorFailureText(err, fail) {
+  const message = String((err && err.message) || fail);
+  if (err && err.operatorBody) return message;
+  return message === fail ? message : fail + ' - ' + message;
+}
+
 // operatorJsonBody is the fetch-and-parse owner for operator JSON calls
 // that must read the failure body: it resolves the parsed document only
 // for a 2xx response and otherwise rejects through operatorErrorBody
@@ -275,14 +286,31 @@ const operatorState = {
   pause: { revision: 0, busy: false, valid: st => st?.ok === true && Array.isArray(st.holds), apply: applyPauseState },
   debug: { revision: 0, busy: false, valid: st => st?.ok === true && Array.isArray(st.sessions), apply: applyDebugState },
   throttle: { revision: 0, busy: false, valid: st => st?.ok === true && Array.isArray(st.throttles), apply: applyThrottleState },
+  // The plugins gate validates the management status document (GET /admin/plugins
+  // and the bootstrap Plugins section). valid and apply both delegate to
+  // plugins.js, which loads after this module; the arrows resolve it at call
+  // time. Mutation reports are not status documents, so they fail this shape
+  // check and their receipt is rendered by the mutation callback instead.
+  // Kept on one line like its siblings so the registry mirror reads only the
+  // kind key.
+  plugins: { revision: 0, busy: false, valid: st => pluginStatusValid(st), apply: (st, revision) => applyPluginState(st, revision) },
 };
+// OPERATOR_ACTIONS is the one [data-operator] registry. The shell's storm and
+// quota actions are authored here; a surface module registers its own through
+// registerOperatorAction so every operator mutation shares this single delegated
+// click path and, via mutateOperator, the same busy/revision/confirmation gates.
+// A handler receives the control's data-value and the control itself.
+const OPERATOR_ACTIONS = {
+  'storm-open': openStormDetails,
+  'storm-close': closeStormDetails,
+  'quota-resume': resumeQuotaProvider,
+};
+function registerOperatorAction(name, handler) { OPERATOR_ACTIONS[name] = handler; }
 document.addEventListener('click', e => {
   const button = e.target.closest('[data-operator]');
   if (!button || button.disabled) return;
-  const actions = { 'storm-open': openStormDetails, 'storm-close': closeStormDetails,
-    'quota-resume': resumeQuotaProvider };
-  const action = actions[button.dataset.operator];
-  if (action) { e.stopPropagation(); action(button.dataset.value); }
+  const action = OPERATOR_ACTIONS[button.dataset.operator];
+  if (action) { e.stopPropagation(); action(button.dataset.value, button); }
 });
 function captureOperatorRevisions() {
   return Object.fromEntries(Object.entries(operatorState).map(([key, st]) => [key, st.revision]));
@@ -320,16 +348,27 @@ function resyncOperatorSurfaces(kind) {
 // operatorNoun is the console's own word for a kind. The wire route is
 // throttle/pause/debug; the operator reads limit/hold/capture and never sees
 // the route name anywhere else, so a failure must not answer in it.
-const OPERATOR_NOUNS = { throttle: 'limit', pause: 'hold', debug: 'capture' };
+const OPERATOR_NOUNS = { throttle: 'limit', pause: 'hold', debug: 'capture', plugins: 'plugin' };
 function operatorNoun(kind) { return OPERATOR_NOUNS[kind] || kind; }
 
-async function mutateOperator(kind, body, after) {
+// mutateOperator is the one operator-write path: every mutation shares the
+// busy gate (a second click while one is in flight is refused), the issue-order
+// revision gate, the confirmed-document apply and the rejection surface. The
+// optional request overrides let a surface whose route, method, payload or
+// response shape differs from the default '/admin/<kind>' JSON POST (the plugin
+// management plane: multipart install, GET update check, per-action reports)
+// ride the same gates instead of opening a parallel write path.
+async function mutateOperator(kind, body, after, request = {}) {
   const gate = operatorState[kind];
   const noun = operatorNoun(kind);
   // A second action while the first is in flight is a real double click, not
-  // a command. Answering it with silence made the click look ignored.
+  // a command. Answering it with silence made the click look ignored. The
+  // refusal goes to the caller's own surface when it owns one (the plugin
+  // pane's receipt), so a surface with a live region never opens a second.
   if (gate.busy) {
-    operatorError(kind, 'the ' + noun + ' change is still in flight');
+    const message = 'the ' + noun + ' change is still in flight';
+    if (typeof request.onError === 'function') request.onError(message);
+    else operatorError(kind, message);
     return false;
   }
   gate.busy = true;
@@ -337,20 +376,25 @@ async function mutateOperator(kind, body, after) {
   operatorClearError();
   if (typeof operatorConsoleSync === 'function') operatorConsoleSync(kind);
   let confirmed;
-  const fail = 'could not change the ' + noun;
+  const fail = request.fail || 'could not change the ' + noun;
+  const accepts = request.valid || gate.valid;
   try {
-    const st = await operatorJsonBody('/admin/' + kind, {
-      method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body),
+    const st = await operatorJsonBody(request.route || '/admin/' + kind, {
+      method: request.method || 'POST',
+      headers: request.headers || JSON_HEADERS,
+      body: request.body !== undefined ? request.body : JSON.stringify(body),
     }, fail);
-    if (!gate.valid(st)) throw new Error(st?.error || fail);
+    if (!accepts(st)) throw new Error(st?.error || fail);
     confirmed = st;
   } catch (err) {
     // A transport failure surfaces the browser's own "Failed to fetch"; the
-    // server's answer carries the operatorBody marker. Only the transport case
-    // needs the console's context prepended, so the operator learns what was
-    // not changed as well as why.
-    const message = String(err.message || fail);
-    operatorError(kind, err.operatorBody ? message : fail + ' - ' + message);
+    // server's answer carries the operatorBody marker. operatorFailureText
+    // owns the wording; a surface with its own live region (the plugin pane)
+    // takes the refusal through onError instead of the shared banner, so the
+    // rejection replaces the previous receipt rather than opening a second.
+    const message = operatorFailureText(err, fail);
+    if (typeof request.onError === 'function') request.onError(message, err.status);
+    else operatorError(kind, message);
     if (err.status === 404 && typeof ocMarkRuleGone === 'function') ocMarkRuleGone(kind);
   } finally {
     gate.busy = false;

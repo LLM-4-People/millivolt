@@ -26,6 +26,11 @@ from .support import ROOT, git_environment, require, source_inventory, test_layo
 PARITY_HANDSHAKE = "MILLIVOLT_GO_PARITY"
 PARITY_ENVIRONMENT = ("CGO_ENABLED", "GOARCH", "GOEXPERIMENT", "GOFLAGS", "GOOS", "GOTOOLCHAIN")
 
+LIVE_MCP_TESTS = (
+    "TestLiveDevInstanceExercisesEveryTool",
+    "TestLiveHTTPEndpointServesTheSameTools",
+)
+
 # Go's filename platform suffix vocabulary, from internal/syslist, split by
 # suffix position. A test ignored for any other reason is a silent skip: it
 # satisfies physical/native parity but never runs, so the overlay rejects it
@@ -406,6 +411,128 @@ def go_command(arguments, root, env, capture=False):
                           capture_output=capture, text=True)
 
 
+def _effective_test_flag(arguments, environment, names):
+    """Return the last Go test flag value, with command flags overriding GOFLAGS."""
+    spellings = set(names) | {name + "=" for name in names}
+    values = []
+    tokens = [*shlex.split(environment.get("GOFLAGS", "")), *arguments]
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "-args":
+            break
+        name, separator, attached = token.partition("=")
+        if name in spellings:
+            if separator:
+                values.append(attached)
+            else:
+                index += 1
+                require(index < len(tokens), "Go test flag " + name + " requires a value")
+                values.append(tokens[index])
+        index += 1
+    return values[-1] if values else None
+
+
+def _listed_test_names(document):
+    """Read top-level Test names from plain or JSON ``go test -list`` output."""
+    names = set()
+    for line in document.splitlines():
+        text = line
+        if line.lstrip().startswith("{"):
+            try:
+                event = json.loads(line)
+            except ValueError as error:
+                raise RuntimeError("invalid Go test listing JSON") from error
+            if not isinstance(event, dict) or event.get("Action") != "output":
+                continue
+            text = event.get("Output")
+            require(isinstance(text, str), "invalid Go test listing event")
+        for candidate in text.splitlines():
+            if re.fullmatch(r"Test[A-Za-z0-9_]*", candidate):
+                names.add(candidate)
+    return names
+
+
+def _first_regexp_component(pattern):
+    """Return Go's first slash-separated test-regexp component."""
+    escaped = False
+    in_class = 0
+    parentheses = 0
+    for index, character in enumerate(pattern):
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == "[":
+            in_class += 1
+        elif character == "]":
+            in_class = max(0, in_class - 1)
+        elif not in_class and character == "(":
+            parentheses += 1
+        elif not in_class and character == ")":
+            parentheses = max(0, parentheses - 1)
+        elif character == "/" and not in_class and not parentheses:
+            return pattern[:index]
+    return pattern
+
+
+def verify_run_selection(arguments, root, env, flag):
+    """Fail a caller-selected test run when its effective filters match nothing.
+
+    Go's flag package keeps the last repeated value. Listing the effective
+    top-level regexp with the original arguments and overlay proves the same
+    build, package and parent-selection behavior as execution. A second native
+    listing applies -skip with Go's own regexp semantics; a multi-component skip
+    still runs matching top-level parents. Benchmark-only invocations
+    deliberately use -run='^$' and are not test runs.
+    """
+    run = _effective_test_flag(
+        arguments, env, ("-run", "--run", "-test.run", "--test.run"))
+    if run is None or _effective_test_flag(
+            arguments, env, ("-bench", "--bench", "-test.bench", "--test.bench")) is not None:
+        return
+    listed = go_command(["test", flag, "-list", _first_regexp_component(run), *arguments],
+                        root, env, capture=True)
+    require(listed.returncode == 0,
+            "Go test selection listing failed: " + listed.stderr.strip())
+    names = _listed_test_names(listed.stdout)
+    skip = _effective_test_flag(
+        arguments, env, ("-skip", "--skip", "-test.skip", "--test.skip"))
+    if skip is not None and _first_regexp_component(skip) == skip:
+        skipped = go_command(["test", flag, "-list", skip, *arguments],
+                             root, env, capture=True)
+        require(skipped.returncode == 0,
+                "Go test skip listing failed: " + skipped.stderr.strip())
+        names -= _listed_test_names(skipped.stdout)
+    require(names, "Go test -run " + repr(run) + " matched no top-level tests"
+            + (" after -skip " + repr(skip) if skip else ""))
+
+
+def live_mcp_proof(stream):
+    """Require both opt-in live MCP tests to emit run and pass JSON events."""
+    observed = {name: set() for name in LIVE_MCP_TESTS}
+    for line in stream:
+        try:
+            event = json.loads(line)
+        except ValueError as error:
+            raise RuntimeError("live MCP proof received invalid JSON") from error
+        require(isinstance(event, dict), "invalid live MCP proof event")
+        name = event.get("Test")
+        if name not in observed:
+            continue
+        action = event.get("Action")
+        require(action in ("run", "pass", "skip", "fail", "output", "pause", "cont"),
+                "live MCP proof received an invalid action for " + name)
+        if action in ("skip", "fail"):
+            raise RuntimeError("live MCP test did not pass: " + name + " (" + action + ")")
+        if action == "pass" and "run" not in observed[name]:
+            raise RuntimeError("live MCP test passed without a run event: " + name)
+        observed[name].add(action)
+    missing = [name + " (" + ", ".join(sorted({"run", "pass"} - actions)) + ")"
+               for name, actions in observed.items() if not {"run", "pass"} <= actions]
+    require(not missing, "live MCP proof requires both tests to run and pass: " + "; ".join(missing))
+
+
 def run(arguments, root=ROOT):
     arguments = list(arguments)
     require(arguments, "usage: scripts/check.sh go test|vet|list|build|mod tidy [arguments]")
@@ -447,6 +574,8 @@ def run(arguments, root=ROOT):
         # graph after a successful update, not before the dependency exists.
         if offset != 2 and not reused:
             verify()
+        if offset == 1 and arguments[0] == "test":
+            verify_run_selection(arguments[offset:], root, env, flag)
         result = go_command([*arguments[:offset], flag, *arguments[offset:]], root, env)
         if offset == 2 and result.returncode == 0:
             verify()
@@ -455,6 +584,10 @@ def run(arguments, root=ROOT):
 
 def main():
     try:
+        if sys.argv[1:2] == ["live-mcp-proof"]:
+            require(len(sys.argv) == 2, "usage: python3 -m tests.go live-mcp-proof")
+            live_mcp_proof(sys.stdin)
+            return
         result = run(sys.argv[1:])
     except (OSError, RuntimeError, ValueError) as error:
         raise SystemExit("Go checks: " + str(error)) from error

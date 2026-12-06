@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -560,6 +561,35 @@ func TestScopeSchemaStatesTheOwnerBounds(t *testing.T) {
 	}
 }
 
+// TestScopeProseSurvivesTheCapabilityRename pins the restored Scope prose
+// (R1-26): traffic selection is Scope, deliberately distinct from the
+// credential Capability vocabulary, and the tool descriptions say so. A
+// repeat bulk Scope->Capability rename would ship green without this drift
+// gate. The phrases are read from the live registry, the observable surface
+// a model reads, not from the source text.
+func TestScopeProseSurvivesTheCapabilityRename(t *testing.T) {
+	session := connect(t, newTestService(t, newFakeProxy(t), Limits{}))
+	listed, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptions := map[string]string{}
+	for _, tool := range listed.Tools {
+		descriptions[tool.Name] = tool.Description
+	}
+	for _, tc := range []struct {
+		tool   string
+		phrase string
+	}{
+		{"explore", "Scope with the repeated dim:id filters"},
+		{"audit_start", "Scope dimensions are AND-ed"},
+	} {
+		if !strings.Contains(descriptions[tc.tool], tc.phrase) {
+			t.Errorf("%s description lost the Scope prose %q: %q", tc.tool, tc.phrase, descriptions[tc.tool])
+		}
+	}
+}
+
 // TestExploreErrorTotalSchemaDistinguishesTheErrorDimension pins the published
 // error_total description to the two units the proxy actually returns. The
 // error dimension's total is the union of affected requests represented by its
@@ -705,6 +735,73 @@ func TestToolTableMatchesTheRegistry(t *testing.T) {
 	}
 }
 
+// TestToolTableCapabilityColumnMatchesTheOwner pins the tools table's capability
+// column to the derived ToolRequirements(), the single source of the tool-level
+// boundary. The column is the second cell of each row; only that cell is parsed,
+// so a capability name mentioned in a description cannot satisfy the pin. A
+// route-table change that alters a tool's required set reddens here until the
+// column follows, and a doc-only edit to the column fails too. The local-only
+// docs tools carry no capability and must show an empty set.
+func TestToolTableCapabilityColumnMatchesTheOwner(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "mcp.md"))
+	if err != nil {
+		t.Fatalf("read the MCP guide: %v", err)
+	}
+	const heading = "## Tools"
+	index := strings.Index(string(guide), heading)
+	if index < 0 {
+		t.Fatalf("docs/mcp.md must keep the %q section that lists every tool", heading)
+	}
+	requirements := ToolRequirements()
+	vocabulary := Vocabulary()
+	toolName := regexp.MustCompile("`([a-z][a-z0-9_]*)`")
+	capabilityToken := regexp.MustCompile("`([a-z]+:[a-z]+)`")
+	seen := map[string]bool{}
+	started := false
+	for _, line := range strings.Split(string(guide)[index+len(heading):], "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "|") {
+			if started && trimmed != "" {
+				break
+			}
+			continue
+		}
+		started = true
+		// cells[0] is empty (before the first '|'), cells[1] is the tool cell,
+		// cells[2] the capability cell. A description that itself contains '|'
+		// only adds cells after the capability column, so this stays correct.
+		cells := strings.Split(trimmed, "|")
+		if len(cells) < 3 {
+			continue
+		}
+		nameMatch := toolName.FindStringSubmatch(cells[1])
+		if nameMatch == nil {
+			continue // header or separator row
+		}
+		name := nameMatch[1]
+		if seen[name] {
+			t.Fatalf("the tools table lists %s twice", name)
+		}
+		seen[name] = true
+		got := []string{}
+		for _, match := range capabilityToken.FindAllStringSubmatch(cells[2], -1) {
+			if slices.Contains(vocabulary, Capability(match[1])) {
+				got = append(got, match[1])
+			}
+		}
+		slices.Sort(got)
+		want := requirements[name].Strings()
+		if !slices.Equal(got, want) {
+			t.Errorf("tools table capability column for %s = %v, want the derived %v", name, got, want)
+		}
+	}
+	for name := range requirements {
+		if !seen[name] {
+			t.Errorf("the tools table omits %s, which the capability owner derives", name)
+		}
+	}
+}
+
 // guideToolNames returns the backticked tool names of the guide sentence that
 // follows heading, up to that sentence's first period. The guide has one
 // enumerated sentence per annotation class, so the heading plus the regex are
@@ -846,6 +943,28 @@ func TestDocumentedToolCountMatchesTheRegistry(t *testing.T) {
 				t.Fatalf("%s states %q, the registry serves %s tools", doc.label, match[0], want)
 			}
 		}
+	}
+}
+
+// TestScopedCredentialPresentationBandOwners pins the hand-written schema and
+// MCP-guide band to the same constants that reject an unusable credential when
+// the request service is built. The hash-only boot loader cannot enforce this
+// band, so the operator-facing copy must state it explicitly.
+func TestScopedCredentialPresentationBandOwners(t *testing.T) {
+	field := config.FieldByKey("plugin_credentials_file")
+	if field == nil {
+		t.Fatal("plugin_credentials_file missing from Schema()")
+	}
+	want := fmt.Sprintf("%d to %d bytes", OperatorTokenMinLen, OperatorTokenMaxLen)
+	if !strings.Contains(field.Help, "must be "+want) {
+		t.Fatalf("plugin_credentials_file help omits %q: %s", "must be "+want, field.Help)
+	}
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "mcp.md"))
+	if err != nil {
+		t.Fatalf("read the MCP guide: %v", err)
+	}
+	if !strings.Contains(string(guide), "operator credential band, "+want) {
+		t.Fatalf("docs/mcp.md must state the operator credential band, %s", want)
 	}
 }
 

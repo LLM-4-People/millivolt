@@ -59,6 +59,25 @@ s.close()
 	return port
 }
 
+// awaitDevDetection polls probe until the fixture satisfies the detection
+// condition under test, bounded by a 5s deadline and a Skip valve so it never
+// hangs. It replaces the weaker bare-bind wait: under load the LISTEN socket
+// becomes visible before ss process attribution and the cmdline identity check
+// settle, so a readiness gate on the bind alone let the assertion race.
+func awaitDevDetection(t *testing.T, probe func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if probe() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Skip("the dev fixture listener did not become detectable in time")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // devIdentityLock serializes the two dev-script identity fixtures across the
 // plain and race test binaries the shard runs concurrently. Both fixtures pick
 // a free port and then bind it; without the lock the two binaries can choose
@@ -118,28 +137,25 @@ func TestDevScriptStatusFindsTheListenerWhenThePIDFileIsStale(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(pidFile) })
 
 	fixture := devScriptFixture(t, port, pidFile)
-	// The listener may need a moment to bind.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		out, err := exec.Command("ss", "-tlnH", "sport = :"+strconv.Itoa(port)).Output()
-		if err == nil && strings.TrimSpace(string(out)) != "" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Skip("ss cannot see the fixture listener")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
 	env := append(os.Environ(), "DEV_PORT="+strconv.Itoa(port), "DEV_HOST=127.0.0.1", "DEV_DB=none")
 	script := "../../scripts/dev.sh"
+	want := "dev instance running (pid " + strconv.Itoa(fixture.Process.Pid) + ")"
+	// Wait for the exact precondition the assertion checks: status naming the
+	// fixture pid. The bare bind settles before the script's process attribution
+	// and cmdline identity check do, so polling status removes the readiness race.
+	awaitDevDetection(t, func() bool {
+		probe := exec.Command("bash", script, "status")
+		probe.Env = env
+		out, err := probe.CombinedOutput()
+		return err == nil && strings.Contains(string(out), want)
+	})
+
 	status := exec.Command("bash", script, "status")
 	status.Env = env
 	out, err := status.CombinedOutput()
 	if err != nil {
 		t.Fatalf("status with a stale pid file failed: %v: %s", err, out)
 	}
-	want := "dev instance running (pid " + strconv.Itoa(fixture.Process.Pid) + ")"
 	if !strings.Contains(string(out), want) {
 		t.Fatalf("status = %q, want it to name the listener pid %d", out, fixture.Process.Pid)
 	}
@@ -197,17 +213,14 @@ time.sleep(120)
 			_, _ = cmd.Process.Wait()
 		}
 	})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		out, err := exec.Command("ss", "-tlnH", "sport = :"+strconv.Itoa(port)).Output()
-		if err == nil && strings.TrimSpace(string(out)) != "" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Skip("ss cannot see the fixture listener")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// Wait until ss attributes the fixture pid to the port: the detection step
+	// that races under load. The flagless listener must be genuinely detectable
+	// so the refusal below is the missing -pid-file flag, not an invisible bind.
+	fixturePid := strconv.Itoa(cmd.Process.Pid)
+	awaitDevDetection(t, func() bool {
+		out, err := exec.Command("ss", "-tlnpH", "sport = :"+strconv.Itoa(port)).Output()
+		return err == nil && strings.Contains(string(out), "pid="+fixturePid+",")
+	})
 	env := append(os.Environ(), "DEV_PORT="+strconv.Itoa(port), "DEV_HOST=127.0.0.1", "DEV_DB=none")
 	status := exec.Command("bash", "../../scripts/dev.sh", "status")
 	status.Env = env

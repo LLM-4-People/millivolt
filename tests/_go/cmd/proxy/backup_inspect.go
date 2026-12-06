@@ -335,6 +335,10 @@ type backupStatusWire struct {
 	PendingDatabase bool     `json:"pending_database"`
 	Requests        int64    `json:"requests"`
 	Modified        []string `json:"modified"`
+	// DBPathError is present only when the next-boot slot is unknown (an
+	// unreadable/invalid persisted document or an unresolvable path); the happy
+	// path omits it and the field decodes empty (V-N2).
+	DBPathError string `json:"db_path_error"`
 }
 
 // TestBackupStatusDocWireKeysStrict drives the production wiring
@@ -397,6 +401,53 @@ func TestBackupStatusDocWireKeysStrict(t *testing.T) {
 	}
 }
 
+// TestBackupStatusSurfacesUnknownSlot is the V-N2 regression: when the persisted
+// document is unreadable/invalid, nextBootDBPath fails closed and the next-boot
+// slot is unknown, so the staged-snapshot check cannot run. backupStatus must
+// surface db_path_error rather than silently reporting pending_database=false
+// (which hides a staged restore). The HTTP endpoint 500s on a statically invalid
+// document before Backup() runs, so this drives backupStatus directly - the
+// direct/race/override path the fix corrects.
+func TestBackupStatusSurfacesUnknownSlot(t *testing.T) {
+	oldCfg, oldStore, oldPath := liveCfg, liveStore, liveConfigPath
+	t.Cleanup(func() { liveCfg, liveStore, liveConfigPath = oldCfg, oldStore, oldPath })
+	dir := t.TempDir()
+	d := config.Default()
+	live, err := storage.Open(filepath.Join(dir, "live.db"), storage.Options{
+		WriteChanCap:  d.StorageWriteChanCap,
+		BatchCap:      d.StorageBatchCap,
+		FlushInterval: d.StorageFlushInterval,
+		QueryTimeout:  d.StorageQueryTimeout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { live.Close() })
+	liveStore = live
+	liveCfg = config.Default()
+	liveCfg.DBPath = filepath.Join(dir, "live.db")
+	// A present but invalid document: db_path is not a string, so the strict
+	// loader refuses and the next-boot slot cannot be resolved.
+	liveConfigPath = filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(liveConfigPath, []byte("db_path: [1, 2]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A staged restore snapshot at the running slot: with the slot unknown the
+	// pending check is skipped, so it must not be silently reported as absent.
+	if err := os.WriteFile(storage.PendingSnapshotPath(live.DBPath()), []byte("staged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := backupStatus()
+	if st["pending_database"] != false {
+		t.Fatalf("pending_database = %v, want false while the slot is unknown", st["pending_database"])
+	}
+	msg, _ := st["db_path_error"].(string)
+	if msg == "" {
+		t.Fatalf("db_path_error absent; the unknown next-boot slot is silent: %+v", st)
+	}
+}
+
 // Every backup/restore refusal for a missing durable store carries the one
 // storage.ErrStorageDisabled identity (each surface keeps its own HTTP
 // status), so callers classify with errors.Is instead of matching wording.
@@ -434,14 +485,17 @@ func TestBackupSurfacesReportStorageDisabledSentinel(t *testing.T) {
 }
 
 // TestBackupStatusTracksTheNextBootPath pins the pending-database field to the
-// path the NEXT boot opens. A reload can change restart-bound db_path while
-// the running store still serves the old file; status must follow liveCfg, or
-// a staged restore is reported as absent and a stale slot as pending.
+// path the NEXT boot opens: the persisted config document under the CLI
+// overrides, not the running snapshot. M1 keeps the live snapshot at the boot
+// db_path, so a persisted change diverges from it; status must follow the file
+// or a staged restore is reported as absent and a stale slot as pending. The
+// running value is the fallback only when no document exists.
 func TestBackupStatusTracksTheNextBootPath(t *testing.T) {
 	oldCfg, oldStore, oldPath := liveCfg, liveStore, liveConfigPath
 	t.Cleanup(func() { liveCfg, liveStore, liveConfigPath = oldCfg, oldStore, oldPath })
 	dir := t.TempDir()
 	liveConfigPath = filepath.Join(dir, "c.yaml")
+	nextPath := filepath.Join(dir, "next.db")
 	d := config.Default()
 	live, err := storage.Open(filepath.Join(dir, "old.db"), storage.Options{
 		WriteChanCap:  d.StorageWriteChanCap,
@@ -454,16 +508,24 @@ func TestBackupStatusTracksTheNextBootPath(t *testing.T) {
 	}
 	t.Cleanup(func() { live.Close() })
 	liveStore = live
+	// The running snapshot keeps the boot db_path (the store's own file).
 	liveCfg = config.Default()
-	liveCfg.DBPath = filepath.Join(dir, "next.db")
+	liveCfg.DBPath = live.DBPath()
 
-	if err := os.WriteFile(storage.PendingSnapshotPath(liveCfg.DBPath), []byte("pending"), 0o600); err != nil {
+	// A persisted db_path change diverges from the running boot value: status
+	// follows the FILE. A revert to liveCfg.DBPath would miss this pending.
+	persisted := config.Default()
+	persisted.DBPath = nextPath
+	if err := config.WriteFile(liveConfigPath, persisted); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storage.PendingSnapshotPath(nextPath), []byte("pending"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if st := backupStatus(); st["pending_database"] != true {
-		t.Fatalf("pending at the next-boot path not reported: %v", st)
+		t.Fatalf("pending at the persisted next-boot path not reported: %v", st)
 	}
-	if err := os.Remove(storage.PendingSnapshotPath(liveCfg.DBPath)); err != nil {
+	if err := os.Remove(storage.PendingSnapshotPath(nextPath)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(storage.PendingSnapshotPath(live.DBPath()), []byte("stale"), 0o600); err != nil {
@@ -472,11 +534,25 @@ func TestBackupStatusTracksTheNextBootPath(t *testing.T) {
 	if st := backupStatus(); st["pending_database"] != false {
 		t.Fatalf("stale pending at the running store path reported: %v", st)
 	}
-	// An explicit empty db_path in a present config means the next boot opens
-	// no store, so the running store's slot is meaningless.
-	liveCfg.DBPath = ""
+	// An explicit empty db_path in the persisted document means the next boot
+	// opens no store, so the running store's slot is meaningless.
+	persisted.DBPath = ""
+	if err := config.WriteFile(liveConfigPath, persisted); err != nil {
+		t.Fatal(err)
+	}
 	if st := backupStatus(); st["pending_database"] != false {
 		t.Fatalf("running store's slot reported for an explicit empty db_path: %v", st)
+	}
+	// With no config document the running boot value is the next-boot fact.
+	if err := os.Remove(liveConfigPath); err != nil {
+		t.Fatal(err)
+	}
+	liveCfg.DBPath = nextPath
+	if err := os.WriteFile(storage.PendingSnapshotPath(nextPath), []byte("pending"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := backupStatus(); st["pending_database"] != true {
+		t.Fatalf("missing-document fallback to the running db_path not reported: %v", st)
 	}
 	// With no config document at all the running store is the only path owner.
 	liveCfg = nil

@@ -1,0 +1,1 @@
+{"id": "dashboard-focus", "version": "0.2.0", "license": "MIT", "capabilities": ["log", "emit_metric", "read:records", "declare_ui_panel"], "main": "./cmd/focus-wasm"}

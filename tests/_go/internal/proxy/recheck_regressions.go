@@ -2,9 +2,7 @@ package proxy
 
 import (
 	"bufio"
-	"bytes"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -369,13 +368,11 @@ func TestDebugStopFailureLogsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var logged bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logged)
+	logged, restore := logtest.Capture()
 	rr = httptest.NewRecorder()
 	p.HandleDebug(rr, httptest.NewRequest(http.MethodPost, "/admin/debug",
 		strings.NewReader(`{"enabled":false,"id":"`+id+`"}`)))
-	log.SetOutput(previous)
+	restore()
 	if rr.Code != http.StatusOK {
 		t.Fatalf("stop = %d %s", rr.Code, rr.Body.Bytes())
 	}

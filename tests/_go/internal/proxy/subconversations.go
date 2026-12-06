@@ -17,15 +17,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 
 	"golang.org/x/net/http2"
@@ -521,9 +520,8 @@ func TestSubConversationsStripAndOverrideShareOneRewrite(t *testing.T) {
 		// Truncated JSON carrying the param lexically: both features want a
 		// rewrite, the one engine fails closed on it once.
 		rawBody := `{"model":"m","messages":[{"role":"user","content":"hi"}],"promptCacheKey":"x","max_tokens":`
-		var logBuf bytes.Buffer
-		log.SetOutput(&logBuf)
-		defer log.SetOutput(os.Stderr)
+		logBuf, restore := logtest.Capture()
+		defer restore()
 		status, respBody := postOverrideChat(t, srv.URL, upstream.URL, rawBody,
 			func(r *http.Request) { r.Header.Set("X-Proxy-Client", "sc-client") })
 		if status != http.StatusOK {
@@ -568,9 +566,8 @@ func TestSubConversationsStripOnlySkipNamesItsFeature(t *testing.T) {
 	// Truncated JSON carrying the param lexically: the strip wants a rewrite,
 	// the one engine fails closed on it once.
 	rawBody := `{"model":"m","messages":[{"role":"user","content":"hi"}],"promptCacheKey":"x","max_tokens":`
-	var logBuf bytes.Buffer
-	log.SetOutput(&logBuf)
-	defer log.SetOutput(os.Stderr)
+	logBuf, restore := logtest.Capture()
+	defer restore()
 	status, respBody := postOverrideChat(t, srv.URL, upstream.URL, rawBody,
 		func(r *http.Request) { r.Header.Set("X-Proxy-Client", "sc-client") })
 	if status != http.StatusOK {

@@ -113,6 +113,10 @@ NAV_GROUPS = (
         "Extend",
         (
             ("Architecture", "docs/architecture.html", "docs/architecture.md"),
+            ("Plugin ecosystem", "docs/plugin-ecosystem.html", "docs/plugin-ecosystem.md"),
+            ("Plugin system", "docs/plugin-system.html", "docs/plugin-system.md"),
+            ("Plugin package contract", "docs/plugin-package.html", "docs/plugin-package.md"),
+            ("Author a plugin", "docs/plugin-authoring.html", "docs/plugin-authoring.md"),
             ("Contributing", "contributing.html", "CONTRIBUTING.md"),
         ),
     ),

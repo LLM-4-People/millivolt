@@ -24,6 +24,10 @@ const EXPLORER_DIMS = {
   // 'by' is the breakdown-dimension marker (view state, not a filter): a
   // trailing `by/<dim>` hash segment sets which dimension the gallery groups by.
   by:           { field: null },
+  // 'view' is the dashboard-view marker (view state, not a filter): a
+  // `view/<id>` hash segment selects the operator-controlled view (DASH_VIEWS).
+  // It scopes nothing; views.js owns the tab strip and persistence.
+  view:         { field: null },
 };
 
 // parseHash reads location.hash → ordered [{dim, id}, …]. Segments alternate
@@ -67,15 +71,41 @@ let _lastNavHash = null;
 function _dispatchNav() {
   const h = location.hash || '';
   if (h === _lastNavHash) return; // same target - skip double-render
+  // Before onNavigate registers there is no render to dedupe: leave the hash
+  // unconsumed so registration's initial dispatch owns the first render. A
+  // boot replaceHash dispatches here pre-registration and must not swallow it.
+  if (!_navCallback) return;
   _lastNavHash = h;
-  if (_navCallback) _navCallback(parseHash());
+  _navCallback(parseHash());
 }
 
-// navigateTo(segments) - the only write path. Assigning location.hash creates
-// a history entry and fires hashchange → _dispatchNav. (Assigning the current
+// writeHash is the one hash-write path, with two history modes: push assigns
+// location.hash (a new history entry, hashchange fires asynchronously);
+// replace rewrites the current entry through history.replaceState, which fires
+// no hashchange, so it dispatches directly. navigateTo and replaceHash are the
+// two mode owners; no other code writes the hash.
+function writeHash(segments, replace) {
+  const hash = buildHash(segments);
+  if (replace) {
+    history.replaceState(null, '', hash);
+    _dispatchNav();
+  } else {
+    location.hash = hash;
+  }
+}
+
+// navigateTo(segments) - the push mode. Assigning location.hash creates a
+// history entry and fires hashchange → _dispatchNav. (Assigning the current
 // hash fires no hashchange, so repeat navigation to the same target is a no-op.)
 function navigateTo(segments) {
-  location.hash = buildHash(segments);
+  writeHash(segments, false);
+}
+
+// replaceHash(segments) - the replace mode: the boot seed rewrites the current
+// entry instead of pushing one, so Back after reloading a saved non-default
+// view leaves the page rather than returning to the same document (F14).
+function replaceHash(segments) {
+  writeHash(segments, true);
 }
 
 // onNavigate(cb) - register the render-layer callback. Fires on every real
@@ -135,29 +165,33 @@ const XP_RAIL_DIMS = ['provider', 'model', 'client', 'conversation', 'tool', 'ti
 const XP_LANDING_DIM = 'provider'; // gallery breakdown on the empty (global) path
 
 // The explorer is a cross-filter (faceted) model, not a linear drill path.
-// The URL hash encodes two independent things:
+// The URL hash encodes three independent things:
 //   - a filter set: order-independent {dim: value} selections (and across dims),
 //     encoded as dim/value path segments. Selecting a value in one dimension
 //     never clears another dimension's selection - they stack.
 //   - a breakdown dimension: which dimension the gallery groups by, encoded as a
 //     trailing `by/<dim>` segment (view state, not a filter).
+//   - a dashboard view: which operator view is shown, encoded as a `view/<id>`
+//     segment (view state, not a filter; DASH_VIEWS). Absent means the default.
 // explorerState derives the full state from the hash. Pure and cheap -
 // record-set scoping lives in the one fused derive() pass (live.js);
 // gallery counts are the server's.
 function explorerState() {
   const segments = parseHash();
-  // Split segments into the breakdown marker (trailing by/<dim>) and the filter
-  // set (everything else). Dedup filters by dim (last one wins). Only the nine
-  // Rail dims may scope (XP_RAIL_DIMS) - parity with the server's validDims:
-  // the by marker is view state, never a filter.
+  // Split segments into the view-state markers (by/<dim> breakdown, view/<id>
+  // dashboard view) and the filter set (everything else). Dedup filters by dim
+  // (last one wins). Only the nine Rail dims may scope (XP_RAIL_DIMS) - parity
+  // with the server's validDims: the markers are view state, never a filter.
   let breakdown = XP_LANDING_DIM;
+  let view = '';
   const filterMap = new Map();
   for (const s of segments) {
     if (s.dim === 'by' && XP_RAIL_DIMS.includes(s.id)) { breakdown = s.id; continue; }
+    if (s.dim === 'view' && DASH_VIEWS.includes(s.id)) { view = s.id; continue; }
     if (XP_RAIL_DIMS.includes(s.dim)) filterMap.set(s.dim, s.id);
   }
   const filters = [...filterMap.entries()].map(([dim, id]) => ({ dim, id }));
-  return { segments, filters, activeDim: breakdown };
+  return { segments, filters, activeDim: breakdown, view };
 }
 
 // explorerFilterKey canonicalizes a filter set to its order-independent
@@ -562,10 +596,12 @@ function kpiBlend(e) { return kpiNum('per Mtok', e.cost_per_mtok != null ? fmtMo
 function nodeKpis(dim, e) {
   switch (dim) {
     case 'error':
-      // Identity of a failure: HTTP status, how many requests it touched
-      // (headline is failure events), when it last fired. Never perf -
-      // ttft/tps are empty on fast-rejects and many timeouts.
-      return kpiNum('status', e.code ? escapeHtml(e.code) : '-')
+      // Identity of a failure: its error code, how many requests it touched
+      // (headline is failure events), when it last fired. The server fills an
+      // empty code with the final HTTP status, so the value is a code whenever
+      // the record carries one and a status only when it does not. Never
+      // perf - ttft/tps are empty on fast-rejects and many timeouts.
+      return kpiNum('code', e.code ? escapeHtml(e.code) : '-')
         + kpiNum('requests', fmt(e.n))
         + kpiNum('last seen', e.last_ms ? new Date(e.last_ms).toLocaleTimeString() : '-');
     case 'status':
@@ -722,9 +758,13 @@ $('explorer').addEventListener('click', e => {
 });
 
 // buildExplorerHash encodes the cross-filter state: filter set (dim/value
-// pairs, order-independent) + the breakdown dimension (trailing by/<dim>).
-function buildExplorerHash(filters, breakdown) {
+// pairs, order-independent) + the breakdown dimension (trailing by/<dim>) +
+// the dashboard view (view/<id>, omitted for the default). Explorer navigations
+// pass no view (they happen in the default traffic view); views.js passes the
+// operator's selection so the URL carries it for deep links and back/forward.
+function buildExplorerHash(filters, breakdown, view) {
   const segs = (filters || []).map(f => ({ dim: f.dim, id: f.id }));
   if (breakdown && breakdown !== XP_LANDING_DIM) segs.push({ dim: 'by', id: breakdown });
+  if (view && view !== DASH_VIEWS[0]) segs.push({ dim: 'view', id: view });
   return segs;
 }

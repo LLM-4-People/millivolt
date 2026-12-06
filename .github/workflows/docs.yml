@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -99,6 +99,12 @@ jobs:
         run: python3 -B -O -m tests.python.docs_readability
       - name: Check generated brand assets
         run: python3 -m scripts.brand.build --check
+      - name: Check SDK generation byte-identity
+        run: (cd sdk && go run -mod=readonly ./cmd/gen -check)
+      - name: Check skill reference byte-identity
+        run: (cd sdk && go run -mod=readonly ./cmd/gen -skill -check)
+      - name: Check skill contract prose
+        run: (cd sdk && go test -mod=readonly -count=1 -run 'TestSkillCapabilityListMatchesSchema|TestSkillBuildModeMatchesProducer|TestSkillAbiProseMatchesSchema|TestBuildModeCopyCompleteness' ./abi/v1/)
       - name: Check capture gallery, manifest and freshness
         run: python3 -B -O -m tests.python.gallery
       - name: Build and validate the static site
@@ -108,4 +114,7 @@ jobs:
       - name: Check documentation contracts
         run: |
           python3 -B -O -m tests.python.repository
+          python3 -B -O -m tests.python.mcp_docs
           python3 -B -m tests.go test -mod=readonly ./internal/mcp -count=1
+          python3 -B -m tests.go test -mod=readonly ./internal/config -count=1 -run 'TestSettingsReferenceMatchesTheCode|TestSettingsReferenceCoversEveryOwner|TestProseDefaultsMatchTheSettingsReference'
+          python3 -B -m tests.go test -mod=readonly ./cmd/pluginpkg -count=1 -run '^TestDemoReadmeManifestExamples$'

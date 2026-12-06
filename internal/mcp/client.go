@@ -60,6 +60,18 @@ const (
 	RouteRestore      Route = "/admin/restore"
 )
 
+// closedRoutes enumerates the closed Route set above. It is the enumeration
+// owner the capability totality contract reads, so a new route constant
+// without a capability requirement fails the contract instead of silently
+// widening the unmapped surface. The contract also parses the constants
+// themselves, so a constant missing from this list cannot drift past it.
+var closedRoutes = []Route{
+	RouteHealthz, RouteReadyz, RouteQuery, RouteExplorer, RouteChart, RouteLog,
+	RouteBootstrap, RoutePrometheus, RoutePause, RouteThrottle, RouteQuota,
+	RouteDebug, RouteDebugCapture, RouteConfig, RouteReload, RouteRestart,
+	RouteDrain, RoutePurge, RoutePurgeCount, RouteBackup, RouteRestore,
+}
+
 // MaxResponseBytes bounds one response body read. It is the config owner's
 // number rather than a second declaration: a per-surface byte budget above it
 // could never be delivered, so config validation caps every MCP byte setting at

@@ -8,11 +8,15 @@ the run. The page is generated, so a hand edit is drift, not content.
 """
 from __future__ import annotations
 
+import tempfile
 import unittest
+from dataclasses import replace
 from html import escape
+from pathlib import Path
+from unittest.mock import patch
 
 from scripts import site_plates
-from scripts.gallery import GALLERY, manifest
+from scripts.gallery import GALLERY, manifest, model
 from scripts.gallery import render
 from tests.support import ROOT
 
@@ -38,7 +42,51 @@ class CaptureGalleryTests(unittest.TestCase):
 
     def test_plate_numbers_follow_registry_order(self):
         numbers = [GALLERY.number(plate) for plate in GALLERY.plates]
+        self.assertEqual(len(numbers), 40)
         self.assertEqual(numbers, list(range(1, len(GALLERY.plates) + 1)))
+
+    def test_plugin_station_declares_three_scenes_and_routes(self):
+        plates = [plate for plate in GALLERY.plates if plate.station == "plugins"]
+        self.assertEqual([plate.id for plate in plates], [
+            "plugins-overview", "plugins-mobile", "plugins-staged"])
+        self.assertTrue(all(plate.kind == "plugins" for plate in plates))
+        self.assertEqual([site_plates.route(plate) for plate in plates], [
+            "view · plugins", "view · plugins", "view · plugins · staged"])
+        self.assertIs(plates[2].setup.get("staged"), True)
+
+    def test_plugin_staged_setup_rejects_a_non_boolean(self):
+        plate = GALLERY.plate("plugins-staged")
+        invalid = replace(plate, setup={**plate.setup, "staged": "yes"})
+        stations = tuple(station for station in GALLERY.stations if station.id == "plugins")
+        with self.assertRaisesRegex(ValueError, "staged must be a boolean"):
+            model.load(stations, (invalid,))
+
+    def test_capture_configuration_is_generated_from_the_public_example(self):
+        from scripts.gallery import capture_config
+
+        self.assertEqual(capture_config.check(), [])
+        self.assertEqual(capture_config.CAPTURE.read_bytes(), capture_config.render())
+        source = capture_config.EXAMPLE.read_text(encoding="utf-8").splitlines()
+        generated = capture_config.CAPTURE.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(generated), len(source) + 1)
+        changed = [(before, after) for before, after in zip(source, generated[1:]) if before != after]
+        self.assertEqual([before.split(":", 1)[0] for before, _ in changed],
+                         list(capture_config.OVERLAYS))
+
+    def test_capture_configuration_check_rejects_missing_and_stale_bytes(self):
+        from scripts.gallery import capture_config
+
+        with tempfile.TemporaryDirectory(prefix="millivolt-gallery-config-") as temporary:
+            target = Path(temporary) / "capture.yaml"
+            with patch.object(capture_config, "CAPTURE", target):
+                self.assertTrue(any("missing" in error for error in capture_config.check()))
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    capture_config.admitted_documents()
+                expected = capture_config.render()
+                target.write_bytes(expected.replace(b"plugins_enabled: true", b"plugins_enabled: false"))
+                self.assertTrue(any("differs" in error for error in capture_config.check()))
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    capture_config.admitted_documents()
 
     def test_every_route_is_named(self):
         for plate in GALLERY.plates:

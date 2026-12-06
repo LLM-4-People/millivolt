@@ -23,7 +23,8 @@ func TestDescribeDocumentsEveryRequestsColumn(t *testing.T) {
 	}
 	defer s.Close()
 	// PRAGMA table_info is the schema's own authoritative column list; the
-	// table-valued form keeps the read on the store's bounded SELECT reader.
+	// table-valued form keeps the read on the store's bounded SELECT and
+	// read-only PRAGMA reader.
 	rows, err := s.Query(t.Context(), "SELECT name FROM pragma_table_info('requests')")
 	if err != nil {
 		t.Fatalf("pragma table_info: %v", err)

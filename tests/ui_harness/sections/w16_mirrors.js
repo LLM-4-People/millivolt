@@ -624,9 +624,12 @@ module.exports = async function w16Mirrors(H) {
       check('RESTART_STEPS ranks follow the server phaseRank order',
         sw.eval('RESTART_STEPS.map(s => s.rank).join()') === '0,1,2,3');
 
-      // The two identity-width gates mirror the Go producers: the stamped
+      // The identity-width gates mirror the Go producers: the stamped
       // asset version is 16 lowercase hex (web.go etagHex), the model-canon
-      // content revision is 64 lowercase hex (aggregate_observer.go sha256).
+      // content revision is 64 lowercase hex (aggregate_observer.go sha256),
+      // and the plugin document revision shares that width
+      // (aggregate_bootstrap.go pluginsRevisionRE, whose 63/65/uppercase echo
+      // arms are 400s in TestBootstrapPluginsRevisionGate).
       check('the dashboard version gate accepts exactly 16 lowercase hex',
         sw.eval('DASHBOARD_VERSION_RE.test("0000000000000000")') === true &&
         sw.eval('DASHBOARD_VERSION_RE.test("000000000000000")') === false &&
@@ -638,6 +641,11 @@ module.exports = async function w16Mirrors(H) {
         sw.eval('MODEL_REVISION_RE.test("a".repeat(63))') === false &&
         sw.eval('MODEL_REVISION_RE.test("a".repeat(65))') === false &&
         sw.eval('MODEL_REVISION_RE.test("A".repeat(64))') === false);
+      check('the plugin revision gate accepts exactly 64 lowercase hex',
+        sw.eval('PLUG_REVISION_RE.test("a".repeat(64))') === true &&
+        sw.eval('PLUG_REVISION_RE.test("a".repeat(63))') === false &&
+        sw.eval('PLUG_REVISION_RE.test("a".repeat(65))') === false &&
+        sw.eval('PLUG_REVISION_RE.test("A".repeat(64))') === false);
 
       // The entity palette: the registry is the single owner (favicon and
       // PWA-asset hexes are detector-covered against the :root palette

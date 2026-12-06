@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
 )
@@ -21,10 +20,10 @@ import (
 // string depending on the column's declared type).
 type rows []map[string]any
 
-// querySQL runs one bounded SELECT through the proxy's read-only SQL reader and
-// materializes every row. It serves the paths that need the whole result (the
-// describe schema probe, a capture page, the values fold); the query tool
-// streams through queryRows instead.
+// querySQL runs one bounded statement (SELECT or read-only PRAGMA) through
+// the proxy's read-only SQL reader and materializes every row. It serves the
+// paths that need the whole result (the describe schema probe, a capture
+// page, the values fold); the query tool streams through queryRows instead.
 func (c *Client) querySQL(ctx context.Context, statement string) (rows, error) {
 	values, err := queryValues(statement)
 	if err != nil {
@@ -37,10 +36,10 @@ func (c *Client) querySQL(ctx context.Context, statement string) (rows, error) {
 	return out, nil
 }
 
-// QueryValues validates one SELECT-style statement and renders the
-// /metrics/query query string. It is the one owner of the q parameter, shared
-// by the MCP tools and the operator command; the proxy remains the authority
-// on what runs.
+// QueryValues validates one SELECT or read-only PRAGMA statement and renders
+// the /metrics/query query string. It is the one owner of the q parameter,
+// shared by the MCP tools and the operator command; the proxy remains the
+// authority on what runs.
 func QueryValues(statement string) (url.Values, error) {
 	return queryValues(statement)
 }
@@ -55,7 +54,7 @@ func queryValues(statement string) (url.Values, error) {
 	return values, nil
 }
 
-// queryPage is one streamed SELECT result. Rows holds only the prefix this
+// queryPage is one streamed query result. Rows holds only the prefix this
 // server keeps; Total is every element the proxy produced, including rows
 // decoded only to be counted.
 type queryPage struct {
@@ -65,9 +64,10 @@ type queryPage struct {
 	ByteTruncated bool
 }
 
-// queryRows runs one bounded SELECT and decodes the proxy's bare JSON array
-// element by element, so the full result is never materialized. It owns the
-// row cap and the encoded-size cap that used to run over a decoded slice:
+// queryRows runs one bounded SELECT or read-only PRAGMA and decodes the
+// proxy's bare JSON array element by element, so the full result is never
+// materialized. It owns the row cap and the encoded-size cap that used to
+// run over a decoded slice:
 //
 //   - Rows keeps the source-order prefix inside rowLimit while the exact
 //     json.Marshal length of each row fits byteBudget.
@@ -198,19 +198,21 @@ func decodeQueryRows(status int, body io.Reader, rowLimit, byteBudget int) (quer
 	return page, nil
 }
 
-// validateSelect mirrors the proxy's own server-side gate (SELECT-prefixed, no
-// statement terminator) so an obvious mistake is a clear message here instead
-// of a round trip. The proxy remains the authority, including its keyword
-// denials; this is a fast local pre-check, never a second boundary.
+// validateSelect mirrors the proxy's own server-side gate at its coarsest
+// level (SELECT- or PRAGMA-prefixed, no statement terminator) so an obvious
+// mistake is a clear message here instead of a round trip. The proxy remains
+// the authority, including its keyword denials and its read-only PRAGMA
+// allowlist; this is a fast local pre-check, never a second boundary.
 func validateSelect(statement string) error {
 	trimmed := strings.TrimSpace(statement)
+	up := strings.ToUpper(trimmed)
 	switch {
 	case trimmed == "":
 		return fmt.Errorf("query is required")
-	case !strings.HasPrefix(strings.ToUpper(trimmed), "SELECT"):
-		return fmt.Errorf("only a single SELECT statement is allowed; the proxy rejects anything else")
+	case !strings.HasPrefix(up, "SELECT") && !strings.HasPrefix(up, "PRAGMA"):
+		return fmt.Errorf("only a single SELECT or read-only PRAGMA statement is allowed; the proxy rejects anything else")
 	case strings.Contains(trimmed, ";"):
-		return fmt.Errorf("only a single SELECT statement is allowed; remove the ';'")
+		return fmt.Errorf("only a single SELECT or PRAGMA statement is allowed; remove the ';'")
 	}
 	return nil
 }
@@ -318,14 +320,12 @@ type bootstrapSnapshot struct {
 	ModelCanon *ModelCanonMap   `json:"model_canon,omitempty"`
 }
 
-// bootstrap reads the live snapshot for the storage signal and the headline
-// counters.
-func (c *Client) bootstrap(ctx context.Context) (*bootstrapSnapshot, error) {
-	return c.bootstrapFields(ctx, "")
-}
-
-// bootstrapFields asks for one of the proxy's closed bootstrap views. storage
-// and model_canon avoid decoding the dashboard's records/KPI/state document.
+// bootstrapFields asks for one of the proxy's closed bootstrap views (live,
+// storage, model_canon). Every MCP tool names its view explicitly; the
+// unfiltered default dashboard payload has no MCP consumer, and the dead
+// full-view reader was removed so a future tool cannot widen its read by
+// accident (H3). storage and model_canon avoid decoding the dashboard's
+// records/KPI/state document.
 func (c *Client) bootstrapFields(ctx context.Context, fields string) (*bootstrapSnapshot, error) {
 	var query url.Values
 	if fields != "" {
@@ -393,30 +393,33 @@ func (c *Client) throttleLimit(ctx context.Context, provider string) (throttleLi
 
 // captureRecords lists captured request records, newest first. The proxy has no
 // listing endpoint for captures, so the record ids come from a SQL probe over
-// the requests table: `debug = 1` marks a captured request,
-// `debug_session_id` names the session, and the request_debug sidecar must
-// still exist and not have expired. A NULL before is the same paired keyset
-// cursor the durable log page uses; a non-NULL before is sent even when its
-// record id is empty, because that empty id is a real boundary key.
+// the requests table: `debug = 1` marks a request a capture session matched and
+// `debug_session_id` names the session. The listing is sidecar-free: it does not
+// probe request_debug (the query route denies that table, whose bodies are
+// audit-class), so a listed id's document may still be absent after a failed
+// save or expired past debug_capture_ttl, and audit_capture_get answers 404 for
+// it. A NULL before is the same paired keyset cursor the durable log page uses;
+// a non-NULL before is sent even when its record id is empty, because that empty
+// id is a real boundary key.
 func (c *Client) captureRecords(ctx context.Context, sessionID string, before *pageCursor, limit int) (rows, error) {
-	statement := captureListingStatement(sessionID, before, limit, time.Now().UnixMilli())
+	statement := captureListingStatement(sessionID, before, limit)
 	return c.querySQL(ctx, statement)
 }
 
-// captureListingStatement is the one owner of the capture listing SQL. It
-// filters to rows whose request_debug sidecar exists and is still readable, so
-// the listing never advertises a capture document audit_capture_get would 404.
-// It also filters to record ids audit_capture_get can address: the capture route
-// trims surrounding whitespace from id before lookup while the sidecar key is
-// stored verbatim, so an empty or padded id could be listed but never read
-// back. Session and cursor text are byte-exact hex TEXT expressions rather than
-// quoted literals: a schema-valid value such as "a;b" or "attach" would
-// otherwise trip the proxy's statement gate even though SQLite would parse it.
-func captureListingStatement(sessionID string, before *pageCursor, limit int, nowMs int64) string {
+// captureListingStatement is the one owner of the capture listing SQL. It lists
+// requests WHERE debug = 1 without touching request_debug: the query route
+// denies that table, so the listing cannot probe the sidecar and a listed id is
+// not guaranteed readable (audit_capture_get answers 404 for an absent or
+// expired document). It still filters to record ids audit_capture_get can
+// address: the capture route trims surrounding whitespace from id before lookup
+// while the sidecar key is stored verbatim, so an empty or padded id could be
+// listed but never read back. Session and cursor text are byte-exact hex TEXT
+// expressions rather than quoted literals: a schema-valid value such as "a;b"
+// or "attach" would otherwise trip the proxy's statement gate even though SQLite
+// would parse it.
+func captureListingStatement(sessionID string, before *pageCursor, limit int) string {
 	statement := "SELECT id, started_at, status_code, provider, model, client, debug_session_id, cost FROM requests" +
-		" WHERE debug = 1 AND id != '' AND id = trim(id, " + sqlHexText(captureIDTrimSpace) + ")" +
-		" AND EXISTS (SELECT 1 FROM request_debug AS d WHERE d.id = requests.id AND (d.expires_at = 0 OR d.expires_at > " +
-		strconv.FormatInt(nowMs, 10) + "))"
+		" WHERE debug = 1 AND id != '' AND id = trim(id, " + sqlHexText(captureIDTrimSpace) + ")"
 	if sessionID != "" {
 		statement += " AND debug_session_id = " + sqlHexText(sessionID)
 	}

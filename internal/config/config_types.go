@@ -462,9 +462,9 @@ type Config struct {
 	StorageWriteChanCap  int           `yaml:"storage_write_chan_cap" json:"storage_write_chan_cap"`   // buffered records before overflow drops
 	StorageBatchCap      int           `yaml:"storage_batch_cap" json:"storage_batch_cap"`             // max records per SQLite transaction
 	StorageFlushInterval time.Duration `yaml:"storage_flush_interval" json:"storage_flush_interval"`   // partial-batch flush cadence
-	StorageQueryTimeout  time.Duration `yaml:"storage_query_timeout" json:"storage_query_timeout"`     // bounds dashboard SELECT queries
-	StorageQueryMaxBytes ByteSize      `yaml:"storage_query_max_bytes" json:"storage_query_max_bytes"` // ad-hoc SELECT JSON result budget; restart required
-	StorageQueryMaxRows  int           `yaml:"storage_query_max_rows" json:"storage_query_max_rows"`   // ad-hoc SELECT row budget; restart required
+	StorageQueryTimeout  time.Duration `yaml:"storage_query_timeout" json:"storage_query_timeout"`     // bounds dashboard SELECT and read-only PRAGMA queries
+	StorageQueryMaxBytes ByteSize      `yaml:"storage_query_max_bytes" json:"storage_query_max_bytes"` // ad-hoc query JSON result budget; restart required
+	StorageQueryMaxRows  int           `yaml:"storage_query_max_rows" json:"storage_query_max_rows"`   // ad-hoc query row budget; restart required
 	// BackupMaxBytes caps one Settings backup download or restore upload.
 	// Downloads and restores stream through private staging files; this is the
 	// admit/reject ceiling, not a heap guarantee.
@@ -505,6 +505,12 @@ type Config struct {
 	// long-lived SSE streams.
 	ReadHeaderTimeout time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
 	IdleTimeout       time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
+	// RequestHeaderMaxBytes caps the inbound request header block (request line
+	// plus all header fields) the HTTP server accepts. Past it net/http answers
+	// 431 Request Header Fields Too Large before any handler or upstream send.
+	// It is distinct from max_request_bytes, which bounds the request body.
+	// Restart required: the server is built at boot and rebuilt on restart.
+	RequestHeaderMaxBytes ByteSize `yaml:"request_header_max_bytes" json:"request_header_max_bytes"`
 
 	// RequestBodyIdleTimeout bounds one inbound body read. It is re-armed
 	// before every read and cleared at EOF or Close, so it cannot expire while
@@ -603,6 +609,82 @@ type Config struct {
 	// translation, including a Responses client body.
 	// validateSubConversations owns the normalization and validation.
 	SubConversations []SubConversation `yaml:"sub_conversations" json:"sub_conversations"`
+
+	// ---- plugin platform ----
+	// PluginsEnabled boots the plugin platform from PluginDir: declarative
+	// YAML rule packs merged into the config, and the sandboxed WASM modules
+	// (.wasm manifest pairs and .mvplugin archives) loaded into the embedded
+	// runtime. Pack contents are re-merged on reload, but the switch itself
+	// is boot-bound: a restart applies a change. Rule packs contribute
+	// allowlisted data keys only, never executable code; modules are
+	// untrusted guest code verified against trust, pins and the version floor
+	// and run under the ABI capability gates. validatePlugins and the
+	// rule-pack loader own the pack bounds; the plugins runtime owns the
+	// module bounds.
+	PluginsEnabled bool `yaml:"plugins_enabled" json:"plugins_enabled"`
+	// PluginDir is the shared plugin directory: YAML rule packs read in
+	// sorted filename order, plus the .wasm/.mvplugin modules the boot-loaded
+	// sandboxed runtime verifies and instantiates. Empty disables both even
+	// when PluginsEnabled is true. Rule packs are direct .yaml/.yml regular
+	// files; symlinks and unknown keys are refused. Which directory is used
+	// is boot-bound; the packs inside it are re-read on reload, while module
+	// changes need a restart.
+	PluginDir string `yaml:"plugin_dir" json:"plugin_dir"`
+	// PluginCredentialsFile is an optional JSON file of hashed, scoped plugin
+	// credentials. Raw tokens are never stored here, and the file is separate
+	// from proxy.yaml. Empty disables scoped credentials. It must live outside
+	// PluginDir and PluginInboxDir: those directories hold attacker-writable
+	// plugin entries, so validatePluginFilePlacement refuses a credentials file
+	// resolving inside either at load (H1). Restart required: the gate is built
+	// at boot.
+	PluginCredentialsFile string `yaml:"plugin_credentials_file" json:"plugin_credentials_file"`
+	// PluginTrustFile is an optional JSON file of trusted Ed25519 verifiers
+	// keyed by signer id. Empty is development mode: unsigned manifests may
+	// load. It must live outside PluginDir and PluginInboxDir: those directories
+	// hold attacker-writable plugin entries, so validatePluginFilePlacement
+	// refuses a trust file resolving inside either at load (H1). Restart
+	// required.
+	PluginTrustFile string `yaml:"plugin_trust_file" json:"plugin_trust_file"`
+	// PluginLockFile is an optional JSON file pinning module filenames to
+	// SHA-256 digests. Empty means unpinned. A pinned module with a changed
+	// digest fails boot until the operator refreshes the pins. The lock must
+	// live outside PluginDir and PluginInboxDir: those directories hold
+	// attacker-writable plugin entries while the lock commit follows
+	// deployment symlinks, so validatePluginFilePlacement refuses a lock
+	// resolving inside either at load (R4-C1). Restart required for pin
+	// changes to load.
+	PluginLockFile string `yaml:"plugin_lock_file" json:"plugin_lock_file"`
+	// PluginInboxDir is an optional directory of .mvplugin files scanned on
+	// demand by the operator install route. Empty disables inbox scanning.
+	// Requires PluginDir and PluginLockFile: the inbox install route stores
+	// verified modules under the lock's digest pins, so an inbox without both
+	// is refused at load. Restart required.
+	PluginInboxDir string `yaml:"plugin_inbox_dir" json:"plugin_inbox_dir"`
+	// PluginDownloadsEnabled permits the operator install/update routes to
+	// fetch signed plugins from allowlisted GitHub release URLs. Remote
+	// sources are refused while false. Requires PluginTrustFile, PluginDir
+	// and PluginLockFile: remote installs fetch signed plugins and both
+	// install and update require committed storage. Missing dependencies are
+	// refused at load by name. Restart required.
+	PluginDownloadsEnabled bool `yaml:"plugin_downloads_enabled" json:"plugin_downloads_enabled"`
+	// PluginHTTPAllowHosts is the exact host[:port] allowlist for the generic
+	// http:fetch plugin capability: the fetch boundary for guest outbound
+	// requests. Empty disables all outbound guest fetches. A guest chooses
+	// the destination within the allowlist and reads the response body, so
+	// the allowlist is not a credential guarantee. Restart required: the host
+	// gate is built at boot.
+	PluginHTTPAllowHosts []string `yaml:"plugin_http_allow_hosts" json:"plugin_http_allow_hosts"`
+	// PluginBootRecovery lets boot heal an invalid active plugin archive from
+	// its fully verified previous archive, logged prominently and surfaced in
+	// the plugin status. False fails boot closed so the operator can inspect
+	// the invalid file. Restart required: the runtime is built at boot.
+	PluginBootRecovery bool `yaml:"plugin_boot_recovery" json:"plugin_boot_recovery"`
+	// RulePackOrigins records which pack contributed which keys. It is
+	// runtime metadata, not a user-tunable: yaml:"-" keeps it out of the
+	// schema registry, the written config and the config revision. Clone
+	// deep-copies it; ApplyRulePacks populates it and the Settings write path
+	// reads it to strip pack-contributed keys before persisting.
+	RulePackOrigins []RulePackOrigin `yaml:"-" json:"-"`
 }
 
 // ProviderOverride customizes how the proxy reads usage/cost/cache fields from

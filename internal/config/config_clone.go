@@ -76,10 +76,11 @@ func cloneSubConversations(ss []SubConversation) []SubConversation {
 }
 
 // Clone returns a deep copy of c, so a reload can swap in a fully independent
-// snapshot: the Providers map, its nested slices/maps, and the AllowedBaseURLs
-// and OperatorTrustedProxies slices are all copied, never shared with a prior
-// snapshot. The proxy treats each snapshot as immutable, so a live snapshot is
-// never mutated by a reload.
+// snapshot: the Providers map, its nested slices/maps, the AllowedBaseURLs,
+// OperatorTrustedProxies and PluginHTTPAllowHosts slices and the rule-pack
+// origins metadata are all copied, never shared with a prior snapshot. The
+// proxy treats each snapshot as immutable, so a live snapshot is never
+// mutated by a reload.
 func (c *Config) Clone() *Config {
 	out := *c // value copy of all scalar fields
 	if c.AllowedBaseURLs != nil {
@@ -87,6 +88,13 @@ func (c *Config) Clone() *Config {
 	}
 	if c.OperatorTrustedProxies != nil {
 		out.OperatorTrustedProxies = append([]string(nil), c.OperatorTrustedProxies...)
+	}
+	if c.PluginHTTPAllowHosts != nil {
+		// The empty-preserving copy form (the StormStatusCodes/error-class
+		// pattern): the default allowlist is empty but never nil, so it
+		// exports as a JSON array; a nil-backed append would merge empty
+		// into absent on every clone of the default.
+		out.PluginHTTPAllowHosts = append([]string{}, c.PluginHTTPAllowHosts...)
 	}
 	if c.StormStatusCodes != nil {
 		out.StormStatusCodes = append([]string{}, c.StormStatusCodes...)
@@ -125,5 +133,11 @@ func (c *Config) Clone() *Config {
 	}
 	out.RequestOverrides = cloneRequestOverrides(c.RequestOverrides)
 	out.SubConversations = cloneSubConversations(c.SubConversations)
+	if c.RulePackOrigins != nil {
+		out.RulePackOrigins = make([]RulePackOrigin, len(c.RulePackOrigins))
+		for i, origin := range c.RulePackOrigins {
+			out.RulePackOrigins[i] = RulePackOrigin{File: origin.File, Keys: append([]string(nil), origin.Keys...)}
+		}
+	}
 	return &out
 }

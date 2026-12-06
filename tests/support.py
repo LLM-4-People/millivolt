@@ -1,5 +1,6 @@
 """Shared repository location and private-state-safe source discovery."""
 
+import ast
 import contextlib
 import os
 from pathlib import Path
@@ -151,6 +152,28 @@ def operator_headers():
     return {'Authorization': 'Bearer ' + operator_token()}
 
 
+# Nested Go modules under the plugin ecosystem trees own their test layout:
+# the root overlay relocates only root-module tests, while a nested module
+# compiles its own *_test.go natively through scripts/check.sh demos. The
+# exception is mechanical, not a directory allowlist: the file must sit in a
+# module declared by a go.mod at or below the ecosystem tree root, so a loose
+# test file without a module still fails the root rule.
+NESTED_MODULE_ROOTS = ("sdk", "demo-plugins")
+
+
+def _nested_module_test(path):
+    for root in NESTED_MODULE_ROOTS:
+        if not path.is_relative_to(root):
+            continue
+        for parent in path.parents:
+            if parent != Path(root) and not parent.is_relative_to(root):
+                break
+            if (ROOT / parent / "go.mod").is_file():
+                return True
+        return False
+    return False
+
+
 def test_layout_errors(names):
     """Keep test sources centralized and physical filenames suffix-free."""
     suffixes = ("_test.go", "_test.py", "_check.py", "_check.js", ".test.js", ".spec.js")
@@ -160,7 +183,7 @@ def test_layout_errors(names):
         if path.is_relative_to("tests"):
             if path.stem.endswith("_test"):
                 errors.append("physical test filename must omit _test suffix: " + name)
-        elif name.endswith(suffixes):
+        elif name.endswith(suffixes) and not _nested_module_test(path):
             errors.append("test source must live under tests/: " + name)
     return errors
 
@@ -891,6 +914,78 @@ ARTIFACT_GZIP_CALL = 'NewArtifactGzipWriter('
 _GZIP_WRITER_CONSTRUCTION = re.compile(r'\bgzip\.NewWriter(?:Level)?\s*\(')
 
 
+def go_without_comments(text):
+    """Return Go source with // and /* */ comments removed, so a call counted
+    in source is a call the compiler sees. Interpreted, raw and rune literals
+    are copied verbatim, so a comment marker inside a literal neither hides a
+    real call nor strips a literal; a backtick literal cannot contain a
+    backtick and a quoted literal cannot span a line, so the walk always
+    resynchronizes. Detectors consuming the output fail closed: a call that
+    only a comment mentioned is reported as gone, which is the direction the
+    gate wants."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '/' and i + 1 < n and text[i + 1] == '/':
+            end = text.find('\n', i)
+            i = n if end < 0 else end
+            continue
+        if ch == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            stop = n if end < 0 else end + 2
+            out.append(''.join(c for c in text[i:stop] if c == '\n'))
+            i = stop
+            continue
+        if ch in '"\'`':
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                if text[i] == '\\' and quote != '`':
+                    i += 2
+                    continue
+                if text[i] == quote or (quote != '`' and text[i] == '\n'):
+                    i += 1
+                    break
+                i += 1
+            out.append(text[start:i])
+            continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
+def go_code_only(text):
+    """Return Go source with comments and string, rune and raw literals
+    replaced by their newlines, so what remains is code the compiler sees at
+    its original line numbers. The whole-tree construction ban reads this: a
+    banned call that only a comment or a literal mentions is text, not a
+    construction (R7-C16)."""
+    stripped = go_without_comments(text)
+    out = []
+    i, n = 0, len(stripped)
+    while i < n:
+        ch = stripped[i]
+        if ch in '"\'`':
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                if stripped[i] == '\\' and quote != '`':
+                    i += 2
+                    continue
+                if stripped[i] == quote or (quote != '`' and stripped[i] == '\n'):
+                    i += 1
+                    break
+                i += 1
+            out.append(''.join(c for c in stripped[start:i] if c == '\n'))
+            continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
 def artifact_gzip_choke_point_errors(pairs):
     """cmd/proxy/log.go and internal/proxy/debug.go are the two compression
     gates every saved gzip artifact crosses: the logs export route and the
@@ -923,7 +1018,7 @@ def artifact_gzip_choke_point_errors(pairs):
         if text is None:
             errors.append(owner + ': artifact source is not in the checked corpus')
             continue
-        wraps = text.count(ARTIFACT_GZIP_CALL)
+        wraps = go_without_comments(text).count(ARTIFACT_GZIP_CALL)
         if wraps == 0:
             errors.append(owner + ': the NewArtifactGzipWriter artifact choke point is '
                             'gone - every artifact download must cross the one shared gzip artifact writer')
@@ -938,10 +1033,197 @@ def artifact_gzip_choke_point_errors(pairs):
             continue
         if name.startswith(_GZIP_TEST_ROOT):
             continue
-        for match in _GZIP_WRITER_CONSTRUCTION.finditer(text):
-            line = text.count('\n', 0, match.start()) + 1
+        code = go_code_only(text)
+        for match in _GZIP_WRITER_CONSTRUCTION.finditer(code):
+            line = code.count('\n', 0, match.start()) + 1
             errors.append(f"{name}:{line}: direct compress/gzip writer construction - "
                           "the only codec owners are internal/proxy/gzip.go "
                           "(saved artifacts) and internal/web/gzip.go "
                           "(the dashboard's transit and precomputed representations)")
     return errors
+
+
+# The one synchronized log-capture owner every test package shares. The
+# standard logger is global: a raw bytes.Buffer or strings.Builder sink
+# installed by a test races the fixture goroutines that log through it
+# concurrently with the test's reads (reproduced red under -race in the
+# logging, storage and cmd/proxy raw patterns before the owner landed).
+# Every capture must cross logtest.Capture so the sink is mutex-guarded and
+# the restore reinstates the true previous writer and flags.
+LOG_CAPTURE_OWNER = 'internal/logging/logtest'
+_LOG_SET_OUTPUT = re.compile(r'\blog\s*\.\s*SetOutput\s*\(')
+_LOG_IMPORT_ALIAS = re.compile(r'^\s*(?:import\s+)?(?P<alias>[A-Za-z_]\w*)\s+"log"\s*(?:\s*(?://[^\n]*|/\*(?:[^*\n]|\*(?!/))*\*/))*\s*$', re.MULTILINE)
+
+
+def _log_aliases(text):
+    """Return the non-default names a file binds to the standard log package
+    (import x "log"). The default name log and dot imports are not listed: a
+    dot import calls SetOutput unqualified and is not resolved here. Any run
+    of trailing comments after the import is tolerated, in either form and
+    in any order, a line comment or a block comment (R8-C9, R10-C12)."""
+    return [match.group('alias') for match in _LOG_IMPORT_ALIAS.finditer(text)]
+
+
+def log_capture_corpus(root, names):
+    """The Go test corpus the raw-capture detector scans: every relocated
+    root-module test under tests/_go plus the nested ecosystem modules'
+    native tests. Production sources never enter: the capture owner itself
+    installs the sink, and that is its job."""
+    corpus = []
+    for name in names:
+        if not name.endswith('.go'):
+            continue
+        if not (name.startswith('tests/_go/')
+                or (name.endswith('_test.go') and name.startswith(('sdk/', 'demo-plugins/')))):
+            continue
+        try:
+            text = (root / name).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if '\0' not in text:
+            corpus.append((name, text))
+    return corpus
+
+
+def raw_log_capture_errors(pairs):
+    """No test may install a raw global-logger sink: log.SetOutput belongs
+    to the one synchronized capture owner only. A second capture pattern is
+    the latent race class the owner exists to prevent, so the detector
+    flags every raw installation with its file:line. A non-default import
+    alias of log (import x "log") is resolved before the call scan
+    (R7-C17); a dot import is not resolved."""
+    errors = []
+    for name, text in pairs:
+        patterns = [_LOG_SET_OUTPUT] + [
+            re.compile(r'\b' + re.escape(alias) + r'\s*\.\s*SetOutput\s*\(')
+            for alias in _log_aliases(text)]
+        for pattern in patterns:
+            for match in pattern.finditer(text):
+                line = text.count('\n', 0, match.start()) + 1
+                errors.append(f"{name}:{line}: raw log.SetOutput - test log capture must cross "
+                              f"{LOG_CAPTURE_OWNER}.Capture, the one synchronized sink owner")
+    return sorted(set(errors))
+
+
+# Python 3.13 deprecates positional maxsplit/count arguments to the
+# MODULE-LEVEL re.split, re.sub and re.subn functions (gh-56166), and a future
+# release removes the form. The compiled Pattern.split/sub/subn methods are
+# NOT deprecated, so the scan does not flag them. The gate code runs on the
+# interpreter pinned by .python-version, so the keyword spelling is the only
+# one that keeps the suite warning-clean for the module-level functions. A
+# -W error::DeprecationWarning gate leg is deliberately NOT added: this static
+# scan covers every positional slot filling on a proven module receiver
+# (module aliases, absolute from-imports and star imports; a relative
+# from-import binds a different module, never the stdlib re) across the whole
+# gate corpus, while a runtime leg would only execute already-scanned code
+# and would also fire on third-party deprecations the repository does not
+# own. The pinned interpreter's warning remains the class evidence; this
+# detector is the prevention owner.
+_MAXSPLIT_FUNCS = {"split": 2, "sub": 3, "subn": 3}  # module-level positional slot index
+
+
+def _maxsplit_receivers(tree):
+    """Collect the re-module aliases, absolute from-imported functions and
+    star-import bindings one file carries, so the module-level
+    re.split/re.sub/re.subn scan flags positional maxsplit/count through any
+    of those spellings. A relative from-import (level > 0) names a different
+    module, never the stdlib re, and is not collected. A star import from re
+    binds split, sub and subn under their own names; later shadowing is not
+    resolved (deny by default). One level of plain Name rebinding
+    (import re; re2 = re) is resolved; importlib.import_module("re") is not
+    resolved. gh-56166 deprecates only the module-level functions; the
+    compiled Pattern methods are not deprecated, so no pattern-receiver proof
+    is collected."""
+    re_aliases = set()
+    from_funcs = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "re":
+                    re_aliases.add(alias.asname or "re")
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "re" and node.level == 0:
+                for alias in node.names:
+                    if alias.name == "*":
+                        for func in _MAXSPLIT_FUNCS:
+                            from_funcs[func] = func
+                    elif alias.name in _MAXSPLIT_FUNCS:
+                        from_funcs[alias.asname or alias.name] = alias.name
+    # One level of plain Name rebinding (import re; re2 = re): a module alias
+    # assigned to another plain name carries the alias with it. Anything
+    # deeper (attribute targets, subscripts, calls, importlib.import_module)
+    # is not resolved.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+            if isinstance(target, ast.Name) and isinstance(value, ast.Name) and value.id in re_aliases:
+                re_aliases.add(target.id)
+    return re_aliases, from_funcs
+
+
+def python_positional_maxsplit_errors(pairs):
+    """Flag any call that fills the deprecated maxsplit/count slot
+    positionally on the MODULE-LEVEL re.split/re.sub/re.subn functions,
+    through any module alias, absolute from-import or star import
+    (gh-56166); a relative from-import binds a different module and never
+    flags. The compiled Pattern.split/sub/subn methods are not deprecated
+    and never flag. The stdlib ast scan reads the actual call structure, so
+    literals, variables, nested calls, multiline spellings and positional
+    flags after the limit all flag alike; a starred argument at or before the
+    slot flags too, because its expansion may fill the slot. Keyword
+    maxsplit=/count= and str.split positional limits (not deprecated) never
+    flag. A file that does not parse cannot be proven clean and flags as
+    unscannable (deny by default)."""
+    errors = []
+    for name, text in pairs:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError as error:
+            errors.append(f"{name}:{error.lineno}: cannot parse for the positional-maxsplit scan: {error.msg}")
+            continue
+        re_aliases, from_funcs = _maxsplit_receivers(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fun = node.func
+            func = slot = None
+            if isinstance(fun, ast.Attribute) and fun.attr in _MAXSPLIT_FUNCS:
+                if isinstance(fun.value, ast.Name) and fun.value.id in re_aliases:
+                    func, slot = fun.attr, _MAXSPLIT_FUNCS[fun.attr]
+                    spelled = f"re.{func}"
+            elif isinstance(fun, ast.Name) and fun.id in from_funcs:
+                func = from_funcs[fun.id]
+                slot = _MAXSPLIT_FUNCS[func]
+                spelled = f"re.{func}"
+            if func is None:
+                continue
+            filled = len(node.args) > slot or any(
+                isinstance(arg, ast.Starred) for arg in node.args[:slot + 1])
+            if filled:
+                errors.append(f"{name}:{node.lineno}: pass maxsplit/count to {spelled} "
+                              "as a keyword argument (positional is deprecated since Python 3.13)")
+    return sorted(set(errors))
+
+
+PLUGIN_BINARY_SUFFIXES = ('.wasm', '.mvplugin')
+
+
+def tracked_plugin_binary_errors(root):
+    """Plugin binaries are producer output (cmd/pluginpkg), never source.
+    .gitignore keeps them out of normal adds, but a force-add tracks one
+    silently; the tracked listing is the only place a force-added binary
+    shows. Outside a Git checkout there is no index and nothing tracked, so
+    the probe answers clean. A checkout whose index cannot be read raises
+    instead: an unreadable index must never read as a clean one."""
+    if not (root / ".git").exists():
+        return []
+    env = git_environment()
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"],
+        env=env, capture_output=True, text=True,
+    )
+    if result.returncode:
+        raise RuntimeError("git tracked listing failed: " + result.stderr.strip())
+    return [f"{name}: tracked plugin binary - producer output is never source"
+            for name in sorted(filter(None, result.stdout.split("\0")))
+            if name.endswith(PLUGIN_BINARY_SUFFIXES)]

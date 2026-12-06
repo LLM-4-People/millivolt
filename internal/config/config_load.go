@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LLM-4-People/millivolt/internal/boundedread"
 	"gopkg.in/yaml.v3"
 )
 
@@ -350,44 +351,16 @@ func topLevelYAMLKey(line []byte) (string, bool) {
 // matching the rendered-document bound that Config.validateDocumentSize
 // enforces through Validate after parsing.
 //
-// The pre-open stat rejects a FIFO, device or directory before os.Open, which
-// would block indefinitely on a FIFO with no writer. The post-open stat repeats
-// the regular-file and size checks for the stat-to-open race, and the bounded
-// LimitReader keeps the size guarantee even if the file grows after the check.
+// The read sequence is the shared bounded-read contract
+// (internal/boundedread): the pre-open stat rejects a FIFO, device or
+// directory before os.Open, which would block indefinitely on a FIFO with no
+// writer; the post-open stat repeats the regular-file and size checks for the
+// stat-to-open race, and the capped read keeps the size guarantee even if the
+// file grows after the check.
 func ReadDocument(path string) ([]byte, error) {
-	pre, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !pre.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
-	}
-	if pre.Size() > int64(ConfigDocumentMaxBytes) {
-		return nil, configFileTooLarge(path, pre.Size())
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
-	}
-	if info.Size() > int64(ConfigDocumentMaxBytes) {
-		return nil, configFileTooLarge(path, info.Size())
-	}
-	b, err := io.ReadAll(io.LimitReader(f, int64(ConfigDocumentMaxBytes)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > ConfigDocumentMaxBytes {
-		return nil, configFileTooLarge(path, int64(len(b)))
-	}
-	return b, nil
+	return boundedread.Read(path, ConfigDocumentMaxBytes,
+		func() error { return fmt.Errorf("%s: not a regular file", path) },
+		func(size int64) error { return configFileTooLarge(path, size) })
 }
 
 func configFileTooLarge(path string, size int64) error {
@@ -461,36 +434,57 @@ func loadYAMLBytes(path string, b []byte) (*Config, []string, error) {
 	return cfg, skipped, nil
 }
 
-// loadYAMLBytesFailClosed parses one document for the applying paths (boot
+// failClosedYAMLResult carries the canonical loader's config, repair report and
+// sorted document presence keys. Consumers that only need the historical config
+// and skipped-key shape use loadYAMLBytesFailClosed; rule-pack merging consumes
+// this result so presence never requires a second decode.
+type failClosedYAMLResult struct {
+	cfg     *Config
+	skipped []string
+	keys    []string
+}
+
+// loadYAMLBytesFailClosed preserves the config-loader result shape for callers
+// that do not need document presence keys.
+func loadYAMLBytesFailClosed(path string, b []byte, repairDebris bool) (*Config, []string, error) {
+	result, err := loadYAMLBytesFailClosedResult(path, b, repairDebris)
+	if err != nil {
+		return nil, nil, err
+	}
+	return result.cfg, result.skipped, nil
+}
+
+// loadYAMLBytesFailClosedResult parses one document for the applying paths (boot
 // repair, reload, backup restore). A recognized key's invalid value is always
 // an error. repairDebris additionally allows boot to drop and rewrite unknown
 // top-level keys, unknown nested fields and extra documents; reload refuses
-// the latter two so only an explicit boot repair can clean a document.
-func loadYAMLBytesFailClosed(path string, b []byte, repairDebris bool) (*Config, []string, error) {
+// the latter two so only an explicit boot repair can clean a document. The
+// returned keys are the same sorted presence keys the apply loop consumes.
+func loadYAMLBytesFailClosedResult(path string, b []byte, repairDebris bool) (*failClosedYAMLResult, error) {
 	def := Default()
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	var first yaml.Node
 	if err := dec.Decode(&first); err != nil && !errors.Is(err, io.EOF) {
-		return nil, nil, parseConfig(path, err)
+		return nil, parseConfig(path, err)
 	}
 	var skipped []string
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if !repairDebris {
-			return nil, nil, parseConfig(path, errors.New("multiple YAML documents"))
+			return nil, parseConfig(path, errors.New("multiple YAML documents"))
 		}
 		skipped = append(skipped, skippedExtraDocument)
 	}
 	mapping, err := yamlDocumentMapping(&first)
 	if err != nil {
-		return nil, nil, parseConfig(path, err)
+		return nil, parseConfig(path, err)
 	}
 	present, nodes, err := yamlMappingValues(mapping)
 	if err != nil {
-		return nil, nil, parseConfig(path, err)
+		return nil, parseConfig(path, err)
 	}
 	if len(present) == 0 {
-		return def, skipped, nil
+		return &failClosedYAMLResult{cfg: def, skipped: skipped}, nil
 	}
 	keys := slices.Sorted(maps.Keys(present))
 	accepted := make([]string, 0, len(keys))
@@ -503,11 +497,11 @@ func loadYAMLBytesFailClosed(path string, b []byte, repairDebris bool) (*Config,
 		}
 		loose, err := overlayYAMLKey(def.Clone(), key, nodes[key], present[key])
 		if err != nil {
-			return nil, nil, &configValueError{key: key, err: err}
+			return nil, &configValueError{key: key, err: err}
 		}
 		if loose {
 			if !repairDebris {
-				return nil, nil, parseConfig(path, fmt.Errorf("config key %q has unknown fields", key))
+				return nil, parseConfig(path, fmt.Errorf("config key %q has unknown fields", key))
 			}
 			skipped = append(skipped, key+" (unknown fields)")
 		}
@@ -515,9 +509,9 @@ func loadYAMLBytesFailClosed(path string, b []byte, repairDebris bool) (*Config,
 	}
 	cfg, err := mergeYAMLKeys(def, present, nodes, accepted)
 	if err != nil {
-		return nil, nil, &configValueError{err: err}
+		return nil, &configValueError{err: err}
 	}
-	return cfg, skipped, nil
+	return &failClosedYAMLResult{cfg: cfg, skipped: skipped, keys: keys}, nil
 }
 
 func yamlResolved(n *yaml.Node) *yaml.Node {

@@ -120,6 +120,13 @@ type AggAPI struct {
 	// eligibility fields (available, reason) and none of the live phase, pid or
 	// drain state: this is the boot-time verdict, immutable by construction.
 	Restart func() any
+	// Plugins is the boot-loaded plugin status view (the same document as
+	// GET /admin/plugins). Nil omits the section; a nil runtime answers the
+	// disabled, empty status, so the section is safe when plugins are off.
+	// pluginsRev is the client's echoed document revision (validated 64-hex
+	// or empty): a match lets the provider omit the descriptors, an absent or
+	// stale echo answers the full document (F16).
+	Plugins func(pluginsRev string) any
 	// ModelCanon serves the effective model-canonicalization rules (single
 	// owner config.CanonicalModel) for the bootstrap payload; the fold reads
 	// it via canonizer() per request. Nil = no canonicalization (raw

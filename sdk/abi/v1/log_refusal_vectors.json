@@ -1,0 +1,22 @@
+{
+  "schema_sha256": "26c817d4e7408387f09a3cd319e7c48ddaaf33d685b7e96d03967ae6dd6c4fe9",
+  "refused": [
+    "two\u000alines",
+    "two\u000dlines",
+    "before\u001b[2Jafter",
+    "before\u0007after",
+    "before\u0000after",
+    "before\u0009after",
+    "before\u007fafter",
+    "rlo \u202etrusted\u202c line",
+    "zw \u200b line",
+    "x\u202e\u202cy",
+    "z\u200bw"
+  ],
+  "clean": [
+    "one line",
+    "clean line",
+    "line",
+    "fresh call"
+  ]
+}

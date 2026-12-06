@@ -25,6 +25,10 @@ STATIONS = (
         "The request log, an absorbed retry, and the drawer that explains a "
         "single crossing."),
     Station(
+        "plugins", "The guest bench",
+        "Loaded modules, staged changes and the controls that keep guests "
+        "bounded."),
+    Station(
         "console", "The operator plane",
         "The five policy sections and the composer behind them."),
     Station(
@@ -244,6 +248,35 @@ PLATES = (
         "The diagnostics group is where a transparent retry stops being "
         "invisible.",
         "drawer", viewport="drawer", group="diagnostics"
+    ),
+
+    # -- plugins ----------------------------------------------------------
+    _plate(
+        "plugins-overview", "plugins/overview.png", "plugins",
+        "The plugin surface",
+        "The plugin surface with one loaded module, one staged install, the "
+        "delivery queue and empty live panels.",
+        "Boot adoption marks the placed demo as managed; a staged install waits "
+        "for the next restart.",
+        "plugins", viewport="desktop"
+    ),
+    _plate(
+        "plugins-mobile", "plugins/mobile.png", "plugins",
+        "390 pixels wide",
+        "The plugin surface at phone width with stacked module, install and "
+        "panel cards.",
+        "At 390 pixels the pane stacks its cards without horizontal overflow.",
+        "plugins", viewport="mobile"
+    ),
+    _plate(
+        "plugins-staged", "plugins/staged.png", "plugins",
+        "A staged install",
+        "The first plugin card with the loaded dashboard-focus module, staged "
+        "opencode-usage-limits install and restart-pending summary.",
+        "The staged row is committed but not loaded; only a server restart can "
+        "settle it.",
+        "plugins", viewport="console",
+        selector="#view-plugins .plugin-card:first-child", staged=True
     ),
 
     # -- console ----------------------------------------------------------

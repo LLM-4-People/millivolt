@@ -27,6 +27,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
+	"github.com/LLM-4-People/millivolt/internal/plugins"
 	"github.com/LLM-4-People/millivolt/internal/web"
 )
 
@@ -123,7 +124,8 @@ func mustOperatorToken() string {
 
 // operatorGate owns the credential state: the token digest (hashed so the
 // comparison cannot leak length), the cookie MAC key derived from that
-// token, and the per-IP failure throttle.
+// token, the per-IP failure throttle and the boot-loaded scoped credential
+// store.
 type operatorGate struct {
 	// armed distinguishes "no credential configured" from a configured
 	// credential: an unset mcp.ProxyTokenEnv still hashes to a real
@@ -132,6 +134,10 @@ type operatorGate struct {
 	tokenHash  [sha256.Size]byte
 	sessionKey [32]byte
 	limiter    authLimiter
+	// credentials is the optional boot-loaded set of hashed plugin
+	// credentials. The full operator token never consults it and remains the
+	// superset; a nil store admits no scoped credential anywhere.
+	credentials *plugins.Credentials
 	// trustedProxies resolves the live operator_trusted_proxies prefixes
 	// (main wires the live-config reader). nil means trust nothing: the
 	// throttle keys on the socket peer, the default-deny shape unit tests
@@ -140,7 +146,14 @@ type operatorGate struct {
 }
 
 func newOperatorGate(token string, trustedProxies func() []netip.Prefix) *operatorGate {
-	g := &operatorGate{armed: token != "", trustedProxies: trustedProxies}
+	return newOperatorGateWithCredentials(token, nil, trustedProxies)
+}
+
+// newOperatorGateWithCredentials is the production constructor: main passes
+// the boot-loaded scoped credential store and the live trust resolver. The
+// convenience wrapper keeps the full-operator gate shape the tests build.
+func newOperatorGateWithCredentials(token string, credentials *plugins.Credentials, trustedProxies func() []netip.Prefix) *operatorGate {
+	g := &operatorGate{armed: token != "", credentials: credentials, trustedProxies: trustedProxies}
 	g.tokenHash = sha256.Sum256([]byte(token))
 	if token != "" {
 		g.sessionKey = sessionKeyFromToken(token)
@@ -174,6 +187,29 @@ func sessionKeyFromToken(token string) [32]byte {
 func (g *operatorGate) valid(presented string) bool {
 	sum := sha256.Sum256([]byte(presented))
 	return subtle.ConstantTimeCompare(sum[:], g.tokenHash[:]) == 1
+}
+
+// authorizeMCP admits the full operator token or a scoped plugin credential
+// for the MCP transport, returning the credential and its capability set (nil
+// for the full operator superset). It is the one admission read the endpoint
+// wrapper and the per-request service builder share; a scoped token never
+// mints a dashboard cookie and is never accepted by this helper on any other
+// path.
+func (g *operatorGate) authorizeMCP(r *http.Request) (string, mcp.CapabilitySet, bool) {
+	if !g.armed {
+		return "", nil, false
+	}
+	token, ok := bearerToken(r)
+	if !ok {
+		return "", nil, false
+	}
+	if g.valid(token) {
+		return token, mcp.AllCapabilities(), true
+	}
+	if scopes, ok := g.credentials.Lookup(token); ok {
+		return token, scopes, true
+	}
+	return "", nil, false
 }
 
 // gatedPath reports whether the request belongs to the dashboard/operator
@@ -564,10 +600,12 @@ func (l *authLimiter) success(ip string) {
 // lookup form of the namespace can ever be forwarded), a disabled plane denies
 // everything else gated, a verified Bearer or session cookie admits the
 // request before the throttle (a correct credential is proof, not a guess: the
-// lockout must not lock the operator out of their own dashboard), and only
-// then does an active lockout deny wrong-guess traffic. Denied HTML
-// entrypoints get the login page; every other denial is JSON, no-store,
-// identical in shape.
+// lockout must not lock the operator out of their own dashboard), a scoped
+// plugin credential is admitted before the throttle only for /mcp and the
+// marked internal MCP calls and is lockout-neutral (it neither clears nor
+// burns the operator failure budget), and only then does an active lockout
+// deny wrong-guess traffic. Denied HTML entrypoints get the login page; every
+// other denial is JSON, no-store, identical in shape.
 // nonCanonicalPath reports whether a decoded path uses a spelling the mux
 // would clean or redirect before dispatching: a duplicated separator or a dot
 // segment. A single trailing separator is canonical for a subtree route
@@ -728,6 +766,41 @@ func protectOperatorRequests(next http.Handler, gate *operatorGate) http.Handler
 			sameOrigin.ServeHTTP(w, r)
 			return
 		}
+		if hasBearer {
+			if scopes, ok := gate.credentials.Lookup(credential); ok {
+				// Scoped admission is lockout-neutral (R1-16): a valid
+				// scoped token is not an operator guess, so it neither
+				// clears the brute-force budget (a design-distributed
+				// scoped token could otherwise alternate with wrong
+				// operator guesses and reset the lockout forever) nor burns
+				// it (a narrow capability is not a failed credential). Only
+				// a full operator credential or session clears the history;
+				// only wrong candidates burn it below.
+				//
+				// A scoped credential is admission for /mcp and for the
+				// internal calls the MCP transport marks in process, never
+				// for the dashboard plane, and it never mints a session
+				// cookie. The capability check reads the same route table
+				// the tool registration is derived from, keyed by the call's
+				// method, route and selector, and requires the whole data-class
+				// set that shape returns; an unmapped route, method or selector
+				// or a missing capability is a 403, not a fall-through.
+				if mcpNamespace(r.URL.Path) {
+					sameOrigin.ServeHTTP(w, r)
+					return
+				}
+				if isInternalMCP(r.Context()) {
+					if required, mapped := internalRouteScope(r); mapped && scopes.AllowsAll(required) {
+						sameOrigin.ServeHTTP(w, r)
+						return
+					}
+					denyOperator(w, http.StatusForbidden, "plugin credential lacks the capability for this operator route")
+					return
+				}
+				denyOperator(w, http.StatusForbidden, scopedCredentialWrongPlaneMsg)
+				return
+			}
+		}
 		// The sign-in form survives its own lockout. GET / is the one route
 		// that leads back to a credential, and POST /session keeps working
 		// through the lockout, so a JSON 429 here hid the only way forward.
@@ -775,6 +848,11 @@ const lockoutMessage = "too many rejected credentials; try again later"
 // request gate and the session handshake: both answer 403 with it when no
 // operator credential is configured.
 const operatorPlaneDisabledMsg = "operator plane is disabled: set " + mcp.ProxyTokenEnv + " to enable it"
+
+// scopedCredentialWrongPlaneMsg is the one refusal for a valid scoped
+// credential presented outside /mcp: the gate's dashboard-plane branch and
+// the session handshake read the same message (H6).
+const scopedCredentialWrongPlaneMsg = "scoped plugin credentials are accepted only by /mcp"
 
 // writeOperatorHeaders is the one owner of every operator response's transport
 // hardening. Operator bodies are HTML pages or JSON errors sniffed from their
@@ -933,6 +1011,17 @@ func (g *operatorGate) handleOperatorSession(w http.ResponseWriter, r *http.Requ
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
+	}
+	// A valid scoped credential is a known credential on the wrong plane,
+	// not an operator guess: refuse it without burning the brute-force
+	// budget, and stay neutral even during a lockout (H6, R1-16). The check
+	// precedes the lockout denial so a scoped holder never sees the 429, and
+	// the gate's scoped branch reads the same message.
+	if presented {
+		if _, ok := g.credentials.Lookup(credential); ok {
+			denyOperator(w, http.StatusForbidden, scopedCredentialWrongPlaneMsg)
+			return
+		}
 	}
 	// The lockout check precedes failure counting, matching the gate: the
 	// request that crosses the threshold still gets its own denial shape,

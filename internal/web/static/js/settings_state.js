@@ -314,12 +314,31 @@ function collectSettingsFieldValue(el, validate = false) {
   return el.value;
 }
 
+// settingsPackOwners maps each pack-owned config key to the pack files that
+// contribute it, from the document's rule_packs origins. The form renders
+// those rows read-only naming the files, and the collector omits them, so a
+// normal save never writes pack-owned values back into the file (M8).
+function settingsPackOwners(doc) {
+  const map = new Map();
+  const packs = doc && Array.isArray(doc.rule_packs) ? doc.rule_packs : [];
+  for (const pack of packs) {
+    if (!pack || !Array.isArray(pack.keys)) continue;
+    const file = String(pack.file || '');
+    for (const key of pack.keys) {
+      const files = map.get(key) || [];
+      if (file && !files.includes(file)) files.push(file);
+      map.set(key, files);
+    }
+  }
+  return map;
+}
+
 function collectSettingsValues(validate = false) {
   const out = Object.create(null);
   const box = settingsFields();
   if (!box) return out;
   box.querySelectorAll('[data-key]').forEach(el => {
-    if (el.disabled) return;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return;
     if (el.classList.contains('st-row')) return;
     const k = el.dataset.key;
     if (!k) return;
@@ -379,7 +398,7 @@ function collectSettingsValue(key) {
   let value;
   if (!els) return value;
   els.forEach(el => {
-    if (!el.disabled) value = collectSettingsFieldValue(el, false);
+    if (!el.disabled && el.getAttribute('aria-disabled') !== 'true') value = collectSettingsFieldValue(el, false);
   });
   return value;
 }
@@ -594,8 +613,12 @@ function applySettings() {
     }
     if (!r.ok) throw new Error(j.error || r.statusText);
     const restart = settingsRestartNotice(settingsDoc);
-    settingsStatus(restart ? 'saved · ' + restart : 'saved', restart ? '' : 'ok');
-    if (settingsIsDirty()) settingsStatus('saved · ' + settingsDirtyCount() + ' unsaved changes');
+    // A save that carried pack-owned keys reports what was left unchanged:
+    // the packs own those keys, so the file keeps its own entries (M8).
+    const skipped = Array.isArray(j.pack_keys_skipped) ? j.pack_keys_skipped.length : 0;
+    const packNote = skipped ? ' · ' + countPhrase(skipped, 'pack-owned key') + ' unchanged' : '';
+    settingsStatus((restart ? 'saved · ' + restart : 'saved') + packNote, restart ? '' : 'ok');
+    if (settingsIsDirty()) settingsStatus('saved · ' + settingsDirtyCount() + ' unsaved changes' + packNote);
     if (lastData) renderAll(lastData);
   }).catch(err => {
     settingsStatus(String(err.message || err), 'error');

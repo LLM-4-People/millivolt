@@ -24,12 +24,13 @@ from urllib.parse import quote, urlencode, urlsplit
 from playwright.async_api import async_playwright
 
 from scripts.backup_db import verify_docs_copy
+from scripts.gallery import capture_config
 from . import browser_check as guards
 from .browser_check import require
 from .docs_capture import capture_image, docs_directory, navigation
 from .docs_capture import publish as publish_capture
 from .docs_capture import run as run_capture
-from .support import ROOT, clip_js, operator_headers, operator_signin
+from .support import clip_js, operator_headers, operator_signin
 
 # The embedded dashboard serves its own published static files under /dash/.
 # The capture needs the stylesheets, scripts, self-hosted faces and vendor
@@ -198,9 +199,9 @@ async def capture_history(args):
             finally:
                 await response.dispose()
             guards.private_config(document, base)
-            public_config = ROOT / 'proxy.example.yaml'
-            require(Path(document['path']).read_bytes() == public_config.read_bytes(),
-                    'history capture requires the public example, never a private operator config')
+            public_documents = capture_config.admitted_documents()
+            require(Path(document['path']).read_bytes() in public_documents,
+                    'history capture requires the public example or generated capture config, never a private operator config')
             database = Path(document['effective']['db_path'])
             summary = verify_docs_copy(database)
             require(summary['records'] > 0, 'history capture requires recorded requests')
@@ -213,7 +214,9 @@ async def capture_history(args):
                 staging = Path(temporary)
                 await run_capture(page, base, staging, summary['records'], errors)
                 require(verify_docs_copy(database) == summary, 'history changed while capturing')
-                require(Path(document['path']).read_bytes() == public_config.read_bytes(),
+                require(capture_config.admitted_documents() == public_documents,
+                        'public capture configuration changed while capturing')
+                require(Path(document['path']).read_bytes() in public_documents,
                         'configuration changed while capturing')
                 require(not errors, errors)
                 image_count = publish_capture(staging, output)

@@ -41,10 +41,16 @@ both.
 | `POST /admin/purge/count` | Preview the same deletion/export predicate; traffic can change the count afterward. A genuinely bodyless POST counts the whole set, mirroring the bodyless delete; otherwise the body is `{"filter":{...}}`. Filters are body-only, so any query key is rejected with 400 before the body is read. |
 | `POST /admin/purge` | Delete matching finalized records. A genuinely bodyless POST deletes everything: that is the deliberate full-history command, it answers `200` rather than `404`, and any query key must be moved into a body instead. Otherwise the body is `{"filter":{...},"reviewed_count":N}`: an empty/invalid filter is rejected, and a supplied reviewed count is counted again inside the delete transaction, refusing with 409 when the row set moved. `status_code=0`, `debug=0` and `has_error=0` mean "no constraint" on that dimension, not a match for zero or false. The response is `{"deleted":N,"buffer_removed":N}`. Filters are body-only: any query key is rejected with 400 before the body is read, so `?provider=...` can never broaden the no-body full delete. |
 | `GET /admin/backup` | Download the self-checked `.mvb` Settings backup archive of config and/or database members. `?config=1` and `?database=1` select members, defaulting to both when no key is given; an explicit empty selection is an error. The query grammar is strict: parse errors, repeated or unknown keys, and malformed values all return 400. |
-| `POST /admin/restore` | Restore an uploaded `.mvb` Settings backup archive, validated before anything is applied. `?inspect=1` previews the archive (created time, member sizes, the config values plus their changed-key lists against defaults and the live config, and the database request span when a live store stages the member) without applying anything. A store-less preview still reports the member's presence and decoded size with `inspectable:false` and the reason. `?config=1` and `?database=1` select members as on backup; `?config_mode=` and `?database_mode=` take merge or replace and default to replace when omitted; an explicit empty or whitespace value is rejected as malformed. Success reports the `restart_required` keys. The upload is exempt from `request_body_read_timeout` (the idle bound still applies) and an expired read deadline answers 408. The query grammar is strict: parse errors, repeated or unknown keys, and malformed values all return 400. |
+| `POST /admin/restore` | Restore an uploaded `.mvb` Settings backup archive, validated before anything is applied. `?inspect=1` previews the archive (created time, member sizes, the config values plus their changed-key lists against defaults and the live config, and the database request span when a live store stages the member) without applying anything. A store-less preview still reports the member's presence and decoded size with `inspectable:false` and the reason. `?config=1` and `?database=1` select members as on backup; `?config_mode=` and `?database_mode=` take merge or replace and default to replace when omitted; an explicit empty or whitespace value is rejected as malformed. An enabled restored config also passes the shared read-only static plugin-set preflight after CLI overrides and before any write; it never executes guests or mutates plugin state. Success reports the `restart_required` keys. The upload is exempt from `request_body_read_timeout` (the idle bound still applies) and an expired read deadline answers 408. The query grammar is strict: parse errors, repeated or unknown keys, and malformed values all return 400. |
+| `GET/POST /admin/plugins` | Plugin status and global actions. GET reports the loaded modules (`status`, each with its boot-captured `managed` install fact and `archive_sha256` for a loaded `.mvplugin` archive), the boot-bound plugin configuration (`config`, including the live `rule_packs` origins), the async record fan-out (`delivery`: queue capacity and the counted drop total; a send landing after the final shutdown sweep is neither delivered nor counted), and the committed install set (`installs`: one entry per recorded install or managed loaded module, with `loaded`, `loaded_version`, committed and loaded `archive_sha256`, the `staged` fact - `load`, `unload` or settled - and the retained `rollback_available`, `rollback_direction` (`rollback`, `rollforward` or `switch`), `rollback_version`, `rollback_archive_sha256` and `rollback_restart_required` facts) plus the server-authoritative `restart_pending`. A loaded install is settled only when its boot archive digest and version match the committed record, so a same-version byte replacement remains staged. The document carries a `revision` (64 lowercase hex over the runtime's slow-content counter, the config facts and the committed install projection): the bootstrap echo gate compares against it, and the admin GET always answers the full document including descriptors. The lock document is read once per request; a missing document is empty committed state, and only a real read/parse failure answers `installs_error`. POST `{"action":"verify"}` re-verifies every committed archive with the same read-only static plugin-set owner used by boot and restore (manifest and digest shape, trust signatures, committed pins, the version floor, duplicate ids, compile/export shape, pending transaction state and recovery eligibility) without running guest code, so an all-ok report means the set passes every static boot check and compiles with the full lifecycle export surface; boot additionally instantiates each module and runs its start function and `mv_init`. While `plugins_enabled` is false, GET still reports the off state (no plugin document is opened, so `installs` stays empty) and every plugin mutation route (verify and pin included) answers one 403 disabled refusal before any storage or body check; no plugin document is opened at boot and no scoped credential is admitted. `{"action":"pin"}` records every module's current digest and tolerates a not-yet-created lock document, but requires `plugin_lock_file` to be configured (400 otherwise). Both actions are global and report every module; there is no per-id variant. Enabling and disabling remain boot-time config changes. |
+| `POST /admin/plugins/install` | Install one signed plugin archive: a multipart upload (one `file` part named `*.mvplugin`), `{"source":"github:owner/repo@tag"}` (requires `plugin_downloads_enabled`, a configured trust store, `plugin_dir` and `plugin_lock_file`), or `{"action":"install_inbox"}` scanning the configured inbox (refused whole, with nothing staged, when it holds more than 16 entries of any kind; regular files only, symlinks never followed). Uploads are capped at the package archive limit plus a named multipart overhead, and the staged temp file is removed on every exit path. Every outcome, including refusals, writes one audit line; a refused remote reference is never echoed. |
+| `POST /admin/plugins/uninstall` | `{"id"}` removes one module and its committed state. The active archive is staged by rename, never left missing. Reports `restart_required:true`. |
+| `GET /admin/plugins/updates/check?id=` | Report newer verified release candidates for one module's GitHub source without mutating files. Requires enabled downloads, a configured trust store, `plugin_dir` and `plugin_lock_file`; a candidate must pass signature and minimum-version verification before it is surfaced. |
+| `POST /admin/plugins/update` | `{"id"}` fetches, verifies and commits one newer release; the previous archive is retained as `.prev` for rollback. An optional `source` overrides the recorded reference. Downgrades require `allow_downgrade:true`; added capabilities require `confirm_capability_change:true` (removed capabilities are reported but do not block). Requires enabled downloads, a configured trust store, `plugin_dir` and `plugin_lock_file`, and consults the managed install record: boot adopts a verified boot-placed archive into the lock (source `boot`), while a legacy `.wasm` pair without a record is refused as not installed. `restart_required` compares the target digest with the boot-loaded bytes. |
+| `POST /admin/plugins/rollback` | `{"id"}` restores the retained `.prev` archive after full verification of both archives; the rolled-from archive becomes the new `.prev`, so the action stays reversible. A tampered active archive refuses the rollback, and a module with no previous archive or no managed install record is refused honestly. Status classifies the retained target as rollback, roll-forward or a same-version archive switch. `restart_required` is false when the target digest already matches the running bytes. |
 | `GET /metrics/export` | Download all or exactly filtered finalized records as a gzip artifact named `millivolt-logs-<timestamp>.json.gz`; gunzip it for the JSON array. `status_code=0` and `debug=0` mean "no constraint" on that dimension. A debug capture rides as a sibling `debug_capture` member only for a row that has a stored sidecar, so debug bodies appear only while durable storage is live; a ring-only export never carries them, and debug bodies stay sensitive either way. |
-| `GET /metrics/query?q=` | Restricted SELECT with timeout/output limits; 503 when durable storage is disabled. Not a hostile-query sandbox. |
-| `GET /metrics/bootstrap` | Dashboard state and full/incremental recent-record snapshot. |
+| `GET /metrics/query?q=` | Restricted SELECT or allowlisted read-only PRAGMA with timeout/output limits; 503 when durable storage is disabled. Not a hostile-query sandbox. |
+| `GET /metrics/bootstrap` | Dashboard state and full/incremental recent-record snapshot. The optional `plugins_rev` query key echoes the plugin document's `revision` (64 lowercase hex; malformed or repeated answers 400, the feed/since cursor trust rule): on a match the `plugins` section omits only `status.descriptors` and the browser merges its retained descriptors by reference; an absent or stale echo answers the full document. Every other section stays per tick, and the embedded first-paint seed always carries the full plugin document. |
 | `GET /metrics/live/stream` | Replayable finalized SSE feed plus ephemeral pending lifecycle/reset events. |
 | `GET /metrics/agg/chart`, `/explorer`, `/log` | Scoped history chart, faceted explorer, and durable log paging. The Requests-card `s=` selector accepts an exact code or a live in-flight class on all three, but only the explorer folds pending rows: the chart answers a live class with `400 invalid scope` (its buckets are finalized-only, so an accepted class could only read as "no traffic"), and the log keeps its standing empty page so the archive pager does not stop. |
 | `GET /metrics/prometheus` | Prometheus exposition over the in-memory ring, not durable since-inception dashboard totals. |
@@ -58,6 +64,8 @@ intentionally. Debug is the exception: starting a session answers 503 because
 with no store every matched request would retain bodies for a sidecar that
 could never be fetched.
 
+Every plugin management outcome writes one audit line to the process log with `outcome="ok"` or `outcome="refused"` and the action name: `plugin_disabled`, `plugin_manage`, `plugin_verify`, `plugin_pin`, `plugin_install`, `plugin_install_inbox`, `plugin_uninstall`, `plugin_updates_check`, `plugin_update`, `plugin_rollback`. Each value is quoted with Go string escaping. These lines are the plugin management trail; they are not a general request log.
+
 ### MCP transport
 
 The gate admits the session cookie on gated paths, but this endpoint refuses a
@@ -68,6 +76,12 @@ is retained between requests.
 The admitted credential keys an in-memory cache of its SDK server object. The
 cache is never logged or persisted, and it lets repeated calls avoid rebuilding
 the 25 registrations. `GET` and `DELETE` answer `405`.
+
+A scoped plugin credential narrows the registered tools to its granted
+capabilities plus the local docs registrations; the cache key includes the scope
+set, so alternating callers rebuild it. Its internal calls are re-validated by
+the same gate against the same derived route table, and an unmapped route or a
+missing capability is 403. See [Security](../SECURITY.md#plugin-platform).
 
 `/mcp/...` look-alikes are reserved and answer `404`, never inference. A
 reserved-namespace spelling whose separator is single-encoded (`%2f` or `%5c`,
@@ -152,6 +166,13 @@ request on a dashboard, admin, metrics or dash route also mints a session
 cookie, because the dashboard's live feed uses EventSource, which cannot send
 Authorization headers. The `/mcp` endpoint deliberately returns no cookie: its
 caller forwards the credential on the endpoint's internal calls.
+
+A scoped plugin credential is a boot-loaded narrowing of the operator token for
+MCP clients, not a second identity. It is accepted as a Bearer only on `/mcp`
+and the transport's context-marked internal calls; on any other gated route it
+is 403, it never mints a session cookie, and it is lockout-neutral. The full
+operator token remains the superset. See [MCP transport](#mcp-transport) and
+[Security](../SECURITY.md#plugin-platform).
 
 The cookie is HttpOnly (script never reads it), SameSite Strict, scoped to
 12 hours, and signed with a key derived from the operator token, so a
@@ -1106,21 +1127,44 @@ another ring copy, aggregate or TTFT sort; any ring content transition rebuilds.
 ### Operator recipes
 
 The gated query route (`GET /metrics/query?q=`, above) and the [MCP](mcp.md)
-`query` tool both take exactly one `SELECT` with no statement separator, and
-results are bounded by `storage_query_max_rows` and
-`storage_query_max_bytes`; an over-budget result is an error on the route, so
-keep wide scans behind a `started_at` window or a `LIMIT`.
+`query` tool both take exactly one `SELECT` or one allowlisted read-only
+`PRAGMA`, with no statement separator, and results are bounded by
+`storage_query_max_rows` and `storage_query_max_bytes`; an over-budget result
+is an error on the route, so keep wide scans behind a `started_at` window or a
+`LIMIT`. The gate is shared: every caller of the route gets the same surface.
 
-The statement gate also denies the read-only capabilities SQLite exposes
-outside ordinary tables and columns: `ATTACH`, `DETACH`, `PRAGMA`, `LOAD_EXTENSION`, the `sqlite_dbpage` and `dbstat`
-table-valued functions, the whole result-bearing `pragma_*` family and the `readfile`/`writefile`
+A `SELECT` is denied the read-only capabilities SQLite exposes outside
+ordinary tables and columns: `ATTACH`, `DETACH`, the `PRAGMA` word,
+`LOAD_EXTENSION`, the `sqlite_dbpage` and `dbstat` table-valued functions, the
+whole result-bearing `pragma_*` family and the `readfile`/`writefile`
 functions. Those would read raw pages, page statistics or the absolute
-database path, which is not part of this console's surface.
+database path, which is not part of this console's surface. It also denies
+`request_debug`: captured request/response bodies are audit-class, and the one
+body path is the capture endpoint (`GET /admin/debug/capture`) or the MCP
+`audit_capture_get` tool, not ad-hoc SQL. The record tables, including the
+`requests.debug` flag column, stay readable.
 
-The denial is lexical over the raw query text, string literals included, so a
+A `PRAGMA` is accepted only from the read-only allowlist in
+[query_pragma.go](../internal/storage/query_pragma.go), in the strict form
+`PRAGMA name` or `PRAGMA name(argument)` with one bare identifier or
+single-quoted literal argument, case-insensitive and with no schema qualifier.
+The allowlist covers the schema reads (`table_info`, `index_list`, ...), the
+no-arg metadata row sets (`compile_options`, `pragma_list`, ...) and the
+single-value reads (`journal_mode`, `user_version`, ...).
+
+Assignment forms are refused in both spellings - `journal_mode = WAL` and
+`journal_mode(WAL)` are the same write - as are side-effecting or expensive
+pragmas (`wal_checkpoint`, `optimize`, `shrink_memory`, `incremental_vacuum`,
+the integrity checks), `database_list` (it discloses the absolute database
+path) and unknown pragmas, which SQLite would otherwise silently ignore.
+Every refusal is an explicit 400.
+
+Both arms are lexical over the raw query text, string literals included, so a
 keyword spelled inside a literal is refused too: `SELECT 'attach' AS x` and
 `SELECT 'pragma_table_info'` both fail. A name only has to contain the bare
-word at an ASCII boundary; `attachment` and `attach_x` pass.
+word at an ASCII boundary; `attachment` and `attach_x` pass. The PRAGMA
+grammar is anchored and ASCII-only: trailing text, `;`, `--` and `/*`
+anywhere - including inside an argument literal - refuse the statement.
 
 The driver executes a multi-statement string wholesale, returning the rows
 of the last statement, so both rules are load-bearing: without the `;`

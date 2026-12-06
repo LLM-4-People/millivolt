@@ -24,6 +24,7 @@ import (
 	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
+	"github.com/LLM-4-People/millivolt/internal/plugins"
 	"github.com/LLM-4-People/millivolt/internal/proxy"
 	"github.com/LLM-4-People/millivolt/internal/storage"
 )
@@ -360,11 +361,15 @@ func handleRestore(w http.ResponseWriter, r *http.Request) {
 			// config and CLI overrides take effect.
 			dbPath = configPlan.dbPath
 		} else {
-			liveMu.Lock()
-			if liveCfg != nil {
-				dbPath = liveCfg.DBPath
+			// No config member: the next boot opens the persisted document's
+			// db_path, not the live snapshot's running boot value (M1).
+			next, err := nextBootDBPath()
+			if err != nil {
+				audit("failed", "error", "database: "+err.Error())
+				adminjson.WriteErrorJSON(w, http.StatusBadRequest, err.Error())
+				return
 			}
-			liveMu.Unlock()
+			dbPath = next
 		}
 		if dbMode == backupparams.ModeMerge {
 			liveMu.Lock()
@@ -677,7 +682,8 @@ func buildBackup(ctx context.Context, wantConfig, wantDB bool) (backup.Archive, 
 
 // restoreConfigPlan is the prepared, not-yet-applied config member of a
 // restore. Preparation is read-only: it loads and validates the incoming
-// config, applies merge/CLI overrides, validates the effective config, and
+// config, applies merge/CLI overrides, validates the effective config,
+// preflights the restored plugin documents with the boot order (M10), and
 // computes the db_path the next boot will open. previousBytes/previousLive are
 // the exact pre-restore state a failed write or reload must put back.
 type restoreConfigPlan struct {
@@ -760,6 +766,30 @@ func prepareRestoreConfig(raw []byte, mode string) (*restoreConfigPlan, error) {
 	// path the next boot will actually open.
 	effective := next.Clone()
 	applyCLIOverrides(effective)
+	// Preflight the restored plugin state with the same document order boot
+	// runs after CLI overrides (credentials -> trust -> rule packs -> locks),
+	// then the shared read-only static plugin-set policy. This is the
+	// ValidatePendingSnapshot principle: check the pending state before writing.
+	// It stays outside config.Validate, which owns path shape, not document
+	// reads. A disabled platform opens no document or archive; a missing lock is
+	// empty committed state. The verifier neither claims the live plugin
+	// directory nor adopts, sweeps, recovers, saves locks or executes guests.
+	// Independent of db_path: the database member has its own preflight.
+	documents, err := loadPluginDocuments(effective)
+	if err != nil {
+		return nil, fmt.Errorf("plugin state preflight: %w", err)
+	}
+	pluginCfg := documents.cfg
+	if pluginCfg.PluginsEnabled {
+		if err := plugins.CheckStaticPluginSet(context.Background(), pluginCfg.PluginDir, plugins.StaticPolicy{
+			Trust:        documents.trust,
+			Locks:        documents.locks,
+			BootRecovery: pluginCfg.PluginBootRecovery,
+			LockPath:     pluginCfg.PluginLockFile,
+		}); err != nil {
+			return nil, fmt.Errorf("plugin state preflight: %w", err)
+		}
+	}
 	return &restoreConfigPlan{
 		path:           path,
 		next:           next,
@@ -1056,12 +1086,43 @@ func applyRestoreDatabase(ctx context.Context, dbPath, source, mode string, stor
 	return true, guard, nil
 }
 
-// restoreDatabase is the standalone database-only path. It stages at the live
-// config's db_path, not the running store's boot file: the staged snapshot
-// applies at the next restart, which opens the persisted db_path
-// (startup-bound), so the restore targets the path that boot will actually
-// open - a reload that changed db_path stages the new volume while the store
-// keeps the old one. The decoded member streams into a destination-side
+// nextBootDBPath computes the db_path the next boot will open: the persisted
+// config document under the CLI overrides, the same computation
+// prepareRestoreConfig stages a combined replace against. The live snapshot
+// reports the RUNNING value for this startup-bound key (M1), so a next-boot
+// fact must come from the file, never from liveCfg: a reload that persisted a
+// new db_path stages the new volume while the store keeps the old one. With
+// no config path, or a missing document, the running boot value is the
+// process's next-boot fact (boot ran from defaults or a since-removed file,
+// and no reload can move a startup-bound key without a document). A present
+// but unreadable or invalid document fails closed rather than guessing a slot.
+func nextBootDBPath() (string, error) {
+	liveMu.Lock()
+	path, live := liveConfigPath, liveCfg
+	liveMu.Unlock()
+	if path == "" {
+		if live == nil {
+			return "", nil
+		}
+		return live.DBPath, nil
+	}
+	cfg, _, err := config.LoadFileStrict(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) && live != nil {
+			return live.DBPath, nil
+		}
+		return "", err
+	}
+	if err := applyCLIOverrides(cfg); err != nil {
+		return "", err
+	}
+	return cfg.DBPath, nil
+}
+
+// restoreDatabase is the standalone database-only path. It stages at the path
+// the next boot will open (nextBootDBPath), not the running store's boot file:
+// the staged snapshot applies at the next restart, which opens the persisted
+// db_path (startup-bound). The decoded member streams into a destination-side
 // temporary file, so the database never returns to the heap.
 func restoreDatabase(ctx context.Context, path, mode string) (restart bool, err error) {
 	// Standalone database-only restores share the admission slot with the
@@ -1069,11 +1130,11 @@ func restoreDatabase(ctx context.Context, path, mode string) (restart bool, err 
 	// reading the live config or staging anything. The caller must not already
 	// hold reloadMu.
 	defer lockRestoreTransaction()()
-	liveMu.Lock()
-	dbPath := ""
-	if liveCfg != nil {
-		dbPath = liveCfg.DBPath
+	dbPath, err := nextBootDBPath()
+	if err != nil {
+		return false, err
 	}
+	liveMu.Lock()
 	store := liveStore
 	liveMu.Unlock()
 	restart, guard, err := applyRestoreDatabase(ctx, dbPath, path, mode, store)
@@ -1187,12 +1248,23 @@ func backupStatus() map[string]any {
 	path := liveConfigPath
 	store := liveStore
 	haveCfg := liveCfg != nil
-	dbPath := ""
-	if haveCfg {
-		dbPath = liveCfg.DBPath
-	}
 	liveMu.Unlock()
-	if !haveCfg && store != nil {
+	dbPath := ""
+	dbPathErr := ""
+	if haveCfg {
+		// This reports the NEXT boot's slot: the persisted document's db_path
+		// under the CLI overrides. The live snapshot carries the RUNNING boot
+		// value for this startup-bound key (M1), so reading it here would hide
+		// a staged restore at a persisted new path (and report a stale slot
+		// the next boot will ignore).
+		next, err := nextBootDBPath()
+		if err != nil {
+			logging.Printf("", "backup status: %v", err)
+			dbPathErr = err.Error()
+		} else {
+			dbPath = next
+		}
+	} else if store != nil {
 		// No live config document: the running store is the only path owner.
 		// An explicit `db_path: ""` in a present document means the next boot
 		// opens no store, so it must not fall back to this one's stale slot.
@@ -1200,13 +1272,10 @@ func backupStatus() map[string]any {
 	}
 	pending := false
 	if dbPath != "" {
-		// This reports the NEXT boot's slot. liveCfg.DBPath already carries a
-		// reloaded db_path even though the running store still points at its
-		// old file, so using the store path here would hide a staged restore
-		// (and report a stale slot the next boot will ignore).
 		resolved, err := storage.ResolveDatabasePath(dbPath)
 		if err != nil {
 			logging.Printf("", "backup status: %v", err)
+			dbPathErr = err.Error()
 		} else {
 			_, statErr := os.Stat(storage.PendingSnapshotPath(resolved))
 			pending = statErr == nil
@@ -1216,10 +1285,21 @@ func backupStatus() map[string]any {
 	if store != nil {
 		requests = store.Totals().Requests
 	}
-	return map[string]any{
+	out := map[string]any{
 		"config":           path != "",
 		"database":         store != nil,
 		"pending_database": pending,
 		"requests":         requests,
 	}
+	if dbPathErr != "" {
+		// The next-boot slot is unknown (an unreadable/invalid persisted
+		// document or an unresolvable path), so the staged-snapshot check above
+		// could not run and pending_database cannot be trusted. Surface the
+		// cause instead of silently reporting no pending restore (M1
+		// fail-closed, V-N2). The operator wire carries the text; the MCP
+		// surface redacts it for model context (config.RedactBackupStatus),
+		// like last_reload.error.
+		out["db_path_error"] = dbPathErr
+	}
+	return out
 }

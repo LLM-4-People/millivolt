@@ -1,10 +1,8 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"log"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -61,12 +60,10 @@ func TestThrottleAntiBurstRestoreDocument(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var logged bytes.Buffer
-			previous := log.Writer()
-			log.SetOutput(&logged)
+			logged, restore := logtest.Capture()
 			p := New(config.Default(), metrics.Noop{})
 			p.AttachPausePersist(store)
-			log.SetOutput(previous)
+			restore()
 
 			got := schedThrottleFor(p.scheduler, "legacy.example").Limit
 			if got.AntiBurst || got.RampDuration != 0 || got.Concurrency != 4 {
