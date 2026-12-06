@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic offline regressions for the small publication checker."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -1786,6 +1787,8 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("el.scrollWidth <= el.clientWidth + 2", capture)
         self.assertIn('fit = setup.get("require_fit")', capture)
 
+    @unittest.skipUnless(importlib.util.find_spec("playwright"),
+                         "playwright is required to exercise the capture tool")
     def test_capture_run_names_the_plate_it_fails_on(self):
         """A failed capture names its plate and keeps stdout for the summary.
 
@@ -1856,6 +1859,8 @@ class PublishedContracts(unittest.TestCase):
         self.assertIn("capturing 1/1 alpha (page)", stderr.getvalue())
         self.assertNotIn("captured  1/1 alpha", stderr.getvalue())
 
+    @unittest.skipUnless(importlib.util.find_spec("playwright"),
+                         "playwright is required to exercise the capture tool")
     def test_capture_apply_mode_waits_for_the_page_to_stop_animating(self):
         """apply_mode returns once no animation is running, or names the count.
 
