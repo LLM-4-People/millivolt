@@ -464,6 +464,11 @@ func TestPluginCapabilityCountGuidesMatchOwner(t *testing.T) {
 		{"docs/plugin-ecosystem.md", fmt.Sprintf("has %s capabilities", word)},
 		{"demo-plugins/opencode-usage-limits/README.md", fmt.Sprintf("all %s v1 capabilities", word)},
 		{"docs/plugin-system.md", fmt.Sprintf("vocabulary of %s capabilities gating those imports", word)},
+		// The census joins a number to its unit with whitespace, so it
+		// cannot read a hyphenated compound. These two spellings state the
+		// count that way, and the authoring guide states it nowhere else.
+		{"docs/plugin-authoring.md", fmt.Sprintf("closed %s-capability vocabulary", word)},
+		{"demo-plugins/opencode-usage-limits/README.md", fmt.Sprintf("the full %s-capability v1 vocabulary", word)},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			if !documentStates(t, tc.path, tc.want) {
