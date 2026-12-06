@@ -103,6 +103,12 @@ module.exports = async function pluginsShapeSweep(H) {
   // control exists only for a verified candidate ----
   const candidate = { id: 'example-plugin', current_version: '1.0.0', version: '1.1.0', source: 'github:owner/repo@v1.1.0' };
   const updateReport = { id: 'example-plugin', from_version: '1.0.0', to_version: '1.1.0', restart_required: true };
+  // reached reads the stub's request log for the request the control sends
+  // to its report route. Verify and update post; the check is a GET, so it is
+  // counted by route alone. postsTo is the log's reader for the two that post.
+  const reached = (state, route, control) => control === 'plugin-check'
+    ? state.requests.some(r => r.route === route)
+    : postsTo(state, route).length > 0;
   const reportCases = [
     ['verify detail object', '/admin/plugins', { ok: false, modules: [{ file: 'a.mvplugin', ok: false, detail: { evil: 1 } }] }, 'plugin-verify'],
     ['verify detail number', '/admin/plugins', { ok: false, modules: [{ file: 'a.mvplugin', ok: false, detail: 3 }] }, 'plugin-verify'],
@@ -120,24 +126,31 @@ module.exports = async function pluginsShapeSweep(H) {
     const originalConfirm = sw.ocConfirm;
     sw.ocConfirm = () => Promise.resolve(true);
     try {
-      if (control === 'plugin-update') {
+      const update = control === 'plugin-update';
+      if (update) {
         state.reports['/admin/plugins/updates/check'] = { candidates: [candidate] };
         sd.querySelector('[data-focus-key="check-example-plugin"]').click();
         await settleUntil(() => sd.querySelector('#plugin-candidates [data-operator="plugin-update"]'));
         state.reports['/admin/plugins/updates/check'] = { candidates: [] };
       }
-      sd.querySelector(control === 'plugin-update'
+      const button = sd.querySelector(update
         ? '#plugin-candidates [data-operator="plugin-update"]'
-        : '[data-operator="' + control + '"]').click();
-      await settleUntil(() => sd.getElementById('plugin-status').textContent !== '' || postsTo(state, route).length > 0, 1500);
+        : '[data-operator="' + control + '"]');
+      if (button) button.click();
+      await settleUntil(() => sd.getElementById('plugin-status').textContent !== '' || reached(state, route, control), 1500);
       await sleep(40);
+      // The candidate row is not output of the renderer under test, so the
+      // read is the receipt line and the dialog only. The candidate region
+      // holds the candidate after the staging check whether or not the
+      // control was used, so reading it let a case pass without one.
       const text = sd.getElementById('plugin-status').textContent + ' ' +
-        sd.getElementById('plugin-candidates').textContent + ' ' +
         (sd.getElementById('operator-dialog') || { textContent: '' }).textContent;
-      // The read must be non-empty: a case whose click never reached a
-      // renderer would otherwise pass without examining anything.
+      // The request term proves the click reached the report route. The
+      // non-empty read cannot prove that alone: a receipt already on the
+      // line, or one written before the confirm, is non-empty too, and a
+      // declined confirm sends no request at all.
       check('malformed report ' + site + ' renders no non-server text',
-        text.trim() !== '' && !NO_SERVER_TEXT.some(t => text.includes(t)));
+        reached(state, route, control) && text.trim() !== '' && !NO_SERVER_TEXT.some(t => text.includes(t)));
     } finally { sw.ocConfirm = originalConfirm; sw.close(); }
   }
 
