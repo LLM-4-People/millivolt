@@ -4,13 +4,13 @@ go 1.27.2
 
 require (
 	github.com/klauspost/compress v1.20.5
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/segmentio/asm v1.2.1
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/net v0.63.0
 	golang.org/x/vuln v1.10.0
 	gopkg.in/yaml.v3 v3.0.1
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
