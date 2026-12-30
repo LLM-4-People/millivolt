@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
@@ -61,7 +60,7 @@ func TestThrottleAntiBurstRestoreDocument(t *testing.T) {
 			}
 
 			logged, restore := logtest.Capture()
-			p := New(config.Default(), metrics.Noop{})
+			p := New(proxyTestConfig(), metrics.Noop{})
 			p.AttachPausePersist(store)
 			restore()
 

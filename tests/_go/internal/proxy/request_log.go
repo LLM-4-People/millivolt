@@ -20,7 +20,7 @@ func TestRequestLogCarriesTheRecordID(t *testing.T) {
 	cap := func(v int) *int { return &v }
 	up := newFixtureUpstream(t, "application/json", 200,
 		`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	// Scoped by client, not model: an unparseable body never yields a model.
 	cfg.RequestOverrides = []config.RequestOverride{{Client: "fixture", Body: &config.OverrideBody{MaxTokens: cap(9)}}}
 	buf := metrics.NewBuffer(10)

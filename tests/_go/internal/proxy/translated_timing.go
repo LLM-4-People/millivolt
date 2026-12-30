@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -33,11 +32,11 @@ func TestTranslatedStreamTimestampsBeforeClientWrite(t *testing.T) {
 			"data: {\"choices\":[{\"delta\":{\"content\":\"!\"}}]}\n\n" +
 			"data: [DONE]\n\n")
 	w := &slowResponseWriter{header: make(http.Header), delay: clientDelay}
-	s := New(config.Default(), metrics.NewBuffer(1))
+	s := New(proxyTestConfig(), metrics.NewBuffer(1))
 
 	start := time.Now()
 	rec := &metrics.Record{Start: start, FinalAttemptAt: start, End: start.Add(time.Second)}
-	s.streamBodyTranslated(context.Background(), w, body, rec, w, ir.Chat, translatedFrameBufMax(int(config.Default().StreamEventMaxBytes)))
+	s.streamBodyTranslated(context.Background(), w, body, rec, w, ir.Chat, translatedFrameBufMax(int(proxyTestConfig().StreamEventMaxBytes)))
 	rec.End = time.Now()
 	metrics.FinalizeRecord(rec)
 

@@ -115,7 +115,7 @@ func TestCursorSlow202SSEBodyMayKeepAlive(t *testing.T) {
 // than written as a body under the wrong status.
 func TestCommittedPacer202FailsClosed(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	pacer := s.newSSEPacerFor(recorder)
 	defer pacer.Stop()
 	pacer.Start()

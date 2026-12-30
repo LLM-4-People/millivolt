@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -32,7 +31,7 @@ func TestNonStreamDuplicateTargetToolIDsFailBeforeCommit(t *testing.T) {
 	req.Header.Set("X-Proxy-Format", "openai-responses")
 
 	buf := metrics.NewBuffer(4)
-	p := New(config.Default(), buf)
+	p := New(proxyTestConfig(), buf)
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadGateway {

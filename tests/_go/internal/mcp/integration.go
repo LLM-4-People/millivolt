@@ -172,6 +172,7 @@ func devInstance(t *testing.T) *liveTools {
 	t.Setenv("DEV_PORT", port)
 	t.Setenv("DEV_DB", integrationDBPrefix+port+".db")
 	t.Setenv("DEV_HOST", "127.0.0.1")
+	t.Setenv("DEV_ALLOW_PRIVATE_BASE_URLS", "1")
 
 	// dev.sh keeps its port-keyed scratch set after a stop, and this run's
 	// port is its own. Registered before the stop cleanup so it runs after it

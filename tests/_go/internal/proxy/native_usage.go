@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -31,7 +30,7 @@ func anthropicManyPartsBody(parts int, usage string) []byte {
 }
 
 func TestNativeDecodeFailureKeepsFoldedUsage(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	target := &target{inbound: ir.Anthropic, outbound: ir.Anthropic}
 	usage := `{"input_tokens":100,"cache_read_input_tokens":50,"cache_creation_input_tokens":20,"output_tokens":10}`
 
@@ -104,7 +103,7 @@ func TestNativeDecodeFailureKeepsFoldedUsageRelay(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK,
 				string(anthropicManyPartsBody(tc.parts, tc.usage)))
 			buf := metrics.NewBuffer(10)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			w := proxyRequest(t, s, "/v1/messages", "",

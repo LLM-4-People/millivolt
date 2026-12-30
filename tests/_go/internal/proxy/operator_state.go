@@ -16,7 +16,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -71,7 +70,7 @@ func TestOperatorPersistenceFailureReturnsAppliedStateWarning(t *testing.T) {
 	for _, tc := range operatorCases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, durable := range []bool{false, true} {
-				p := New(config.Default(), metrics.Noop{})
+				p := New(proxyTestConfig(), metrics.Noop{})
 				if durable {
 					store := testOperatorPersist{save: func([]byte) error { return errors.New("disk unavailable") }}
 					p.pause.persist, p.throttle.persist = store, store
@@ -96,7 +95,7 @@ func TestOperatorPersistenceWarningTracksLatestGeneration(t *testing.T) {
 	for _, tc := range operatorCases {
 		for _, latestFails := range []bool{false, true} {
 			t.Run(tc.name+"/"+map[bool]string{false: "stale-failure-recovered", true: "stale-success-latest-failed"}[latestFails], func(t *testing.T) {
-				p := New(config.Default(), metrics.Noop{})
+				p := New(proxyTestConfig(), metrics.Noop{})
 				entered, unblock := make(chan struct{}), make(chan struct{})
 				var calls atomic.Int32
 				store := testOperatorPersist{save: func([]byte) error {
@@ -155,7 +154,7 @@ func TestOperatorPersistenceWarningTracksLatestGeneration(t *testing.T) {
 }
 
 func TestThrottleHeaderPersistenceFailureDoesNotRejectOrRewrite(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	var calls atomic.Int32
 	p.throttle.persist = testOperatorPersist{save: func([]byte) error {
 		calls.Add(1)
@@ -179,7 +178,7 @@ func TestThrottleHeaderPersistenceFailureDoesNotRejectOrRewrite(t *testing.T) {
 }
 
 func TestDebugEditTransactionPreservesConcurrentPartialFields(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	defer p.applyDebug(nil)
 	started := time.Now()
 	p.applyDebug([]persistedDebug{{ID: "session", Clients: []string{"old-client"}, Duration: "15m", StartedAt: started, Until: started.Add(15 * time.Minute)}})
@@ -226,7 +225,7 @@ func TestDebugEditTransactionPreservesConcurrentPartialFields(t *testing.T) {
 
 func TestDebugOmittedDurationPreservesAbsoluteDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := New(config.Default(), metrics.Noop{})
+		p := New(proxyTestConfig(), metrics.Noop{})
 		defer p.applyDebug(nil)
 		until := time.Now().Add(time.Hour)
 		p.applyDebug([]persistedDebug{{ID: "session", Clients: []string{"old-client"}, Until: until}})
@@ -246,7 +245,7 @@ func TestDebugOmittedDurationPreservesAbsoluteDeadline(t *testing.T) {
 }
 
 func TestDebugEditExpiredSessionDoesNotReviveIt(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.debug.sessions = []persistedDebug{{ID: "expired", Clients: []string{"client-neutral"}, Until: time.Now().Add(-time.Second)}}
 	w := httptest.NewRecorder()
 	p.HandleDebug(w, httptest.NewRequest(http.MethodPost, "/admin/debug", strings.NewReader(`{"enabled":true,"id":"expired","duration":"1h"}`)))
@@ -261,7 +260,7 @@ func TestDebugEditExpiredSessionDoesNotReviveIt(t *testing.T) {
 // decode or the LLM proxy. The restart endpoint's gate is pinned separately
 // in the cmd/proxy suite; nothing pinned these three.
 func TestOperatorStateMethodGates(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	served := map[string]func(http.ResponseWriter, *http.Request){
 		"/admin/pause":    p.HandlePause,
 		"/admin/debug":    p.HandleDebug,
@@ -289,7 +288,7 @@ func TestOperatorStateMethodGates(t *testing.T) {
 // applied state) is private process state and must never be stored by a shared
 // cache. The header lives in writeOperatorState, not per handler.
 func TestOperatorStateResponsesNoStore(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	for _, tc := range operatorCases {
 		h := tc.handler(p)
 		for _, req := range []*http.Request{
@@ -329,7 +328,7 @@ func TestOperatorStateUntilRFC3339UTC(t *testing.T) {
 	zoneShift := time.FixedZone("fixture-shift", 3600)
 	until := time.Now().Add(15 * time.Minute).In(zoneShift)
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	if err := p.applyHolds([]persistedPause{{
 		ID: "pause-fixture", Clients: []string{"client-a"}, Duration: "15m", Until: until,
 	}}); err != nil {
@@ -390,7 +389,7 @@ func TestOperatorStateUntilRFC3339UTC(t *testing.T) {
 // treat null exactly like an absent deadline, so null is the real contract;
 // the persisted typed structs keep their own omitempty and are not this wire.
 func TestOperatorStateZeroUntilRendersJSONNull(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	if err := p.applyHolds([]persistedPause{{ID: "pause-indefinite", Clients: []string{"client-a"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +447,7 @@ func TestKnownSetsSeedFromRealRequest(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -522,7 +521,7 @@ func TestKnownSetsSeedFromRealRequest(t *testing.T) {
 // enforced by the one wrapper every non-throttle document uses, and the
 // throttle writer passes the same constant.
 func TestOperatorDocumentBoundCoversEveryDocument(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	saved := 0
 	save := func(context.Context, []byte) error { saved++; return nil }
 	oversized := map[string]string{"k": strings.Repeat("x", operatorPersistDocMaxBytes+1)}
@@ -550,7 +549,7 @@ func TestOperatorDocumentBoundCoversEveryDocument(t *testing.T) {
 // duplicate or padded model name became persisted operator state that the
 // matcher had to canonicalize on every request.
 func TestDebugModelsUseTheSharedVocabulary(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := testOperatorPersist{save: func([]byte) error { return nil }}
 	p.pause.persist, p.throttle.persist = store, store
 	state := operatorPost(t, p.HandleDebug,
@@ -578,7 +577,7 @@ func TestCorruptOperatorDocumentsReportDegradedRestore(t *testing.T) {
 	// decode, which is what a partial write or a corrupted page looks like.
 	pausePath := filepath.Join(dir, "pause.db")
 	store, _ := openProxyTestStore(t, pausePath)
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.AttachPausePersist(store)
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
@@ -598,7 +597,7 @@ func TestCorruptOperatorDocumentsReportDegradedRestore(t *testing.T) {
 
 	store2, _ := openProxyTestStore(t, pausePath)
 	t.Cleanup(func() { store2.Close() })
-	p2 := New(config.Default(), metrics.Noop{})
+	p2 := New(proxyTestConfig(), metrics.Noop{})
 	p2.AttachPausePersist(store2)
 	snap := p2.PauseSnapshot()
 	if snap["restore_degraded"] != true {
@@ -612,7 +611,7 @@ func TestCorruptOperatorDocumentsReportDegradedRestore(t *testing.T) {
 	// The cap document follows the same rule.
 	throttlePath := filepath.Join(dir, "throttle.db")
 	tstore, _ := openProxyTestStore(t, throttlePath)
-	tp := New(config.Default(), metrics.Noop{})
+	tp := New(proxyTestConfig(), metrics.Noop{})
 	tp.AttachPausePersist(tstore)
 	if err := tstore.SaveThrottle(context.Background(), []byte(`{"throttles":[`)); err != nil {
 		t.Fatal(err)
@@ -622,7 +621,7 @@ func TestCorruptOperatorDocumentsReportDegradedRestore(t *testing.T) {
 	}
 	tstore2, _ := openProxyTestStore(t, throttlePath)
 	t.Cleanup(func() { tstore2.Close() })
-	tp2 := New(config.Default(), metrics.Noop{})
+	tp2 := New(proxyTestConfig(), metrics.Noop{})
 	tp2.AttachPausePersist(tstore2)
 	if got := tp2.ThrottleSnapshot()["restore_degraded"]; got != true {
 		t.Fatalf("restore_degraded after a corrupt cap document = %v, want true", got)
@@ -631,7 +630,7 @@ func TestCorruptOperatorDocumentsReportDegradedRestore(t *testing.T) {
 	// An empty store is not degraded: it never held anything.
 	emptyPath := filepath.Join(dir, "empty.db")
 	estore, _ := openProxyTestStore(t, emptyPath)
-	ep := New(config.Default(), metrics.Noop{})
+	ep := New(proxyTestConfig(), metrics.Noop{})
 	ep.AttachPausePersist(estore)
 	if got := ep.PauseSnapshot()["restore_degraded"]; got != false {
 		t.Fatalf("restore_degraded on an empty store = %v, want false", got)

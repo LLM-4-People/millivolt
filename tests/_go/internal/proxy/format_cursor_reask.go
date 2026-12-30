@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 
@@ -94,7 +93,7 @@ func TestCursorVoidReaskFreshUser(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	resp, err := http.DefaultClient.Do(cursorVoidRequest(srv, upstream))
@@ -153,7 +152,7 @@ func TestCursorVoidReaskStillVoidSurfaces(t *testing.T) {
 	upstream := cursorVoidUpstream(t, &calls)
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	resp, err := http.DefaultClient.Do(cursorVoidRequest(srv, upstream))
@@ -265,7 +264,7 @@ func TestCursorVoidReaskResetsTurnMetrics(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	resp, err := http.DefaultClient.Do(cursorVoidRequest(srv, upstream))
@@ -355,7 +354,7 @@ func TestCursorVoidTokenlessVisibleFragmentIsNotReasked(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	resp, err := http.DefaultClient.Do(cursorVoidRequest(srv, upstream))
@@ -439,7 +438,7 @@ func TestCursorVoidReaskFailureKeepsVoidTimeline(t *testing.T) {
 	// Both retry budgets are zero so the re-ask's 500 is a single deterministic
 	// send: no transient (max_retries) or storm-budget ladder runs before the
 	// failure surfaces.
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.StormMaxRetries = 0
 	cfg.MaxRetries = 0
 	buf := metrics.NewBuffer(100)
@@ -534,7 +533,7 @@ func TestCursorReaskNon200Statuses(t *testing.T) {
 			var calls atomic.Int32
 			upstream := cursorReaskStatusUpstream(t, &calls, status)
 			buf := metrics.NewBuffer(100)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			resp, err := http.DefaultClient.Do(cursorVoidRequest(srv, upstream))
@@ -570,7 +569,7 @@ func TestCursorReaskNon200Statuses(t *testing.T) {
 			var calls atomic.Int32
 			upstream := cursorReaskStatusUpstream(t, &calls, status)
 			buf := metrics.NewBuffer(100)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			resp, err := http.DefaultClient.Do(cursorVoidRequestStream(srv, upstream, false))

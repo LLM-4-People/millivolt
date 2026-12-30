@@ -99,12 +99,12 @@ the whole control prefix, including `X-Proxy-Query` and `X-Proxy-Headers`.
 
 ### Upstream allowlist matching
 
-`allowed_base_urls` is empty (allow any target) or a list of entry spellings;
-each entry admits exactly one authority plus that entry's path and its children.
-Both sides are compared as written, with one normalization: the scheme's
-default port is filled in when either side has no port. Entries are validated
-at load into the only spellings that can ever match, and those spellings are
-the contract:
+`allowed_base_urls` is empty (allow any public target) or a list of entry
+spellings; each entry admits exactly one authority plus that entry's path and
+its children. Both sides are compared as written, with one normalization: the
+scheme's default port is filled in when either side has no port. Entries are
+validated at load into the only spellings that can ever match, and those
+spellings are the contract:
 
 - the scheme must be literally lowercase `http://` or `https://`;
 - the host must be lowercase ASCII as written, with an optional numeric port in
@@ -112,6 +112,16 @@ the contract:
 - no userinfo, query, fragment or trailing slash;
 - a port-less entry admits only the scheme's default port, never every port on
   that host.
+
+Non-public upstream destinations are refused by default: loopback, RFC 1918 and
+ULA private ranges, link-local, multicast, unspecified, carrier-grade NAT and
+other special-purpose addresses, plus `localhost` names. The guarded dialer
+validates every address it connects to at the socket boundary, so a hostname
+that resolves or rebinds to a non-public address is refused before the
+connection opens while dual-stack fallback stays intact. An explicit
+`allowed_base_urls` entry admits its own private targets;
+`allow_private_base_urls: true` permits private targets generally for a trusted
+single-operator deployment.
 
 What the byte comparison does not do: lowercase the request's own host, strip a
 trailing dot (`example.com.` and `example.com` differ), normalize a leading-zero

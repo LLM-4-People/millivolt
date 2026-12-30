@@ -38,7 +38,7 @@ func modelsUpstreamFixture(t *testing.T, modelsBody, metaPath, metaBody string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	if modelsKeys != nil {
 		cfg.Providers = map[string]config.ProviderOverride{
 			providerFromURL(u): {ModelsPath: metaPath, ModelsKeys: modelsKeys},
@@ -166,7 +166,7 @@ func TestModelsConstructedNormalizes(t *testing.T) {
 		]`))
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 	_, doc := fetchModelsBody(t, srv, upstream.URL)
 	entries := modelEntries(t, doc)
@@ -204,7 +204,7 @@ func TestModelsEnrichmentFailOpen(t *testing.T) {
 	}))
 	defer upstream.Close()
 	u, _ := url.Parse(upstream.URL)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		providerFromURL(u): {
 			ModelsPath: "/meta",
@@ -233,7 +233,7 @@ func TestModelsUnparseableVerbatim(t *testing.T) {
 		w.Write([]byte(`{"models":{},"note":"unexpected shape"}`))
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
 	req.Header.Set("X-Proxy-Base-URL", upstream.URL)
@@ -256,7 +256,7 @@ func TestModelsUnparseableVerbatim(t *testing.T) {
 // empty list.
 func TestModelsRefusedUpstreamSurfacesAPIErrorEnvelope(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 	// The proxy must be bound before the upstream port is released: the
 	// kernel can reassign the just-closed port to the next bind, and this
@@ -321,7 +321,7 @@ func TestModelsDiscoveryKeepsTheModelsEndpointUnderTranslation(t *testing.T) {
 				w.Write([]byte(`{"object":"list","data":[{"id":"m"}]}`))
 			}))
 			t.Cleanup(upstream.Close)
-			srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+			srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 			t.Cleanup(srv.Close)
 
 			req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
@@ -361,7 +361,7 @@ func TestModelsDiscoveryHonorsPathAndQuery(t *testing.T) {
 		w.Write([]byte(`{"object":"list","data":[{"id":"m"}]}`))
 	}))
 	t.Cleanup(upstream.Close)
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	t.Cleanup(srv.Close)
 
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)

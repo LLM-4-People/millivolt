@@ -20,7 +20,7 @@ import (
 )
 
 func TestHandleDebugRequiresEnabledField(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	req := httptest.NewRequest(http.MethodPost, "/admin/debug", strings.NewReader(`{}`))
 	rr := httptest.NewRecorder()
 	p.HandleDebug(rr, req)
@@ -34,7 +34,7 @@ func TestHandleDebugRequiresEnabledField(t *testing.T) {
 // canonical message (the old hand-written "no durable store" wording drifted
 // from every other surface).
 func TestHandleDebugCaptureWithoutStoreReportsSentinelText(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandleDebugCapture(rr, httptest.NewRequest(http.MethodGet, "/admin/debug/capture?id=x", nil))
 	if rr.Code != http.StatusNotFound {
@@ -52,7 +52,7 @@ func TestHandleDebugCaptureWithoutStoreReportsSentinelText(t *testing.T) {
 }
 
 func TestDebugSnapshotIncludesObserverNamesForKnownAndScopedModels(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.debug.sessions = []persistedDebug{{ID: "scope", Models: []string{"ScopedModel"}}}
 	s.ModelObserver = func(names []string) any {
 		out := map[string]string{}
@@ -74,7 +74,7 @@ func TestDebugSnapshotIncludesObserverNamesForKnownAndScopedModels(t *testing.T)
 }
 
 func TestHandleDebugRejectsAmbiguousJSON(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	for _, body := range []string{
 		`{"enabled":false,"enabld":true}`,
 		`{"enabled":true,"enabled":false}`,
@@ -157,7 +157,7 @@ func TestHandleDebugGetAndPost(t *testing.T) {
 	if st["enabled"] != false {
 		t.Fatalf("GET enabled = %v, want false", st["enabled"])
 	}
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	if st["ttl"] != config.FormatDuration(cfg.DebugCaptureTTL) {
 		t.Fatalf("GET ttl = %v, want %s", st["ttl"], config.FormatDuration(cfg.DebugCaptureTTL))
 	}
@@ -337,7 +337,7 @@ func TestDebugMatchAND(t *testing.T) {
 }
 
 func TestKnownModelsCanonicalizesFusedIds(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.pause.models.add(canonicalModel("claude-4.5-sonnet-thinking"))
 	p.pause.models.add(canonicalModel("claude-sonnet-4-5"))
 	p.pause.models.add(canonicalModel(" grok-4.6-fast "))
@@ -384,7 +384,7 @@ func TestDebugMatchCanonicalModel(t *testing.T) {
 }
 
 func TestDebugSnapshotMatchesGET(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	get := httptest.NewRecorder()
 	p.HandleDebug(get, httptest.NewRequest(http.MethodGet, "/admin/debug", nil))
 	snap, err := json.Marshal(p.DebugSnapshot())
@@ -407,7 +407,7 @@ func TestDebugSnapshotMatchesGET(t *testing.T) {
 // closes mid-test with an error check before reopening.
 func openProxyTestStore(t *testing.T, path string) (*storage.Store, storage.Options) {
 	t.Helper()
-	d := config.Default()
+	d := proxyTestConfig()
 	opts := storage.Options{
 		WriteChanCap:  d.StorageWriteChanCap,
 		BatchCap:      d.StorageBatchCap,
@@ -423,23 +423,23 @@ func openProxyTestStore(t *testing.T, path string) (*storage.Store, storage.Opti
 
 // TestProxyStoreOptsDeriveFromDefault pins openProxyTestStore's Options
 // derivation: the four Default-derived fields (channel/batch caps, flush
-// cadence, query timeout) must track config.Default(), so hardcoding one
+// cadence, query timeout) must track proxyTestConfig(), so hardcoding one
 // in the helper reddens here.
 func TestProxyStoreOptsDeriveFromDefault(t *testing.T) {
 	store, opts := openProxyTestStore(t, filepath.Join(t.TempDir(), "opts.db"))
 	t.Cleanup(func() { store.Close() })
-	d := config.Default()
+	d := proxyTestConfig()
 	if opts.WriteChanCap != d.StorageWriteChanCap {
-		t.Errorf("WriteChanCap = %d, want config.Default().StorageWriteChanCap (%d)", opts.WriteChanCap, d.StorageWriteChanCap)
+		t.Errorf("WriteChanCap = %d, want proxyTestConfig().StorageWriteChanCap (%d)", opts.WriteChanCap, d.StorageWriteChanCap)
 	}
 	if opts.BatchCap != d.StorageBatchCap {
-		t.Errorf("BatchCap = %d, want config.Default().StorageBatchCap (%d)", opts.BatchCap, d.StorageBatchCap)
+		t.Errorf("BatchCap = %d, want proxyTestConfig().StorageBatchCap (%d)", opts.BatchCap, d.StorageBatchCap)
 	}
 	if opts.FlushInterval != d.StorageFlushInterval {
-		t.Errorf("FlushInterval = %v, want config.Default().StorageFlushInterval (%v)", opts.FlushInterval, d.StorageFlushInterval)
+		t.Errorf("FlushInterval = %v, want proxyTestConfig().StorageFlushInterval (%v)", opts.FlushInterval, d.StorageFlushInterval)
 	}
 	if opts.QueryTimeout != d.StorageQueryTimeout {
-		t.Errorf("QueryTimeout = %v, want config.Default().StorageQueryTimeout (%v)", opts.QueryTimeout, d.StorageQueryTimeout)
+		t.Errorf("QueryTimeout = %v, want proxyTestConfig().StorageQueryTimeout (%v)", opts.QueryTimeout, d.StorageQueryTimeout)
 	}
 }
 
@@ -452,7 +452,7 @@ func TestProxyStoreOptsDeriveFromDefault(t *testing.T) {
 func persistRestoreProxy(t *testing.T, name string, post func(p *Server) *httptest.ResponseRecorder) *Server {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	d := config.Default()
+	d := proxyTestConfig()
 	store, _ := openProxyTestStore(t, path)
 	p := New(d, metrics.Noop{})
 	p.AttachPausePersist(store)
@@ -501,7 +501,7 @@ func TestDebugCapturePublishesCompletionBeforeSidecarSave(t *testing.T) {
 	// handler; t.Cleanup would run it after srv.Close and deadlock the seam.
 	defer gate.unblock()
 	buf := metrics.NewBuffer(8)
-	p := New(config.Default(), buf)
+	p := New(proxyTestConfig(), buf)
 	p.AttachPausePersist(gate)
 	startDebugSession(t, p)
 	live := buf.SubscribeLive()
@@ -688,7 +688,7 @@ func TestSanitizeDebugBodyPolicyRows(t *testing.T) {
 // id is rejected instead of guessed.
 func TestHandleDebugCaptureDownloadServesGzipArtifact(t *testing.T) {
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "capture-download.db"))
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.AttachPausePersist(store)
 
 	const payload = `{"schema":"millivolt.debug/v1","id":"cap-dl","captured_at":"2026-09-20T12:34:56.789012345Z","expires_at":"2026-09-21T12:34:56Z"}`
@@ -748,7 +748,7 @@ func TestHandleDebugCaptureDownloadServesGzipArtifact(t *testing.T) {
 			t.Errorf("%s: status = %d, want 404", tc.name, w.Code)
 		}
 	}
-	bare := New(config.Default(), metrics.Noop{})
+	bare := New(proxyTestConfig(), metrics.Noop{})
 	for _, tc := range []struct{ name, query string }{
 		{"render no durable store", "?id=cap-dl"},
 		{"download no durable store", "?id=cap-dl&download=1"},
@@ -874,7 +874,7 @@ func TestHandleDebugCaptureDownloadServesGzipArtifact(t *testing.T) {
 // render mode keeps its ordinary transit compression.
 func TestDebugCaptureDownloadThroughTransitGzipSkipsDoubleCompression(t *testing.T) {
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "capture-transit.db"))
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.AttachPausePersist(store)
 
 	const payload = `{"schema":"millivolt.debug/v1","id":"cap-tr","captured_at":"2026-09-20T12:34:56.789012345Z"}`
@@ -947,7 +947,7 @@ func TestDebugCaptureDownloadThroughTransitGzipSkipsDoubleCompression(t *testing
 // every decode or parse failure falls back to the record id.
 func TestHandleDebugCaptureDownloadNamesArtifact(t *testing.T) {
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "capture-name.db"))
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.AttachPausePersist(store)
 	expires := time.Now().Add(time.Hour).UnixMilli()
 	for _, tc := range []struct{ id, payload, want string }{

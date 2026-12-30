@@ -89,7 +89,7 @@ func TestSubConversationsNoConfigByteTransparency(t *testing.T) {
 		overrideReply{200, overrideGoodCompletion},
 		overrideReply{200, overrideGoodCompletion})
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	if cfg.SubConversations != nil {
 		t.Fatal("Default() must leave sub_conversations nil (the only default site)")
 	}

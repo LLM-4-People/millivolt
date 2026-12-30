@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -21,7 +20,7 @@ func TestResponsesTargetCaptureBodyPreviewKeepsInboundPrompt(t *testing.T) {
 		`"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}`
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, upstreamBody)
 	buf := metrics.NewBuffer(8)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.CaptureBodyPreview = true
 	s := New(cfg, buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})

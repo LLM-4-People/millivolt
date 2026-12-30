@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -28,7 +27,7 @@ func TestClientQueryLiteralHashPreserved(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, chatCompletionBody)
-			s := New(config.Default(), metrics.Noop{})
+			s := New(proxyTestConfig(), metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			r := httptest.NewRequest(http.MethodPost, "http://proxy.example/v1/chat/completions",
@@ -63,7 +62,7 @@ func TestClientEmptyPathSegmentsPreserved(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, chatCompletionBody)
-			s := New(config.Default(), metrics.Noop{})
+			s := New(proxyTestConfig(), metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			r := httptest.NewRequest(http.MethodPost, "http://proxy.example"+tc.path,

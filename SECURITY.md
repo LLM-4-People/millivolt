@@ -43,14 +43,20 @@ operator credential as a Bearer header and refuses a session cookie alone with
 
 ## Upstream destinations and credentials
 
-`X-Proxy-Base-URL` selects an HTTP(S) destination. An unrestricted caller can
-therefore make the proxy contact destinations reachable from its host.
+`X-Proxy-Base-URL` selects an HTTP(S) destination. By default the proxy rejects
+loopback, private, link-local, multicast, unspecified and other non-public
+targets, including hostnames that resolve to them. The guarded dialer validates
+each resolved address at connect time, so a DNS answer cannot rebind a request
+into local space after routing validation.
+
 `allowed_base_urls` constrains accepted upstream targets: an entry admits the
 same scheme, host and port (with the scheme's default port filled in) and that
-entry's path and its children. A port-less entry therefore admits the default
-port only, not every port on that host. Use trusted destinations and
-appropriate egress controls. This is not a DNS/IP isolation sandbox.
-The proxy does not follow upstream redirects.
+entry's path and its children, and also admits its own private targets. A
+port-less entry therefore admits the default port only, not every port on that
+host. `allow_private_base_urls: true` disables the private-destination refusal
+for a trusted single-operator deployment. Public destinations remain reachable
+by an unrestricted caller, so use trusted destinations and appropriate egress
+controls. The proxy does not follow upstream redirects.
 
 Ordinary metrics group credentials by SHA256 rather than retaining the raw key.
 Known secret and configured authentication headers are redacted in retained

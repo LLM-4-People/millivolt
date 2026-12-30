@@ -17,7 +17,7 @@ const chatGrammarFormatBody = `{"model":"m","messages":[{"role":"user","content"
 
 func TestChatResponseFormatRejectModeFailsClosed(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -37,7 +37,7 @@ func TestChatResponseFormatRejectModeFailsClosed(t *testing.T) {
 func TestChatResponseFormatWarnModeSurfacesHeader(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK,
 		`{"id":"resp_1","object":"response","status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"hi"}]}]}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	w := proxyRequest(t, s, "/v1/chat/completions", "openai-responses", chatGrammarFormatBody)

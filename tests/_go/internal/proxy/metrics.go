@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/sse"
@@ -50,7 +49,7 @@ func TestStreamingMetricsPopulated(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"model-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -119,7 +118,7 @@ func TestLiveBeginEndEmitted(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(10)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	live := buf.SubscribeLive()
@@ -211,7 +210,7 @@ func TestInBandRetryableStreamErrorExhaustedThenVerbatim(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(10)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"model-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -303,7 +302,7 @@ func TestMidStreamClientDisconnectRecords499(t *testing.T) {
 	defer close(release)
 
 	buf := metrics.NewBuffer(10)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -355,7 +354,7 @@ func TestMidStreamClientDisconnectNonStreamRecords499(t *testing.T) {
 	defer close(release)
 
 	buf := metrics.NewBuffer(10)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -428,7 +427,7 @@ func TestClientDisconnectMidErrorBodyKeepsDecidedStatus(t *testing.T) {
 	defer upstream.Close()
 	defer close(release)
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0 // the 500 is final - no absorbed retry muddies the assertion
 	buf := metrics.NewBuffer(10)
 	srv := httptest.NewServer(New(cfg, buf))
@@ -495,7 +494,7 @@ func TestMidStreamClientAbortAfterInBandErrorCountsAsError(t *testing.T) {
 	defer close(release)
 
 	buf := metrics.NewBuffer(10)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -575,7 +574,7 @@ func TestWriteDetectedClientAbortAfterInBandErrorCountsAsError(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(10)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -640,7 +639,7 @@ func TestWriteDetectedClientAbortAfterInBandErrorCountsAsError(t *testing.T) {
 // (499, ClientDisconnected, the provider's in-band error kept), never as a
 // clean 200.
 func TestStreamCleanEOFAfterRequestCancelStampsDisconnect(t *testing.T) {
-	s := New(config.Default(), metrics.NewBuffer(10))
+	s := New(proxyTestConfig(), metrics.NewBuffer(10))
 	rec := &metrics.Record{ID: "stream-eof-cancel", StatusCode: http.StatusOK, Provider: "provider.example"}
 	// A complete small stream: content, the provider's in-band error, then
 	// the upstream ends cleanly - the FIN - with no terminal marker.
@@ -691,7 +690,7 @@ func (w *abortedClientWriter) Write([]byte) (int, error) {
 // Regression: the failed write returned before analyzeNonStreamBytes, erasing
 // the provider's error from the record.
 func TestNonStreamClientAbortMidSpooledWriteKeepsInBandError(t *testing.T) {
-	s := New(config.Default(), metrics.NewBuffer(10))
+	s := New(proxyTestConfig(), metrics.NewBuffer(10))
 	rec := &metrics.Record{ID: "spool-abort", StatusCode: http.StatusOK, Provider: "provider.example"}
 	spooled := []byte(`{"error":{"message":"Coral Bricks rejected this request.","type":"invalid_request_error","code":"bad_request"}}`)
 	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}}
@@ -727,7 +726,7 @@ func TestErrorBodyRelayCountsBytes(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte(errBody))
 		}))
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.MaxRetries = 0 // the 500 is final - no absorbed retry muddies the byte count
 		buf := metrics.NewBuffer(10)
 		srv := httptest.NewServer(New(cfg, buf))
@@ -786,7 +785,7 @@ func TestInBandStreamErrorAnthropicShape(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(10)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"model-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -845,7 +844,7 @@ func TestBeginPublicationAlwaysRetiresThePendingRecord(t *testing.T) {
 	}))
 	defer upstream.Close()
 	rec := &panicBeginRecorder{}
-	srv := New(config.Default(), rec)
+	srv := New(proxyTestConfig(), rec)
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
 		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("X-Proxy-Key", "sk-test")

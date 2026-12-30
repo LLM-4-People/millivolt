@@ -55,7 +55,7 @@ func spoolChatRequest(t *testing.T, srvURL, upstreamURL string) (*http.Response,
 // whose declared body exactly fills the spool still fits a one-MiB response
 // budget and relays verbatim, with the reservation released afterwards.
 func TestQualitySpoolBudgetAdmitsLargestSpool(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxInflightResponseBytes = config.MaxInflightResponseBytesMin
 	cfg.QualityRetries = 0
 	body := paddedSpoolBody(t, qualitySpoolMax)
@@ -130,7 +130,7 @@ func (w *gatedResponseWriter) Write(p []byte) (int, error) {
 // still live when the second request arrives; the second must be refused with
 // the shared 503 until the first prefix is written and freed.
 func TestQualitySpoolOverflowHoldsReservation(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxInflightResponseBytes = 2 << 20
 	cfg.QualityRetries = 0
 	// One chunk past the full spool read cap: the declared length forces the
@@ -210,7 +210,7 @@ func TestQualitySpoolOverflowHoldsReservation(t *testing.T) {
 // body is stalled; the second request must be refused with the shared
 // retryable 503 before reading, and the first must still complete verbatim.
 func TestQualitySpoolReservesResponseBudget(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxInflightResponseBytes = config.MaxInflightResponseBytesMin
 	cfg.QualityRetries = 0
 	body := paddedSpoolBody(t, qualitySpoolMax)

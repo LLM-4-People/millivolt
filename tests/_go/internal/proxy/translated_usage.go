@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -73,7 +72,7 @@ func TestTranslatedStreamRequestsUsageEndToEnd(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			s := New(cfg, metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: upstream.URL}})
 			w := proxyRequest(t, s, tc.path, "openai", tc.body)

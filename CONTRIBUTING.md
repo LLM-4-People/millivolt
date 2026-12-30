@@ -463,6 +463,7 @@ script, with cleanup even if verification fails:
   set -e
   trap 'scripts/dev.sh stop' EXIT
   export MILLIVOLT_OPERATOR_TOKEN='dev-instance-credential'
+  export DEV_ALLOW_PRIVATE_BASE_URLS=1
   scripts/dev.sh
   scripts/check.sh browser --target http://127.0.0.1:8081
 )
@@ -471,7 +472,9 @@ script, with cleanup even if verification fails:
 The dev instance shares your shell environment, so a local
 `MILLIVOLT_OPERATOR_TOKEN` arms its operator gate; browser and stress harnesses
 need the same value for gated fixture cleanup. An instance started without it
-serves reads only and denies every mutation.
+serves reads only and denies every mutation. `DEV_ALLOW_PRIVATE_BASE_URLS=1`
+lets the disposable dev instance reach its loopback fixture upstreams; leave it
+off to exercise the shipped private-destination refusal.
 
 `scripts/dev.sh status` reports the private instance. The script builds first,
 then replaces only its tracked dev process; a failed build leaves it running.
@@ -511,7 +514,8 @@ where those surface. Keep the dev instance and the window open while you look;
 stop the instance with `scripts/dev.sh stop` when done.
 
 Fixture traffic for these sessions has its own lifecycle owner, never a paid
-provider and never the main instance on `:8080`:
+provider and never the main instance on `:8080`. Start the dev instance with
+`DEV_ALLOW_PRIVATE_BASE_URLS=1` so its loopback fixture upstream is permitted:
 
 ```sh
 scripts/dev-traffic.sh         # bursts of neutral loopback traffic at the dev instance

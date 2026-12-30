@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -75,7 +74,7 @@ func TestPacingWindowPublishesQueuedSiblings(t *testing.T) {
 	defer upstream.Close()
 
 	spy := &queueEdgeSpy{}
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxConcurrent = 1 // force the sibling into the admission queue first
 	p := New(cfg, spy)
 	srv := httptest.NewServer(p)

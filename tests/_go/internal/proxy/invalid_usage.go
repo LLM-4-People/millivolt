@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -55,7 +54,7 @@ func TestAnthropicUsageOverflowMarksInvalid(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, anthropicOverflowStream)
 			buf := metrics.NewBuffer(8)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			w := proxyRequest(t, s, tc.path, tc.format, tc.body)
@@ -99,7 +98,7 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 `
 	up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, stream)
 	buf := metrics.NewBuffer(8)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 0
 	cfg.ThinkingRetries = 0
 	s := New(cfg, buf)

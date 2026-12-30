@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -35,7 +34,7 @@ func TestCommittedKeepaliveNonCompletionRecords200(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxConcurrent = 1
 	cfg.MaxQueueWait = 5 * time.Second
 	cfg.SSEKeepaliveInterval = time.Millisecond
@@ -147,7 +146,7 @@ func streamRetryCommittedRun(t *testing.T, second func(w http.ResponseWriter)) (
 	}))
 	t.Cleanup(upstream.Close)
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	buf := metrics.NewBuffer(8)
 	srv := httptest.NewServer(New(cfg, buf))
@@ -256,7 +255,7 @@ func committedStatusRun(t *testing.T, status int, payload string) (string, map[s
 	}))
 	t.Cleanup(upstream.Close)
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxConcurrent = 1
 	cfg.MaxQueueWait = 5 * time.Second
 	cfg.SSEKeepaliveInterval = time.Millisecond
@@ -355,7 +354,7 @@ func TestUncommittedRateLimitKeepsFlowClassification(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":{"type":"rate_limit_error","message":"slow down"}}`)
 	}))
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	buf := metrics.NewBuffer(4)
 	srv := httptest.NewServer(New(cfg, buf))

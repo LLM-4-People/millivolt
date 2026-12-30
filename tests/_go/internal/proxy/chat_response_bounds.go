@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -44,7 +43,7 @@ func TestTranslatedChatResponseOversizedContentFailsClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", 200, string(chatCompletionWithParts(tc.parts)))
 			buf := metrics.NewBuffer(8)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			w := proxyRequest(t, s, "/v1/messages", "openai", `{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)

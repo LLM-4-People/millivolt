@@ -44,7 +44,7 @@ func TestModelsDiscoveryResponseBudgetReleasedThroughServeModels(t *testing.T) {
 		}))
 		t.Cleanup(upstream.Close)
 
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.MaxInflightResponseBytes = config.ByteSize(1 << 20)
 		p := New(cfg, metrics.Noop{})
 		req := modelsLimitRequest("openai")
@@ -83,7 +83,7 @@ func TestModelsDiscoveryResponseBudgetReleasedThroughServeModels(t *testing.T) {
 		}))
 		t.Cleanup(upstream.Close)
 
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.MaxInflightResponseBytes = config.ByteSize(1 << 20)
 		cfg.ModelsDiscoveryMaxPages = 2
 		p := New(cfg, metrics.Noop{})

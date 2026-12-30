@@ -90,7 +90,7 @@ func TestTranslatedNonStreamResponseBudgetRelease(t *testing.T) {
 	t.Run("translation failure", func(t *testing.T) {
 		invalid := `{"id":"msg-bad","model":"claude-test","content":[],"stop_reason":""}`
 		upstream := translatedJSONUpstream(t, invalid)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.MaxInflightResponseBytes = config.ByteSize(len(invalid))
 		p := New(cfg, metrics.Noop{})
 		w := httptest.NewRecorder()
@@ -108,7 +108,7 @@ func TestTranslatedNonStreamResponseBudgetRelease(t *testing.T) {
 
 	t.Run("write failure", func(t *testing.T) {
 		upstream := translatedJSONUpstream(t, valid)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.MaxInflightResponseBytes = config.ByteSize(len(valid))
 		buf := metrics.NewBuffer(4)
 		p := New(cfg, buf)

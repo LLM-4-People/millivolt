@@ -42,7 +42,7 @@ func TestTranslatedRequestDoesNotHTMLEscapeContent(t *testing.T) {
 	body := []byte(`{"model":"m","messages":[{"role":"user","content":` + string(quoted) + `}]}`)
 
 	var seen []byte
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		seen, _ = io.ReadAll(r.Body)
 		return &http.Response{
@@ -86,7 +86,7 @@ func TestTranslatedResponseDoesNotHTMLEscapeContent(t *testing.T) {
 	upstreamBody := []byte(`{"id":"msg_1","model":"m","role":"assistant","content":[{"type":"text","text":` + string(quoted) +
 		`}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -129,7 +129,7 @@ func wireHTMLLiteralForProxy(n int) string {
 // grows past max_request_bytes is rejected before any upstream send, even
 // though the client's own body fit under the cap.
 func TestTranslatedRequestOutputCapFailsClosed(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	// The documented minimum is the boundary this test pins: validation accepts
 	// it, so the fixture must not rely on a below-minimum direct assignment.
 	cfg.MaxRequestBytes = config.MaxRequestBytesMin
@@ -187,16 +187,16 @@ func TestTranslatedResponseOutputCapFailsClosed(t *testing.T) {
 	if diff <= 0 {
 		t.Fatalf("fixture translation shrinks (%d-byte diff); cannot exercise the output cap", diff)
 	}
-	contentLen := int(config.Default().TranslatedResponseMaxBytes) - 1 - len(prefix) - len(suffix)
+	contentLen := int(proxyTestConfig().TranslatedResponseMaxBytes) - 1 - len(prefix) - len(suffix)
 	if contentLen <= 0 {
 		t.Fatal("fixture prefix/suffix exceed the translation cap")
 	}
 	upstreamBody := []byte(prefix + strings.Repeat("x", contentLen) + suffix)
-	if len(upstreamBody) != int(config.Default().TranslatedResponseMaxBytes)-1 {
-		t.Fatalf("fixture input = %d bytes, want %d", len(upstreamBody), int(config.Default().TranslatedResponseMaxBytes)-1)
+	if len(upstreamBody) != int(proxyTestConfig().TranslatedResponseMaxBytes)-1 {
+		t.Fatalf("fixture input = %d bytes, want %d", len(upstreamBody), int(proxyTestConfig().TranslatedResponseMaxBytes)-1)
 	}
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode:    http.StatusOK,
@@ -300,7 +300,7 @@ func TestTranslatedNonStreamReadHonorsLongerDeadline(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				cfg := config.Default()
+				cfg := proxyTestConfig()
 				bodyDelay := cfg.WholeDocumentReadTimeout + 30*time.Second
 				body := &delayedReadBody{
 					delay:   bodyDelay,
@@ -389,7 +389,7 @@ func (b *trickleThenStallBody) Close() error {
 // the process-wide reservation.
 func TestTranslatedNonStreamReadCapsLongHeaderDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		body := &trickleThenStallBody{delay: 6 * time.Minute, unblock: make(chan struct{})}
 		p := New(cfg, metrics.Noop{})
 		p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -432,7 +432,7 @@ func TestTranslatedNonStreamReadCapsLongHeaderDeadline(t *testing.T) {
 // answers 502 after whole_document_read_timeout and releases the process-wide
 // reservation. A shorter caller deadline wins.
 func TestTranslatedNonStreamReadDeadlineReleasesBudget(t *testing.T) {
-	defaults := config.Default()
+	defaults := proxyTestConfig()
 	for _, tc := range []struct {
 		name   string
 		caller time.Duration
@@ -443,7 +443,7 @@ func TestTranslatedNonStreamReadDeadlineReleasesBudget(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				cfg := config.Default()
+				cfg := proxyTestConfig()
 				body := &stalledReadBody{unblock: make(chan struct{})}
 				p := New(cfg, metrics.Noop{})
 				p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

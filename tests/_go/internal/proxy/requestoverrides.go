@@ -184,7 +184,7 @@ func TestRequestOverridesTranslatedAnthropicCarriesThrough(t *testing.T) {
 	upstream, capt := scriptedUpstream(t, overrideReply{200,
 		`{"id":"msg_1","model":"claude","role":"assistant","content":[{"type":"text","text":"bonjour"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":1}}`})
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.RequestOverrides = []config.RequestOverride{{
 		Provider: upstreamLabel(upstream.URL),
 		Body:     &config.OverrideBody{MaxCompletionTokens: &tokens},
@@ -326,7 +326,7 @@ func TestRequestOverridesInvalidJSONFailsClosed(t *testing.T) {
 	tokens := 1234
 	upstream, capt := scriptedUpstream(t, overrideReply{200, `{"ok":true}`})
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.RequestOverrides = []config.RequestOverride{{
 		Client: "ov-client",
 		Body:   &config.OverrideBody{MaxTokens: &tokens},
@@ -384,7 +384,7 @@ func TestRequestOverridesOversizeRewriteFailsClosed(t *testing.T) {
 	tokens := 1234
 	upstream, capt := scriptedUpstream(t, overrideReply{200, `{"ok":true}`})
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRequestBytes = config.MaxRequestBytesMin
 	cfg.RequestOverrides = []config.RequestOverride{{
 		Client: "ov-client",
@@ -459,7 +459,7 @@ func TestRequestOverridesScopeNoMatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream, capt := scriptedUpstream(t, overrideReply{200, overrideGoodCompletion})
 			defer upstream.Close()
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			if tc.rule != nil {
 				cfg.RequestOverrides = []config.RequestOverride{*tc.rule}
 				if err := cfg.Validate(); err != nil {
@@ -529,7 +529,7 @@ func TestRequestOverridesOverlappingRulesLastActionWins(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream, capt := scriptedUpstream(t, overrideReply{200, overrideGoodCompletion})
 			defer upstream.Close()
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.RequestOverrides = tc.rules
 			if tc.validate {
 				if err := cfg.Validate(); err != nil {
@@ -605,7 +605,7 @@ func TestRequestOverridesComposedCapSpellings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream, capt := scriptedUpstream(t, overrideReply{200, overrideGoodCompletion})
 			defer upstream.Close()
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.RequestOverrides = tc.rules
 			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
@@ -653,7 +653,7 @@ func TestRequestOverridesComposedCapSpellings(t *testing.T) {
 func TestRequestOverridesHeaderPrecedenceLast(t *testing.T) {
 	upstream, capt := scriptedUpstream(t, overrideReply{200, overrideGoodCompletion})
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	label := upstreamLabel(upstream.URL)
 	cfg.Providers = map[string]config.ProviderOverride{label: {Headers: map[string]string{
 		"X-Lab-Mode": "provider",
@@ -718,7 +718,7 @@ func TestRequestOverridesAuthHeaderRuntimeSkip(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream, capt := scriptedUpstream(t, overrideReply{200, overrideGoodCompletion})
 			defer upstream.Close()
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.RequestOverrides = []config.RequestOverride{tc.rule}
 			// Deliberately not validated: the belt exists for the case where a
 			// credential-class rule reached the send stage anyway.
@@ -843,7 +843,7 @@ func TestRequestOverridesCursorAuthHeaderRuntimeSkip(t *testing.T) {
 func TestRequestOverridesSkipModelsFetch(t *testing.T) {
 	upstream, capt := scriptedUpstream(t, overrideReply{200, `{"data":[{"id":"m-1","object":"model"}]}`})
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.RequestOverrides = []config.RequestOverride{{
 		Client:  "ov-client",
 		Headers: map[string]string{"X-Lab-Mode": "ov"},

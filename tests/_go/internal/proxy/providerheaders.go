@@ -83,7 +83,7 @@ func postChat(t *testing.T, srvURL, upstreamURL string, extra func(*http.Request
 func TestProviderHeadersAppliedToUpstream(t *testing.T) {
 	upstream, cap := captureUpstream(t, `{"id":"1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"hello"}}]}`)
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		upstreamLabel(upstream.URL): {Headers: map[string]string{
 			"User-Agent":   "my-shell/1.2.3 ({{platform}})",
@@ -124,7 +124,7 @@ func TestProviderHeadersAppliedToUpstream(t *testing.T) {
 func TestProviderHeadersClientInjectionWins(t *testing.T) {
 	upstream, cap := captureUpstream(t, `{"id":"1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"hello"}}]}`)
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		upstreamLabel(upstream.URL): {Headers: map[string]string{
 			"User-Agent":   "my-shell/1.2.3",
@@ -149,7 +149,7 @@ func TestProviderHeadersClientInjectionWins(t *testing.T) {
 func TestProviderHeadersOnModelsUpstream(t *testing.T) {
 	upstream, cap := captureUpstream(t, `{"data":[{"id":"m-1","object":"model"}]}`)
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		upstreamLabel(upstream.URL): {Headers: map[string]string{
 			"User-Agent": "my-shell/1.2.3 ({{platform}})",
@@ -213,7 +213,7 @@ func TestCursorHeadersFromProviderConfig(t *testing.T) {
 	upstream.Start()
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		strings.TrimPrefix(upstream.URL, "http://"): {Headers: map[string]string{
 			"X-Cursor-Client-Version": "cli-test-1",
@@ -252,7 +252,7 @@ func TestProviderHeadersHostReachesTheWire(t *testing.T) {
 		w.Write([]byte(`{"data":[{"id":"m-1","object":"model"}]}`))
 	}))
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		upstreamLabel(upstream.URL): {Headers: map[string]string{
 			"Host":       "upstream.example:8443",
@@ -298,6 +298,7 @@ func TestOpencodeZenProfileAppliesToZenLabel(t *testing.T) {
 		t.Fatalf("zen base URL derives provider label %q, want opencode.ai", label)
 	}
 	cfg := config.Example()
+	cfg.AllowPrivateBaseURLs = true
 	cfg.ProviderAliases = map[string]string{upstreamLabel(upstream.URL): "opencode.ai"}
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
 	defer srv.Close()

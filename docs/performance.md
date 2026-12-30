@@ -339,6 +339,7 @@ port 8080. The stress harness verifies that the target is the private
   set -e
   trap 'scripts/dev.sh stop' EXIT
   export MILLIVOLT_OPERATOR_TOKEN='dev-instance-credential'
+  export DEV_ALLOW_PRIVATE_BASE_URLS=1
   DEV_COPY_DB=0 scripts/dev.sh
   go run ./cmd/stress -target http://127.0.0.1:8081 \
     -concurrency 1,8,32,128 -duration 5s -stream-duration 0

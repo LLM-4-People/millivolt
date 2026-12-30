@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -29,7 +28,7 @@ func pinnedNames(n *nameSet) []string {
 // stale derivation apply. The last applier must not resurrect an older roster:
 // a scope that exists now stays pinned.
 func TestNamePinsStaleDerivationCannotLandLast(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	derived := make(chan struct{})
 	release := make(chan struct{})
 	// Only the first derivation blocks. sync.Once would hold the second
@@ -83,7 +82,7 @@ func TestNamePinsStaleDerivationCannotLandLast(t *testing.T) {
 // An observed name is evictable from the bounded vocabulary, and losing it
 // drops the provider from the pickers while the limit still scopes it.
 func TestHeaderLimitPinsItsProvider(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	const provider = "hdr-provider"
 	if err := p.updateThrottleFromHeaders(provider, func(cur scheduler.Throttle) scheduler.Throttle {
 		cur.Limit.Concurrency = 2
@@ -132,7 +131,7 @@ func TestRestoredThrottlePinsItsProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.restoreThrottlePolicies(&staticThrottlePersist{raw: raw})
 	if !slices.Contains(pinnedNames(&p.pause.providers), "restored-provider") {
 		t.Fatalf("a restored policy did not pin its provider: %v", pinnedNames(&p.pause.providers))
@@ -145,7 +144,7 @@ func TestRestoredThrottlePinsItsProvider(t *testing.T) {
 // stale writer: every round's own sync is raced by a goroutine re-deriving
 // pins from an older roster.
 func TestNamePinsSurviveConcurrentRosterChurn(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	stop := make(chan struct{})
 	var stale sync.WaitGroup
 	stale.Go(func() {

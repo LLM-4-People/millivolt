@@ -50,7 +50,7 @@ func TestActiveContinuationCancelsAfterHeaders(t *testing.T) {
 	}), &http2.Server{}))
 	defer up.Close()
 	defer close(release)
-	p := New(config.Default(), nil)
+	p := New(proxyTestConfig(), nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	r := httptest.NewRequest("POST", "http://proxy/v1/chat/completions", strings.NewReader(`{"model":"model-neutral","stream":true,"messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx)
@@ -73,7 +73,7 @@ func TestActiveContinuationCancelsAfterHeaders(t *testing.T) {
 }
 
 func TestDebugTimerCannotRemoveExtendedSession(t *testing.T) {
-	p := New(config.Default(), nil)
+	p := New(proxyTestConfig(), nil)
 	defer p.applyDebug(nil)
 	old := time.Now().Add(time.Minute)
 	p.applyDebug([]persistedDebug{{ID: "session-neutral", Clients: []string{"client-neutral"}, Until: old.Add(time.Hour)}})
@@ -86,7 +86,7 @@ func TestDebugTimerCannotRemoveExtendedSession(t *testing.T) {
 }
 
 func TestContinuationScopeOwnsParkedIdentity(t *testing.T) {
-	p := New(config.Default(), nil)
+	p := New(proxyTestConfig(), nil)
 	base := target{baseURL: "https://old.example", provider: "old.example", authHeader: "Authorization", authPrefix: "Bearer "}
 	identity := p.cursorScopeFor(&base, "key-a", "raw-model-a", "client-a")
 	changed := func(f func(*target)) cursorScope {
@@ -171,7 +171,7 @@ func TestResponseSecretsExcludedFromRetainedMetricsOnly(t *testing.T) {
 	}))
 	defer up.Close()
 	buf := metrics.NewBuffer(5)
-	p := New(config.Default(), buf)
+	p := New(proxyTestConfig(), buf)
 	r := httptest.NewRequest("POST", "http://proxy/v1/chat/completions", strings.NewReader(`{"messages":[]}`))
 	r.Header.Set(hdrBaseURL, up.URL)
 	w := httptest.NewRecorder()
@@ -210,7 +210,7 @@ func TestCustomAuthIsRedactedFromDebugCapture(t *testing.T) {
 }
 
 func TestHeaderAuthorityRejectsDuplicateNames(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{"old.example": {Headers: map[string]string{"X-Identity": "one", "x-identity": "two"}}}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("case-duplicate configured headers accepted")
@@ -219,7 +219,7 @@ func TestHeaderAuthorityRejectsDuplicateNames(t *testing.T) {
 		r := httptest.NewRequest("POST", "http://proxy/", nil)
 		r.Header.Set(hdrBaseURL, "https://old.example")
 		r.Header.Set(hdrHeaders, in)
-		if _, err := resolveTarget(r, config.Default()); err == nil {
+		if _, err := resolveTarget(r, proxyTestConfig()); err == nil {
 			t.Errorf("invalid injected headers accepted: %s", in)
 		}
 	}
@@ -229,7 +229,7 @@ type lifecycleReadError struct{}
 
 func (lifecycleReadError) Read([]byte) (int, error) { return 0, context.Canceled }
 func TestTranslatedReadCancellationKeepsClientStatus(t *testing.T) {
-	p := New(config.Default(), nil)
+	p := New(proxyTestConfig(), nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	rec := &metrics.Record{StatusCode: 200}
@@ -256,7 +256,7 @@ func TestRedirectResponsesStayUnchanged(t *testing.T) {
 					}))
 					defer up.Close()
 					buf := metrics.NewBuffer(5)
-					p := New(config.Default(), buf)
+					p := New(proxyTestConfig(), buf)
 					r := httptest.NewRequest("POST", "http://proxy/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":"neutral","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)))
 					r.Header.Set(hdrBaseURL, up.URL)
 					w := httptest.NewRecorder()

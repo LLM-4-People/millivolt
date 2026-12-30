@@ -130,7 +130,12 @@ type target struct {
 	// at routing. The plugin credential binding reads it so a request-scoped
 	// provider credential attaches only to its own provider's destination.
 	host string
-	path string
+	// allowPrivate carries the routing decision that this target may reach a
+	// non-public destination (explicit allowlist entry or the operator's
+	// allow_private_base_urls opt-in). The upstream dialers read it from the
+	// request context after DNS resolution.
+	allowPrivate bool
+	path         string
 	// pathSet records that the client supplied X-Proxy-Path. The translator
 	// also fills path with the outbound inference endpoint, which is not a
 	// discovery endpoint, so discovery must honor path only when it is set.
@@ -350,6 +355,14 @@ func upstreamDialer(cfg *config.Config) *net.Dialer {
 	return &net.Dialer{Timeout: cfg.UpstreamDialTimeout, KeepAlive: cfg.UpstreamDialKeepAlive}
 }
 
+// upstreamDialContext is the one guarded dialer every outbound upstream client
+// shares: it enforces the target's private-destination policy at connect time,
+// after DNS resolution, and refuses a non-public address before the connection
+// opens.
+func upstreamDialContext(cfg *config.Config) func(context.Context, string, string) (net.Conn, error) {
+	return guardedDialContext(upstreamDialer(cfg))
+}
+
 // newUpstreamClient builds the upstream HTTP client/transport from cfg. A
 // reload builds a fresh one so pool sizes and the header timeout hot-apply to
 // new connections without disturbing in-flight streams.
@@ -363,7 +376,7 @@ func newUpstreamClient(cfg *config.Config) *http.Client {
 		IdleConnTimeout:        cfg.IdleConnTimeout,
 		ResponseHeaderTimeout:  cfg.UpstreamTimeout, // 0 = no header-arrival cap
 		MaxResponseHeaderBytes: int64(cfg.UpstreamResponseHeaderMax),
-		DialContext:            upstreamDialer(cfg).DialContext,
+		DialContext:            upstreamDialContext(cfg),
 		TLSHandshakeTimeout:    cfg.UpstreamTLSHandshakeTimeout,
 		// Without a cache every new HTTPS connection (idle expiry, reload)
 		// pays a full handshake. Capacity follows the live per-host pool.

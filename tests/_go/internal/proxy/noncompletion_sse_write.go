@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -40,7 +39,7 @@ func TestNonCompletionSSEClientWriteFailureIsPlain499(t *testing.T) {
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:       io.NopCloser(strings.NewReader("data: {\"accepted\":true}\n\n")),
 	}
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.relayNonCompletionStatus(context.Background(), failingSSEWriter{}, resp, rec, ir.Chat)
 
 	if rec.StatusCode != metrics.StatusClientClosedRequest {
@@ -64,7 +63,7 @@ func TestNonCompletionSSEUpstreamReadErrorStillStamped(t *testing.T) {
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:       io.NopCloser(&errorReader{data: []byte("data: {}\n\n"), err: errors.New("upstream reset")}),
 	}
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.relayNonCompletionStatus(context.Background(), httptest.NewRecorder(), resp, rec, ir.Chat)
 
 	if rec.ClientDisconnected {
