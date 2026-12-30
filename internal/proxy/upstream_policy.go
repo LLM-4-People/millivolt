@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"syscall"
 )
 
 // errPrivateUpstreamDestination is the shared sentinel for a rejected
@@ -87,93 +88,34 @@ func isPublicDestination(addr netip.Addr) bool {
 	return true
 }
 
-// ipLookupFunc is the resolver seam for the dialer tests. Production uses the
-// standard resolver.
-type ipLookupFunc func(context.Context, string) ([]net.IPAddr, error)
+// privateDestinationControl is the socket-level half of the SSRF guard. It
+// runs after DNS resolution and before connect, so the address actually dialed
+// is checked even if a hostname rebinds between routing validation and dial.
+// The standard dialer keeps its Happy Eyeballs behavior for dual-stack hosts.
+func privateDestinationControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return errPrivateUpstreamDestination
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !isPublicDestination(ip) {
+		return errPrivateUpstreamDestination
+	}
+	return nil
+}
 
 // guardedDialContext returns a DialContext that refuses non-public resolved
-// destinations unless the request context explicitly permits them. A hostname
-// is resolved once, every address must be public, and the connection is pinned
-// to a vetted literal address so DNS cannot rebind between validation and dial.
-func guardedDialContext(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
-	return guardedDialContextWithLookup(dialer, net.DefaultResolver.LookupIPAddr)
-}
-
-func guardedDialContextWithLookup(dialer *net.Dialer, lookup ipLookupFunc) func(context.Context, string, string) (net.Conn, error) {
+// destinations unless the request context explicitly permits them. The
+// guarded clone owns the Control check; the base dialer remains the explicit
+// allow-private path.
+func guardedDialContext(base *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
+	guarded := *base
+	guarded.Control = privateDestinationControl
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
 		if upstreamPrivateAllowed(ctx) {
-			return dialer.DialContext(ctx, network, addr)
+			return base.DialContext(ctx, network, addr)
 		}
-		if ip, err := netip.ParseAddr(host); err == nil {
-			if !isPublicDestination(ip) {
-				return nil, fmt.Errorf("%w: %s", errPrivateUpstreamDestination, host)
-			}
-			return dialer.DialContext(ctx, network, addr)
-		}
-		addrs, err := lookup(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		if len(addrs) == 0 {
-			return nil, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
-		}
-		vetted := make([]netip.Addr, 0, len(addrs))
-		for _, resolved := range addrs {
-			ip, ok := netip.AddrFromSlice(resolved.IP)
-			if !ok {
-				return nil, fmt.Errorf("%w: %s", errPrivateUpstreamDestination, host)
-			}
-			ip = ip.Unmap()
-			if !isPublicDestination(ip) {
-				return nil, fmt.Errorf("%w: %s", errPrivateUpstreamDestination, host)
-			}
-			vetted = append(vetted, ip)
-		}
-		var lastErr error
-		for _, ip := range vetted {
-			dialNetwork := networkForIP(network, ip)
-			if dialNetwork == "" {
-				continue
-			}
-			conn, err := dialer.DialContext(ctx, dialNetwork, net.JoinHostPort(ip.String(), port))
-			if err == nil {
-				return conn, nil
-			}
-			lastErr = err
-			if ctx.Err() != nil {
-				return nil, err
-			}
-		}
-		if lastErr == nil {
-			lastErr = fmt.Errorf("no compatible address for %s", host)
-		}
-		return nil, lastErr
-	}
-}
-
-func networkForIP(network string, ip netip.Addr) string {
-	switch network {
-	case "tcp":
-		if ip.Is4() {
-			return "tcp4"
-		}
-		return "tcp6"
-	case "tcp4":
-		if ip.Is4() {
-			return "tcp4"
-		}
-		return ""
-	case "tcp6":
-		if ip.Is6() {
-			return "tcp6"
-		}
-		return ""
-	default:
-		return network
+		return guarded.DialContext(ctx, network, addr)
 	}
 }
 

@@ -147,16 +147,25 @@ func TestIsPublicDestination(t *testing.T) {
 }
 
 func TestGuardedDialerRejectsPrivateResolution(t *testing.T) {
-	lookup := func(context.Context, string) ([]net.IPAddr, error) {
-		return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	dial := guardedDialContextWithLookup(&net.Dialer{Timeout: time.Second}, lookup)
-	_, err := dial(context.Background(), "tcp", "rebind.example:80")
+	defer ln.Close()
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := guardedDialContext(&net.Dialer{Timeout: time.Second})
+	_, err = dial(context.Background(), "tcp", net.JoinHostPort("localhost", port))
 	if !errors.Is(err, errPrivateUpstreamDestination) {
 		t.Fatalf("private DNS resolution error = %v, want private-destination rejection", err)
 	}
 	if isRetryableTransportErr(fmt.Errorf("wrapped: %w", err)) {
 		t.Fatal("private-destination error is retryable, want permanent")
+	}
+	if got := transportErrText(fmt.Errorf("wrapped: %w", err)); got != errPrivateUpstreamDestination.Error() {
+		t.Fatalf("transportErrText(private) = %q, want static private-destination text", got)
 	}
 }
 
@@ -168,12 +177,12 @@ func TestPrivateDestinationErrorDoesNotEchoQuery(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	(&Server{}).writeTransportFailure(w, &metrics.Record{}, ir.Chat, raw)
-	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "secret-query") || !strings.Contains(w.Body.String(), "private or local address") {
+	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "secret-query") || strings.Contains(w.Body.String(), "rebind.example") || !strings.Contains(w.Body.String(), "private or local address") {
 		t.Fatalf("transport private error status=%d body=%s", w.Code, w.Body.String())
 	}
 	w = httptest.NewRecorder()
 	writeModelsError(w, raw)
-	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "secret-query") || !strings.Contains(w.Body.String(), "private or local address") {
+	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "secret-query") || strings.Contains(w.Body.String(), "rebind.example") || !strings.Contains(w.Body.String(), "private or local address") {
 		t.Fatalf("models private error status=%d body=%s", w.Code, w.Body.String())
 	}
 }
@@ -196,10 +205,7 @@ func TestGuardedDialerHonorsExplicitPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lookup := func(context.Context, string) ([]net.IPAddr, error) {
-		return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
-	}
-	dial := guardedDialContextWithLookup(&net.Dialer{Timeout: time.Second}, lookup)
+	dial := guardedDialContext(&net.Dialer{Timeout: time.Second})
 	ctx := withUpstreamPrivatePolicy(context.Background(), true)
 	conn, err := dial(ctx, "tcp", net.JoinHostPort("localhost", port))
 	if err != nil {

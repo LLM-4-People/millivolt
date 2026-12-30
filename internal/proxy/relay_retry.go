@@ -417,6 +417,9 @@ func isRetryableTransportErr(err error) bool {
 // any client query string, which may carry sensitive values. Only the
 // underlying network error text is surfaced.
 func transportErrText(err error) string {
+	if errors.Is(err, errPrivateUpstreamDestination) {
+		return errPrivateUpstreamDestination.Error()
+	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		return ue.Err.Error()
