@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LLM-4-People/millivolt/internal/config"
+	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -155,6 +157,24 @@ func TestGuardedDialerRejectsPrivateResolution(t *testing.T) {
 	}
 	if isRetryableTransportErr(fmt.Errorf("wrapped: %w", err)) {
 		t.Fatal("private-destination error is retryable, want permanent")
+	}
+}
+
+func TestPrivateDestinationErrorDoesNotEchoQuery(t *testing.T) {
+	raw := &url.Error{
+		Op:  "Get",
+		URL: "http://rebind.example:80/v1/models?token=secret-query",
+		Err: fmt.Errorf("%w: rebind.example", errPrivateUpstreamDestination),
+	}
+	w := httptest.NewRecorder()
+	(&Server{}).writeTransportFailure(w, &metrics.Record{}, ir.Chat, raw)
+	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "secret-query") || !strings.Contains(w.Body.String(), "private or local address") {
+		t.Fatalf("transport private error status=%d body=%s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	writeModelsError(w, raw)
+	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "secret-query") || !strings.Contains(w.Body.String(), "private or local address") {
+		t.Fatalf("models private error status=%d body=%s", w.Code, w.Body.String())
 	}
 }
 

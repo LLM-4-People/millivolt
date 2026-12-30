@@ -198,7 +198,7 @@ func writeModelsError(w http.ResponseWriter, err error) {
 		return
 	}
 	if errors.Is(err, errPrivateUpstreamDestination) {
-		writeProtocolHTTPError(w, ir.Chat, http.StatusBadRequest, typeInvalidRequestError, err.Error())
+		writeProtocolHTTPError(w, ir.Chat, http.StatusBadRequest, typeInvalidRequestError, transportErrText(err))
 		return
 	}
 	writeProtocolHTTPError(w, ir.Chat, http.StatusBadGateway, typeAPIError, err.Error())
