@@ -91,10 +91,10 @@ func TestReloadPublishesNewConfigObject(t *testing.T) {
 	defer unblock()
 
 	done := make(chan *httptest.ResponseRecorder, 1)
-	// The base URL points at a loopback address that is never dialed: the
-	// request parks at its own body read long before any upstream send.
+	// The base URL is public-looking and never dialed: the request parks at
+	// its own body read long before any upstream send.
 	req, _ := http.NewRequest(http.MethodPost, "http://proxy.invalid/v1/chat/completions", parkedBody{release: release})
-	req.Header.Set("X-Proxy-Base-URL", "http://127.0.0.1:1")
+	req.Header.Set("X-Proxy-Base-URL", "http://8.8.8.8:1")
 	req.Header.Set("Authorization", "Bearer sk-test")
 	go func() {
 		w := httptest.NewRecorder()

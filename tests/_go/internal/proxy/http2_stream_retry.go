@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 
 	"golang.org/x/net/http2"
@@ -80,7 +79,7 @@ func TestStreamHTTP2ResetRetryRecovers(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(16)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 1
 	cfg.BaseBackoff = time.Millisecond
 	cfg.MaxBackoff = 2 * time.Millisecond
@@ -111,7 +110,7 @@ func TestStreamHTTP2ResetExhaustedIsUnreachable(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(16)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	s := New(cfg, buf)
 	s.client.Store(upstream.Client())
@@ -161,7 +160,7 @@ func TestStreamHTTP2ProtocolErrorRetryRecovers(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(16)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 1
 	cfg.BaseBackoff = time.Millisecond
 	cfg.MaxBackoff = 2 * time.Millisecond

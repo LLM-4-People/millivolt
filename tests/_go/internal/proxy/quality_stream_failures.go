@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
@@ -29,7 +28,7 @@ import (
 // 502 upstream_unreachable.
 func TestStreamRetryClientCancelWhileResendParksIsDisconnect(t *testing.T) {
 	buf := metrics.NewBuffer(100)
-	p := New(config.Default(), buf)
+	p := New(proxyTestConfig(), buf)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(200)
@@ -133,7 +132,7 @@ func TestNonStreamRetryTransportFailureIs502APIError(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0 // the transport failure must surface immediately, not after the retry ladder
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -190,7 +189,7 @@ func TestNonStreamSpoolReadErrorStamps502(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions",
@@ -257,7 +256,7 @@ func TestTranslatedTruncated429KeepsTheRateLimitSeries(t *testing.T) {
 
 	buf := metrics.NewBuffer(100)
 	// No HTTP retry budget: the truncated 429 is surfaced on its first send.
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -313,7 +312,7 @@ func TestStreamRetryTransportFailureSurfacesInBand(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0 // the transport failure must surface immediately, not after the retry ladder
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -367,7 +366,7 @@ func TestStreamHealthyTerminalReleasedVerbatim(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -392,7 +391,7 @@ func TestStreamProviderErrorNotDoubleSignaled(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -438,7 +437,7 @@ func TestInBandUpstreamRateLimitedIsRetried(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequest(t, srv, upstream)
@@ -477,7 +476,7 @@ func TestResponsesAPIStreamHealthy(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -507,7 +506,7 @@ func TestStreamTerminalHoldOverflowCommit(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -531,7 +530,7 @@ func TestStreamReadErrorMidHoldReleasesVerbatim(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)

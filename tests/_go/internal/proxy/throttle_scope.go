@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -58,7 +57,7 @@ func scopeStrings(scope map[string]any, key string) []string {
 }
 
 func TestHandleThrottleScopedRoundTrip(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := postThrottle(t, p, `{"models":["expensive-model"],"concurrency":2}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("create = %d %s", rr.Code, rr.Body.Bytes())
@@ -98,7 +97,7 @@ func TestHandleThrottleScopedRoundTrip(t *testing.T) {
 }
 
 func TestHandleThrottleLegacyProviderShape(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	if rr := postThrottle(t, p, `{"provider":"neutral.example","concurrency":1}`); rr.Code != http.StatusOK {
 		t.Fatalf("create = %d %s", rr.Code, rr.Body.Bytes())
 	}
@@ -115,7 +114,7 @@ func TestHandleThrottleLegacyProviderShape(t *testing.T) {
 }
 
 func TestHandleThrottleScopeEditReplacesIdentity(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := postThrottle(t, p, `{"providers":["a.example"],"concurrency":1}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("create = %d %s", rr.Code, rr.Body.Bytes())
@@ -142,7 +141,7 @@ func TestHandleThrottleScopeEditReplacesIdentity(t *testing.T) {
 }
 
 func TestHandleThrottleConflictDoesNotReplaceNeighbour(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	if rr := postThrottle(t, p, `{"providers":["a.example"],"concurrency":1}`); rr.Code != http.StatusOK {
 		t.Fatalf("seed a = %d", rr.Code)
 	}
@@ -176,7 +175,7 @@ func TestHandleThrottleConflictDoesNotReplaceNeighbour(t *testing.T) {
 }
 
 func TestHandleThrottleRejectsAntiBurstOnScopedPolicy(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	for _, body := range []string{
 		`{"models":["m"],"concurrency":2,"anti_burst":true,"ramp_duration":"10s"}`,
 		`{"providers":["a.example"],"days":[1],"concurrency":2,"anti_burst":true,"ramp_duration":"10s"}`,
@@ -192,7 +191,7 @@ func TestHandleThrottleRejectsAntiBurstOnScopedPolicy(t *testing.T) {
 }
 
 func TestHandleThrottleRejectsInvalidScopeAndSchedule(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	for _, body := range []string{
 		`{"key_hashes":["short"],"concurrency":1}`,
 		`{"providers":["a"],"days":[7],"concurrency":1}`,
@@ -210,7 +209,7 @@ func TestHandleThrottleRejectsInvalidScopeAndSchedule(t *testing.T) {
 }
 
 func TestHandleThrottleScheduleRoundTrip(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	body := `{"providers":["a.example"],"days":[1,3],"start_minute":540,"end_minute":1020,"concurrency":1}`
 	if rr := postThrottle(t, p, body); rr.Code != http.StatusOK {
 		t.Fatalf("create = %d %s", rr.Code, rr.Body.Bytes())
@@ -231,7 +230,7 @@ func TestHandleThrottleScheduleRoundTrip(t *testing.T) {
 
 func TestPersistedScopedPolicyRoundTrip(t *testing.T) {
 	store := &countingThrottlePersist{}
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
 	t.Cleanup(func() { _ = p.CloseThrottlePersist(context.Background()) })
@@ -263,7 +262,7 @@ func TestPersistedScopedPolicyRoundTrip(t *testing.T) {
 		t.Fatalf("document is not version 2: %s", raw)
 	}
 
-	restored := New(config.Default(), metrics.Noop{})
+	restored := New(proxyTestConfig(), metrics.Noop{})
 	restored.attachThrottlePersist(store)
 	policies := throttlePolicies(t, restored)
 	if len(policies) != 1 {

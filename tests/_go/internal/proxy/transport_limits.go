@@ -11,12 +11,11 @@ import (
 
 	"golang.org/x/net/http2"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
 func TestUpstreamResponseHeaderMaxAppliesOnReload(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.UpstreamResponseHeaderMax = 4 << 10
 	s := New(cfg, metrics.Noop{})
 	transport := func() *http.Transport {
@@ -43,7 +42,7 @@ func TestUpstreamResponseHeaderMaxAppliesOnReload(t *testing.T) {
 }
 
 func TestCursorTransportUsesHeaderCap(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.UpstreamResponseHeaderMax = 8 << 10
 	s := New(cfg, metrics.Noop{})
 	client := s.cursorClientFor()

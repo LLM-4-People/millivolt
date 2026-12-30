@@ -48,7 +48,7 @@ func TestRegressionRedirectAllowlist(t *testing.T) {
 		http.Redirect(w, r, denied.URL+"/private", http.StatusTemporaryRedirect)
 	}))
 	defer allowedUp.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.AllowedBaseURLs = []string{allowedUp.URL}
 	cfg.MaxRetries = 0
 	p := New(cfg, nil)
@@ -68,7 +68,7 @@ func TestRegressionInvalidHeaderBoundary(t *testing.T) {
 	r := httptest.NewRequest("POST", "http://proxy/v1/chat/completions", nil)
 	r.Header.Set(hdrBaseURL, "https://old.example")
 	r.Header.Set(hdrAuthHeader, "X:Invalid")
-	if _, err := resolveTarget(r, config.Default()); err == nil {
+	if _, err := resolveTarget(r, proxyTestConfig()); err == nil {
 		t.Fatal("invalid header X:Invalid accepted by routing boundary")
 	}
 }
@@ -80,7 +80,7 @@ func TestRegressionSplitTerminalUsage(t *testing.T) {
 			`data: {"usage":{"prompt_`,
 		`tokens":100,"completion_tokens":50,"total_tokens":150,"cost":0.02},"choices":[]}` + "\n\ndata: [DONE]\n\n",
 	}
-	p := New(config.Default(), nil)
+	p := New(proxyTestConfig(), nil)
 	rec := new(metrics.Record)
 	w := httptest.NewRecorder()
 	p.streamBody(context.Background(), w, &wire, rec, false, false, &upstreamErrorRescue{}, ir.Chat)
@@ -92,7 +92,7 @@ func TestRegressionSplitTerminalUsage(t *testing.T) {
 	// usage_keys/cost_keys must be read through its own paths (both below sit
 	// outside every built-in candidate list, so dropping the wiring reddens
 	// here instead of silently falling back to auto-detection).
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		"p": {
 			CostKeys:  []string{"billing.amount"},
@@ -131,7 +131,7 @@ func TestRegressionAnalyzerOwnsUsage(t *testing.T) {
 func TestRegressionSynthetic502RecordedStatus(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, voidBody) }))
 	defer up.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 0
 	buf := metrics.NewBuffer(5)
 	p := New(cfg, buf)
@@ -176,7 +176,7 @@ func TestDebugHeaderInjectionRedactsCredentials(t *testing.T) {
 }
 
 func TestUpstreamTransportReadsConfigTimeouts(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.UpstreamDialTimeout = 7 * time.Second
 	cfg.UpstreamDialKeepAlive = 11 * time.Second
 	cfg.UpstreamTLSHandshakeTimeout = 13 * time.Second
@@ -200,7 +200,7 @@ func TestBidiHTTPSCannotReachPlaintextServer(t *testing.T) {
 	var hit atomic.Int32
 	up := httptest.NewServer(h2c.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit.Add(1); io.WriteString(w, "ok") }), &http2.Server{}))
 	defer up.Close()
-	p := New(config.Default(), nil)
+	p := New(proxyTestConfig(), nil)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", strings.Replace(up.URL, "http://", "https://", 1), nil)

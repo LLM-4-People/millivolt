@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -43,7 +42,7 @@ func TestAnthropicStopReasonErrorRecordsFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, anthropicErrorFinishBody)
 			buf := metrics.NewBuffer(8)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			s := New(cfg, buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -102,7 +101,7 @@ data: {"type":"message_stop"}
 func TestAnthropicStreamStopReasonErrorRecordsFailure(t *testing.T) {
 	up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, anthropicErrorStopStream)
 	buf := metrics.NewBuffer(8)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 0
 	cfg.ThinkingRetries = 0
 	s := New(cfg, buf)

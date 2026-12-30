@@ -897,7 +897,7 @@ func probe(phase string) error {
 		if len(snap.Records) != 0 {
 			return errors.New("fixture volume was not empty")
 		}
-		body, _ := json.Marshal(map[string]any{"revision": cfg.Revision, "values": map[string]any{"dash_log_rows": smokeRows}})
+		body, _ := json.Marshal(map[string]any{"revision": cfg.Revision, "values": map[string]any{"dash_log_rows": smokeRows, "allow_private_base_urls": true}})
 		// The operator gate is fail closed: the image arms it from the
 		// environment, the identical mutation without the credential is
 		// denied 401, and the authorized request carries that credential.

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 
 	"golang.org/x/net/http2"
@@ -30,7 +29,7 @@ func TestPauseIgnoresProxyTimeoutUntilUnpause(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.applyHolds([]persistedPause{{All: true}})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
@@ -91,7 +90,7 @@ func TestPauseIgnoresProxyTimeoutUntilUnpause(t *testing.T) {
 func TestRetryHoldWaitNotBoundedByProxyTimeout(t *testing.T) {
 	var calls atomic.Int32
 	firstAttempt := make(chan struct{})
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 2
 	cfg.BaseBackoff = 10 * time.Millisecond
 	cfg.MaxBackoff = 20 * time.Millisecond
@@ -251,7 +250,7 @@ func TestFiredSendTimeoutIsNotRetried(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -315,7 +314,7 @@ func TestCursorFiredSendTimeoutIsNotPaced(t *testing.T) {
 	upstream.Start()
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.BaseBackoff = time.Second // any FailSend pacing would be unmistakable
 	cfg.MaxBackoff = 2 * time.Second
 	buf := metrics.NewBuffer(10)

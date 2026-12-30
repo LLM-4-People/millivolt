@@ -457,7 +457,7 @@ func TestOperatorDurationTokensAreServerAccepted(t *testing.T) {
 	}
 	// A token outside the vocabulary is denied (deny by default): the
 	// shared allowlist, not ParseDuration, decides.
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rec := httptest.NewRecorder()
 	p.HandlePause(rec, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"clients":["client-a"],"duration":"30s"}`)))

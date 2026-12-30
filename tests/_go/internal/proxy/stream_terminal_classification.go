@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -24,7 +23,7 @@ func TestResponsesZeroEventStreamUsesResponsesFailure(t *testing.T) {
 		{name: "comment-only", body: ": keepalive\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, tc.body)
 			buf := metrics.NewBuffer(8)
@@ -104,7 +103,7 @@ func TestResponsesSplitFailedEventRecordsProviderError(t *testing.T) {
 		"data: }\n\n"
 	up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, body)
 	buf := metrics.NewBuffer(8)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	w := proxyRequest(t, s, "/v1/responses", "", `{"model":"m","stream":true,"input":"hi"}`)
@@ -133,7 +132,7 @@ func TestResponsesSplitStandaloneErrorStopsRetry(t *testing.T) {
 		"data:   \"code\": \"boom\",\n" +
 		"data:   \"message\": \"upstream exploded\"\n" +
 		"data: }\n\n"
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 1
 	up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, body)
 	buf := metrics.NewBuffer(8)

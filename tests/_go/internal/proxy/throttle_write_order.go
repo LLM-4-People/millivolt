@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -77,7 +76,7 @@ func (h *heldThrottlePersist) finalDocument(t *testing.T) map[string]bool {
 // document ended with one provider. The writer now takes the exclusive side, so
 // the edit waits and the last document written includes both policies.
 func TestStaleThrottleWriteCannotEraseANewerEdit(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &heldThrottlePersist{entered: make(chan struct{}), release: make(chan struct{})}
 	p.attachThrottlePersist(store)
 	p.throttle.debounce = 0

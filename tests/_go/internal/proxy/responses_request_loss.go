@@ -15,7 +15,7 @@ import (
 
 func TestResponsesAudioLossRejectMode(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -37,7 +37,7 @@ func TestResponsesAudioLossRejectMode(t *testing.T) {
 
 func TestResponsesToolKnobLossRejectMode(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -58,7 +58,7 @@ func TestResponsesToolKnobLossRejectMode(t *testing.T) {
 
 func TestResponsesAccessProgramsLossRejectMode(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -78,7 +78,7 @@ func TestResponsesAccessProgramsLossRejectMode(t *testing.T) {
 
 func TestResponsesProgrammaticOnlyToolRejectedBeforeUpstream(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"m","input":"hi","tools":[` +
@@ -97,7 +97,7 @@ func TestResponsesProgrammaticOnlyToolRejectedBeforeUpstream(t *testing.T) {
 
 func TestResponsesMalformedStreamOptionsRejected(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	for _, raw := range []string{`5`, `"x"`, `[true]`, `{"include_obfuscation":"yes"}`} {
@@ -118,7 +118,7 @@ func TestResponsesMalformedStreamOptionsRejected(t *testing.T) {
 func TestResponsesUnknownStreamOptionWarnsThroughProxy(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, chatCompletionBody)
 	buf := metrics.NewBuffer(8)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	w := proxyRequest(t, s, "/v1/responses", "openai",
@@ -140,7 +140,7 @@ func TestResponsesUnknownStreamOptionWarnsThroughProxy(t *testing.T) {
 
 func TestResponsesUnknownStreamOptionLossRejectMode(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})

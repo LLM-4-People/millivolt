@@ -22,7 +22,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -47,7 +46,7 @@ func TestFailureReasonReachesRecord(t *testing.T) {
 			}))
 			defer upstream.Close()
 
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.MaxRetries = 0
 			buf := metrics.NewBuffer(10)
 			srv := httptest.NewServer(New(cfg, buf))
@@ -84,7 +83,7 @@ func TestEmptyBodyFailureStaysUnclassified(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	buf := metrics.NewBuffer(10)
 	srv := httptest.NewServer(New(cfg, buf))

@@ -16,7 +16,7 @@ const voidBody = `{"id":"1","object":"chat.completion","choices":[{"index":0,"me
 const realBody = `{"id":"2","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"hello there"},"finish_reason":"stop"}]}`
 
 func newConfigWithQuality(n int) *config.Config {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = n
 	return cfg
 }

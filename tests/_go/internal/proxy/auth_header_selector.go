@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -42,7 +41,7 @@ func TestAuthHeaderSelectorAcceptsDocumentedDefault(t *testing.T) {
 		t.Run(spelling, func(t *testing.T) {
 			upstream, calls, upstreamAuth := authSelectorUpstream(t)
 			defer upstream.Close()
-			srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+			srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 			defer srv.Close()
 
 			req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions",
@@ -75,7 +74,7 @@ func TestAuthHeaderSelectorAcceptsDocumentedDefault(t *testing.T) {
 		t.Run("reject "+spelling, func(t *testing.T) {
 			upstream, calls, _ := authSelectorUpstream(t)
 			defer upstream.Close()
-			srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+			srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 			defer srv.Close()
 
 			req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions",
@@ -102,7 +101,7 @@ func TestAuthHeaderSelectorAcceptsDocumentedDefault(t *testing.T) {
 	t.Run("authorization injection map stays rejected", func(t *testing.T) {
 		upstream, calls, _ := authSelectorUpstream(t)
 		defer upstream.Close()
-		srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+		srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 		defer srv.Close()
 
 		req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions",

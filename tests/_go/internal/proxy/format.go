@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -28,7 +27,7 @@ func TestFormatParseOpenAIBodyIsAWire400(t *testing.T) {
 		{"cursor", "cursor"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := New(config.Default(), metrics.Noop{})
+			s := New(proxyTestConfig(), metrics.Noop{})
 			r := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions",
 				strings.NewReader(`{"messages":[`))
 			r.Header.Set("Authorization", "Bearer sk-k")
@@ -79,7 +78,7 @@ func TestAnthropicFormatTranslation(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"claude","messages":[{"role":"user","content":"hi"}],"max_completion_tokens":50}`))

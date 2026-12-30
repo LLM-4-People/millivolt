@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -77,7 +76,7 @@ func TestCursorResumeRecordGetsStatus(t *testing.T) {
 	parkMcpArgsRun(t, run, testIn)
 
 	buf := metrics.NewBuffer(100)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	scope := s.cursorScopeFor(&target{baseURL: "http://upstream.invalid", authHeader: "Authorization", authPrefix: "Bearer "}, "cursor-key", "cursor-alpha-1", "go")
 	if !s.cursorRuns.park(scope, run) {
 		t.Fatal("park failed")
@@ -170,7 +169,7 @@ func TestCursorResumeJSONWritesChatCompletion(t *testing.T) {
 	parkMcpArgsRun(t, run, testIn)
 
 	buf := metrics.NewBuffer(100)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	scope := s.cursorScopeFor(&target{baseURL: "http://upstream.invalid", authHeader: "Authorization", authPrefix: "Bearer "}, "cursor-key", "cursor-alpha-1", "go")
 	if !s.cursorRuns.park(scope, run) {
 		t.Fatal("park failed")

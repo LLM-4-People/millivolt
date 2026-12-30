@@ -7,13 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
 
 func TestHandlePauseReplaceKeepsID(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"clients":["client-a"],"duration":"1h","max_queued":2}`)))
@@ -60,7 +59,7 @@ func TestHandlePauseReplaceKeepsID(t *testing.T) {
 // dashboard Update JSON (paused/all/new/clients/providers/id/max_queued).
 // A no-op edit of a provider-only hold must not become All or client-wide.
 func TestHandlePauseReplaceFrontendUpdateKeepsProviderScope(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"all":false,"new":false,"clients":[],"providers":["gamma.example"],"duration":"","max_queued":0}`)))
@@ -110,7 +109,7 @@ func TestHandlePauseReplaceFrontendUpdateKeepsProviderScope(t *testing.T) {
 // "I only changed the timer" path: same named providers, new duration.
 // Until must move; other providers must still grant.
 func TestHandlePauseReplaceDurationOnlyKeepsProviderScope(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"all":false,"new":false,"clients":[],"providers":["gamma.example"],"duration":"","max_queued":0}`)))
@@ -152,7 +151,7 @@ func TestHandlePauseReplaceDurationOnlyKeepsProviderScope(t *testing.T) {
 // edit: {"paused":true,"id"} without restated scope must keep the hold,
 // not promote it to All (compat {"paused":true} is only for a new hold).
 func TestHandlePauseReplaceOmittedScopeKeepsPrevious(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"providers":["gamma.example"],"duration":"1h"}`)))
@@ -180,7 +179,7 @@ func TestHandlePauseReplaceOmittedScopeKeepsPrevious(t *testing.T) {
 }
 
 func TestHandlePauseReplaceUnknown404(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"id":"missing","clients":["c"]}`)))
@@ -190,7 +189,7 @@ func TestHandlePauseReplaceUnknown404(t *testing.T) {
 }
 
 func TestHandlePauseReplaceOverlap409(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	for _, body := range []string{
 		`{"paused":true,"clients":["a"]}`,
 		`{"paused":true,"clients":["b"]}`,

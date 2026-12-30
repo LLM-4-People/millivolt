@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -35,7 +34,7 @@ func TestTranslatedProviderToolActivity(t *testing.T) {
 	t.Run("non-stream to chat", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", http.StatusOK, nativeResponsesCallBody("custom_tool_call"))
 		buf := metrics.NewBuffer(8)
-		s := New(config.Default(), buf)
+		s := New(proxyTestConfig(), buf)
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 		w := proxyRequest(t, s, "/v1/chat/completions", "openai-responses",
@@ -58,7 +57,7 @@ func TestTranslatedProviderToolActivity(t *testing.T) {
 	t.Run("non-stream to anthropic", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", http.StatusOK, nativeResponsesCallBody("custom_tool_call"))
 		buf := metrics.NewBuffer(8)
-		s := New(config.Default(), buf)
+		s := New(proxyTestConfig(), buf)
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 		w := proxyRequest(t, s, "/v1/messages", "openai-responses",
@@ -99,7 +98,7 @@ func TestTranslatedProviderToolActivity(t *testing.T) {
 			upstream := streamUpstream(t, providerStream...)
 			defer upstream.Close()
 			buf := metrics.NewBuffer(8)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			status, got := translatedStreamRequest(t, srv, upstream, tc.path, tc.format, tc.body)
@@ -127,7 +126,7 @@ func TestTranslatedProviderToolActivity(t *testing.T) {
 		)
 		defer upstream.Close()
 		buf := metrics.NewBuffer(8)
-		srv := httptest.NewServer(New(config.Default(), buf))
+		srv := httptest.NewServer(New(proxyTestConfig(), buf))
 		defer srv.Close()
 
 		status, got := translatedStreamRequest(t, srv, upstream, "/v1/chat/completions", "openai-responses",
@@ -147,7 +146,7 @@ func TestTranslatedProviderToolActivity(t *testing.T) {
 	t.Run("native function call non-stream control", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", http.StatusOK, nativeResponsesCallBody("function_call"))
 		buf := metrics.NewBuffer(8)
-		s := New(config.Default(), buf)
+		s := New(proxyTestConfig(), buf)
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 		w := proxyRequest(t, s, "/v1/chat/completions", "openai-responses",

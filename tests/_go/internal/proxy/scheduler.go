@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -42,7 +41,7 @@ func TestTransparentRateLimitRetry(t *testing.T) {
 	buf := metrics.NewBuffer(100)
 	// The assertions pin retry accounting, never pacing: a 5ms base keeps
 	// the attempt ladder real while costing single-digit milliseconds.
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.BaseBackoff = 5 * time.Millisecond
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -86,7 +85,7 @@ func TestRateLimitExhaustsRetries(t *testing.T) {
 	upstream, _ := mockRateLimited(9999) // always fail
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 2                     // fail fast for test
 	cfg.BaseBackoff = 5 * time.Millisecond // assertions pin the surfaced 429, not the ladder's pacing
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
@@ -138,7 +137,7 @@ func TestRetryAfterNotClampedToMaxBackoff(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxBackoff = time.Millisecond
 	cfg.MaxRetries = 2
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
@@ -183,7 +182,7 @@ func TestShortRetryAfterDoesNotResetAttemptBackoff(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 3
 	cfg.BaseBackoff = 80 * time.Millisecond
 	cfg.MaxBackoff = 400 * time.Millisecond
@@ -241,7 +240,7 @@ func TestTransparent5xxRetry(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(8)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 5
 	cfg.BaseBackoff = 5 * time.Millisecond // assertions pin attempt metadata, not pacing
 	srv := httptest.NewServer(New(cfg, buf))
@@ -326,7 +325,7 @@ func Test5xxExhaustsSurfacesLastError(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 2
 	cfg.BaseBackoff = 5 * time.Millisecond // assertions pin the surfaced 500 body, not pacing
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
@@ -378,7 +377,7 @@ func TestRetryAttemptsRecorded(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(8)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 5
 	cfg.BaseBackoff = 5 * time.Millisecond // assertions pin the attempt log and hint, not pacing
 	srv := httptest.NewServer(New(cfg, buf))
@@ -437,7 +436,7 @@ func TestRetryTTFTIsFinalAttempt(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(8)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 3
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -505,7 +504,7 @@ func TestFirstAttemptTTFTAnchor(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","stream":true}`))
@@ -599,7 +598,7 @@ func TestTransparentTransportErrorRetry(t *testing.T) {
 func TestTransportRetryPreservesSendDeadline(t *testing.T) {
 	for _, mode := range []string{"transient", "deadline", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.BaseBackoff = time.Millisecond
 			cfg.MaxBackoff = time.Millisecond
 			buf := metrics.NewBuffer(8)
@@ -667,7 +666,7 @@ func TestQuota429NotRetried(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf)) // default MaxRetries > 1
+	srv := httptest.NewServer(New(proxyTestConfig(), buf)) // default MaxRetries > 1
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
@@ -739,7 +738,7 @@ func TestQuota429EndsRetryLoop(t *testing.T) {
 	// 200ms" bound below only catches a broken FailSend pace while the
 	// paced wait stays above it, and jitter floors the pace at 0.75x base
 	// (225ms here). The transient attempt's retry wait shrinks with it.
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.BaseBackoff = 300 * time.Millisecond
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -804,7 +803,7 @@ func TestQuota429OnLastAttemptDoesNotPace(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 1 // quota lands on the exhaust slot
 	// 300ms rather than 1s: the follow-up "not paced within 200ms" bound
 	// only catches a broken FailSend pace while the paced wait stays above
@@ -854,7 +853,7 @@ func TestClientCancelNotRetried(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 5
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
 	defer srv.Close()
@@ -916,7 +915,7 @@ func TestRetrySerializesSameKey(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.BaseBackoff = 40 * time.Millisecond
 	cfg.MaxBackoff = 40 * time.Millisecond
 	cfg.MaxRetries = 3
@@ -1010,7 +1009,7 @@ func TestConsecutiveFailuresDoubleBackoff(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.BaseBackoff = 600 * time.Millisecond
 	cfg.MaxBackoff = 2 * time.Second
@@ -1073,7 +1072,7 @@ func TestRecoveredRequestResetsBackoff(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.BaseBackoff = 600 * time.Millisecond
 	cfg.MaxBackoff = 2 * time.Second
@@ -1128,7 +1127,7 @@ func TestQuota429DoesNotPaceSibling(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 2
 	cfg.BaseBackoff = time.Second
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
@@ -1181,7 +1180,7 @@ func TestQuota429MaxRetriesZeroDoesNotPace(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.BaseBackoff = time.Second
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
@@ -1217,7 +1216,7 @@ func TestConsecutiveExhausted429sDoubleBackoff(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.BaseBackoff = 600 * time.Millisecond
 	cfg.MaxBackoff = 2 * time.Second
@@ -1266,7 +1265,7 @@ func TestExhaustedRetriesPaceNextFirstSend(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 2
 	cfg.BaseBackoff = 800 * time.Millisecond
 	cfg.MaxBackoff = 2 * time.Second
@@ -1333,7 +1332,7 @@ func TestClientErrorDoesNotFailSend(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 2
 	cfg.BaseBackoff = time.Second
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
@@ -1372,7 +1371,7 @@ func TestClientAbortDoesNotFailSend(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 2
 	cfg.BaseBackoff = time.Second
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))

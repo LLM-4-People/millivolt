@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/sse"
 )
@@ -39,7 +38,7 @@ func TestStreamThinkingTruncatedRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequest(t, srv, upstream)
@@ -96,7 +95,7 @@ func TestStreamThinkingStopRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -155,7 +154,7 @@ func TestStreamThinkingRescueAnswered429StampsACommitted200(t *testing.T) {
 
 	buf := metrics.NewBuffer(100)
 	// No HTTP retry budget: the 429 surfaces on the rescue re-send itself.
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -199,7 +198,7 @@ func TestStreamThinkingStopExhaustedSurfacesProviderError(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.ThinkingRetries = 0
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -238,7 +237,7 @@ func TestStreamThinkingLengthNeverRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -272,7 +271,7 @@ func TestStreamThinkingWithAnswerNeverRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -312,7 +311,7 @@ func TestStreamThinkingResetRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequest(t, srv, upstream)
@@ -359,7 +358,7 @@ func TestNonStreamReasoningOnlyRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
@@ -404,7 +403,7 @@ func TestNonStreamReasoningOnlyExhaustedSurfacesProviderError(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.ThinkingRetries = 1 // one rescue, then the second reasoning-only body exhausts it
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -461,7 +460,7 @@ func TestStreamThinkingDeadlineMidThinkingNotRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -507,7 +506,7 @@ func TestStreamThinkingClientGoneNotRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -568,7 +567,7 @@ func TestStreamThinkingStopNoDoneRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -615,7 +614,7 @@ func TestStreamThinkingRefusalThenStopDeliveredNotRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -655,7 +654,7 @@ func TestStreamThinkingResponsesShapeNotRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -693,7 +692,7 @@ func TestStreamPostDoneFinishMutationNotRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -729,7 +728,7 @@ func TestStreamRefusalOnlyTruncationNotRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)

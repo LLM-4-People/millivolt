@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
@@ -180,7 +179,7 @@ func TestComposedCursorErrorFrameCountsOnce(t *testing.T) {
 // A full frame must book its body once, and a partial frame only the accepted
 // bytes, while the cursor path keeps its committed 200.
 func TestFinishRunTurnErroredCountsDeliveredBytesOnce(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	newRun := func() *providerformat.CursorRun {
 		return providerformat.NewCursorRun(io.Discard, strings.NewReader(""), nil, func() {}, time.Hour)
 	}

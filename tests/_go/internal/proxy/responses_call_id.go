@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -24,7 +23,7 @@ func TestResponsesOverlongToolCallIDProxyRejected(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK,
 				`{"id":"resp_1","object":"response","status":"completed","model":"m","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}]}`)
-			s := New(config.Default(), metrics.Noop{})
+			s := New(proxyTestConfig(), metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			body := `{"model":"m","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":null,"tool_calls":[{"id":"` + tc.id + `","type":"function","function":{"name":"lookup","arguments":"{}"}}]},{"role":"tool","tool_call_id":"` + tc.id + `","content":"ok"}]}`
 			w := proxyRequest(t, s, "/v1/chat/completions", "openai-responses", body)

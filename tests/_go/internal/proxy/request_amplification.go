@@ -131,7 +131,7 @@ func TestRequestStopOverflowReturns400BeforeUpstream(t *testing.T) {
 		w.Write([]byte(`{"id":"1","object":"chat.completion","choices":[]}`))
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 
 	body := amplificationStopBody(requestMetadataMaxElements + 1)
@@ -284,7 +284,7 @@ func TestRequestEscapedTopLevelKeyDecodesOnce(t *testing.T) {
 func amplificationOverrideProxy(t *testing.T) *httptest.Server {
 	t.Helper()
 	tokens := 1234
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.RequestOverrides = []config.RequestOverride{{
 		Client: "ov-client",
 		Body:   &config.OverrideBody{MaxTokens: &tokens},
@@ -488,7 +488,7 @@ func TestRequestDuplicateContentPartsReturn400BeforeUpstream(t *testing.T) {
 		w.Write([]byte(`{"id":"1","object":"chat.completion","choices":[]}`))
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 
 	body := duplicateContentBody(5, metrics.ContentPartMax)
@@ -521,7 +521,7 @@ func TestRequestAggregateContentPartsReturn400BeforeUpstream(t *testing.T) {
 		w.Write([]byte(`{"id":"1","object":"chat.completion","choices":[]}`))
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 
 	body := amplificationAggregateBody(5, metrics.ContentPartMax)
@@ -604,7 +604,7 @@ func TestRequestModalitiesOverflowReturns400BeforeUpstream(t *testing.T) {
 		w.Write([]byte(`{"id":"1","object":"chat.completion","choices":[]}`))
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 
 	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"modalities":` +

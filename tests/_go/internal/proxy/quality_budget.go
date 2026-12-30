@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -24,7 +23,7 @@ func TestAbsorbHTTPRetryBoundsTheAttemptLog(t *testing.T) {
 	resp := func() *http.Response {
 		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: http.NoBody}
 	}
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 3
 	cfg.StormMaxRetries = 0 // the ordinary budget alone bounds this case
 	s := New(cfg, metrics.Noop{})
@@ -42,7 +41,7 @@ func TestAbsorbHTTPRetryBoundsTheAttemptLog(t *testing.T) {
 		t.Fatalf("retries = %d, want every absorbed try counted", rec.Retries)
 	}
 
-	zero := config.Default()
+	zero := proxyTestConfig()
 	zero.MaxRetries = 0
 	zero.StormMaxRetries = 0
 	s = New(zero, metrics.Noop{})
@@ -59,7 +58,7 @@ func TestAbsorbHTTPRetryBoundsTheAttemptLog(t *testing.T) {
 // than an HTTP one on the same budget. The newest entries survive and the zero
 // budget still keeps one.
 func TestAbsorbTransportRetryBoundsTheAttemptLog(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 3
 	cfg.StormMaxRetries = 0
 	s := New(cfg, metrics.Noop{})
@@ -78,7 +77,7 @@ func TestAbsorbTransportRetryBoundsTheAttemptLog(t *testing.T) {
 	}
 
 	// The storm budget widens the shared bound for both writers.
-	storm := config.Default()
+	storm := proxyTestConfig()
 	storm.MaxRetries = 3
 	storm.StormMaxRetries = 2
 	s = New(storm, metrics.Noop{})
@@ -90,7 +89,7 @@ func TestAbsorbTransportRetryBoundsTheAttemptLog(t *testing.T) {
 		t.Fatalf("attempts = %d, want the max_retries+storm_max_retries bound 5", len(rec.Attempts))
 	}
 
-	zero := config.Default()
+	zero := proxyTestConfig()
 	zero.MaxRetries = 0
 	zero.StormMaxRetries = 0
 	s = New(zero, metrics.Noop{})
@@ -117,7 +116,7 @@ func TestQualityRetryEmptyBody(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
@@ -170,7 +169,7 @@ func TestStreamResolvesAtDoneWithoutEOF(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -238,7 +237,7 @@ func TestQualityRetryDecoyErrorKeyStillClassified(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
@@ -329,7 +328,7 @@ func TestExhausted429OversizedBodyRelayedVerbatim(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0 // exhaust immediately: the 429 is the final response
 	buf := metrics.NewBuffer(100)
 	srv := httptest.NewServer(New(cfg, buf))

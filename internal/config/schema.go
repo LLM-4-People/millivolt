@@ -71,7 +71,7 @@ func num(v float64) *float64 { return &v }
 func Categories() []Category {
 	return []Category{
 		{ID: "server", Label: "Server", Help: "Bind address, database, and ring depth restart to apply. shutdown_timeout applies at the next SIGINT/SIGTERM."},
-		{ID: "request", Label: "Request", Help: "Inbound body cap, tool-call history bound, SSRF allowlist, optional body-preview, token-refresh response cap, and debug-capture retention."},
+		{ID: "request", Label: "Request", Help: "Inbound body cap, tool-call history bound, SSRF allowlist and private-destination guard, optional body-preview, token-refresh response cap, and debug-capture retention."},
 		{ID: "upstream", Label: "Upstream", Help: "Connection pool, header timeout, stream keepalives, model-discovery budgets and response-buffer bounds."},
 		{ID: "queue", Label: "Queue & retry", Help: "Per-key concurrency, transparent 429/5xx retry and error classification, client error-class disclosure, and quality re-asks."},
 		{ID: "storm", Label: "Error storm protection", Help: "Bounded recovery queues for affected providers or exact model names. Hot-reloads; policy changes clear observations and wake waiters. Banner visibility changes do not reset protection."},
@@ -165,8 +165,11 @@ var schemaRegistry = sync.OnceValue(func() []Field {
 			Help: "Most Chat tool calls across the whole message history of one inbound request, including the deprecated per-message function_call shape. Anthropic tool_use and Responses function_call history are bounded by their protocol collection limits instead. Real agent turns replay a handful; raise it only for clients that resend unusually long tool loops, because every call is materialized in memory during translation.",
 			Kind: KindInt, HotReload: true, Min: num(RequestToolCallsMin), Max: num(RequestToolCallsBandMax)},
 		{Key: "allowed_base_urls", Category: "request", Label: "Allowed base URLs",
-			Help: "SSRF allowlist of upstream base URLs. Empty allows any target (single trusted operator). An entry admits only the same scheme, host and port once the scheme's default port is filled in, plus that entry's path and its children, so a port-less entry does not admit other ports on the host. Each entry must be an absolute URL whose prefix is literally lowercase http:// or https://, with a lowercase hostname, no userinfo, query, fragment or trailing slash, and a port after a hostname in 1..65535.",
+			Help: "SSRF allowlist of upstream base URLs. Empty allows any public target (single trusted operator); private and loopback targets still need allow_private_base_urls. An entry admits only the same scheme, host and port once the scheme's default port is filled in, plus that entry's path and its children, so a port-less entry does not admit other ports on the host. Each entry must be an absolute URL whose prefix is literally lowercase http:// or https://, with a lowercase hostname, no userinfo, query, fragment or trailing slash, and a port after a hostname in 1..65535.",
 			Kind: KindStrings, HotReload: true},
+		{Key: "allow_private_base_urls", Category: "request", Label: "Allow private base URLs",
+			Help: "Permit X-Proxy-Base-URL targets in loopback, private, link-local, multicast, unspecified or other non-public address space without an explicit allowed_base_urls entry. Default false blocks those destinations, including hostnames that resolve to them, to prevent SSRF. Set true only for a trusted single-operator deployment or list exact private targets in allowed_base_urls instead.",
+			Kind: KindBool, HotReload: true},
 		{Key: "capture_body_preview", Category: "request", Label: "Capture body preview",
 			Help: "Store a short bounded preview of the last user prompt / response in metrics. Off by default so content is not persisted.",
 			Kind: KindBool, HotReload: true},

@@ -34,7 +34,7 @@ func TestCustomUsageTotalBelowRestoredOutputRaised(t *testing.T) {
 			body := fmt.Sprintf(truncatedAnthropicCustomTotalStream, tc.custom)
 			up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, body)
 			buf := metrics.NewBuffer(8)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			cfg.ThinkingRetries = 0
 			cfg.Providers = map[string]config.ProviderOverride{

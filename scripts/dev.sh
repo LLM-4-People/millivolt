@@ -20,6 +20,9 @@
 #   DEV_DB     dev scratch DB path      (default /tmp/millivolt/millivolt-dev-<port>.db;
 #                                        "none" = in-memory)
 #   DEV_CONFIG source config file (default proxy.example.yaml, relative to repo root)
+#   DEV_ALLOW_PRIVATE_BASE_URLS  1=force allow_private_base_urls: true in the
+#                                private dev copy for loopback fixture upstreams,
+#                                0=keep the source value (default 0)
 #   DEV_COPY_DB   0=fresh, 1=private online backup, redacted=docs-safe metrics
 set -euo pipefail
 cd "$(dirname "$0")/.."   # repo root
@@ -27,6 +30,7 @@ cd "$(dirname "$0")/.."   # repo root
 DEV_PORT="${DEV_PORT:-8081}"
 DEV_HOST="${DEV_HOST:-127.0.0.1}"
 DEV_CONFIG="${DEV_CONFIG:-proxy.example.yaml}"
+DEV_ALLOW_PRIVATE_BASE_URLS="${DEV_ALLOW_PRIVATE_BASE_URLS:-0}"
 DEV_COPY_DB="${DEV_COPY_DB:-0}"
 # Reserved disposable namespace; an internal safety boundary, not a setting.
 DEV_DIR=/tmp/millivolt
@@ -37,6 +41,7 @@ _DEV_DB_OVERRIDE="${DEV_DB:-}"
 # or arbitrary files. This namespace belongs exclusively to disposable dev data.
 die() { echo "dev: $*" >&2; exit 1; }
 case "$DEV_COPY_DB" in 0|1|redacted) ;; *) die "DEV_COPY_DB must be 0, 1, or redacted" ;; esac
+case "$DEV_ALLOW_PRIVATE_BASE_URLS" in 0|1) ;; *) die "DEV_ALLOW_PRIVATE_BASE_URLS must be 0 or 1" ;; esac
 [[ "$DEV_PORT" =~ ^[0-9]{1,5}$ ]] || die "DEV_PORT must be a numeric port"
 DEV_PORT=$((10#$DEV_PORT))
 (( DEV_PORT >= 1024 && DEV_PORT <= 65535 && DEV_PORT != 8080 )) || die "DEV_PORT must be 1024..65535 and not production port 8080"
@@ -390,6 +395,13 @@ fi
 # 4. Settings writes only to this private copy. Local operator configuration
 # is never an implicit input; DEV_CONFIG opts in. Headers may contain secrets.
 install -m 600 -T -- "$DEV_CONFIG" "$CONFIG_FILE"
+if [ "$DEV_ALLOW_PRIVATE_BASE_URLS" = 1 ]; then
+  if grep -q '^allow_private_base_urls:' "$CONFIG_FILE"; then
+    sed -i 's/^allow_private_base_urls:.*/allow_private_base_urls: true/' "$CONFIG_FILE"
+  else
+    printf '\nallow_private_base_urls: true\n' >> "$CONFIG_FILE"
+  fi
+fi
 
 # 5. Spawn detached. The proxy's own claimPort frees THIS port if a stale dev
 #    binary still holds it; the main instance on :8080 is untouched.

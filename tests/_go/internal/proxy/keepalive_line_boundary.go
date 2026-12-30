@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -77,7 +76,7 @@ func TestKeepaliveNeverSplitsSSELine(t *testing.T) {
 			}))
 			defer upstream.Close()
 
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.MaxRetries = 0
 			cfg.QualityRetries = 0
 			cfg.ThinkingRetries = 0

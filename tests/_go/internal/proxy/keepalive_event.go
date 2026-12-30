@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -29,7 +28,7 @@ func TestKeepaliveCommentDoesNotDispatchPartialEvent(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.SSEKeepaliveInterval = 20 * time.Millisecond
 	cfg.QualityRetries = 0
 	cfg.ThinkingRetries = 0

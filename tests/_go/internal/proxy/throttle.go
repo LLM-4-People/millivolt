@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/mcp"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
@@ -82,7 +81,7 @@ func schedThrottleFor(sched *scheduler.Scheduler, provider string) scheduler.Thr
 }
 
 func TestThrottleUnchangedHeadersSkipPersistence(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -141,7 +140,7 @@ func TestThrottleUnchangedHeadersSkipPersistence(t *testing.T) {
 }
 
 func TestThrottleConcurrentHeadersMergeLatestPolicy(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -187,7 +186,7 @@ func TestThrottleConcurrentHeadersMergeLatestPolicy(t *testing.T) {
 }
 
 func BenchmarkThrottleHeadersUnchanged(b *testing.B) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -215,7 +214,7 @@ func BenchmarkThrottleHeadersUnchanged(b *testing.B) {
 }
 
 func TestThrottleConcurrentUIAndHeaderMerge(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -303,7 +302,7 @@ func postThrottle(t *testing.T, p *Server, body string) *httptest.ResponseRecord
 // Clear is a whole-policy action. A dimension beside it must be refused, not
 // dropped, or the caller can believe a cap is active when the policy is gone.
 func TestHandleThrottleClearRejectsDimensions(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	provider := "neutral.example"
 	if rr := postThrottle(t, p, `{"provider":"`+provider+`","concurrency":5}`); rr.Code != 200 {
 		t.Fatalf("seed = %d %s", rr.Code, rr.Body.Bytes())
@@ -349,7 +348,7 @@ func throttleChat(t *testing.T, srv *httptest.Server, upstreamURL, key string, h
 func TestThrottleHeaderSetsProviderWideAndShowsInAPI(t *testing.T) {
 	upstream, _ := mockUpstream(t, false)
 	defer upstream.Close()
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -400,7 +399,7 @@ func TestThrottleHeaderSetsProviderWideAndShowsInAPI(t *testing.T) {
 func TestThrottleHeaderOffClearsDimension(t *testing.T) {
 	upstream, _ := mockUpstream(t, false)
 	defer upstream.Close()
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -440,7 +439,7 @@ func TestThrottleHeaderOffClearsDimension(t *testing.T) {
 func TestThrottleHeaderInvalidIsAtomic(t *testing.T) {
 	upstream, _ := mockUpstream(t, false)
 	defer upstream.Close()
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -471,7 +470,7 @@ func TestThrottleHeaderInvalidIsAtomic(t *testing.T) {
 func TestThrottleHeaderMissingWindowRejected(t *testing.T) {
 	upstream, _ := mockUpstream(t, false)
 	defer upstream.Close()
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 	resp := throttleChat(t, srv, upstream.URL, "sk-a", map[string]string{
@@ -487,7 +486,7 @@ func TestThrottleHeaderMissingWindowRejected(t *testing.T) {
 // no cap and answered 200 inactive. Refuse it, but keep the useful shape: a
 // window that retunes an already stored count.
 func TestThrottleBareWindowIsRefused(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	provider := "neutral.example"
 	for _, body := range []string{
 		`{"provider":"` + provider + `","request_window":"2m"}`,
@@ -524,7 +523,7 @@ func TestThrottleBareWindowIsRefused(t *testing.T) {
 }
 
 func TestThrottlePOSTAndClear(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := postThrottle(t, p, `{"provider":"alpha.example","concurrency":4,"requests":30,"request_window":"1m","tokens":90000,"token_window":"1m","anti_burst":true,"ramp_duration":"10s"}`)
 	if rr.Code != 200 {
 		t.Fatalf("status = %d body %s", rr.Code, rr.Body.Bytes())
@@ -566,7 +565,7 @@ func TestThrottlePOSTAndClear(t *testing.T) {
 }
 
 func TestThrottlePOSTDenyByDefault(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	if postThrottle(t, p, `{}`).Code != 400 {
 		t.Fatal("missing provider")
 	}
@@ -603,7 +602,7 @@ func TestThrottlePersistsAndRestores(t *testing.T) {
 // is ephemeral, so the two documents must be byte-identical and contain no
 // occupancy fields.
 func TestPersistedThrottleBytesMatchPolicyListing(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 
@@ -701,7 +700,7 @@ func TestThrottleHeaderOnModelsDoesNotConsume(t *testing.T) {
 		w.Write([]byte(`{"object":"list","data":[]}`))
 	}))
 	defer upstream.Close()
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -737,7 +736,7 @@ func TestThrottleCrossKeyConcurrencyAtProxy(t *testing.T) {
 		w.Write([]byte(`{"id":"1","choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
 	}))
 	defer upstream.Close()
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -872,7 +871,7 @@ func TestParseLimitRate(t *testing.T) {
 // the /admin/throttle state shape - the GET body and the dashboard
 // bootstrap section must never drift.
 func TestThrottleSnapshotMatchesGET(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 
 	get := httptest.NewRecorder()
 	p.HandleThrottle(get, httptest.NewRequest(http.MethodGet, "/admin/throttle", nil))
