@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -30,7 +29,7 @@ func TestStreamingRetryNonSSE200StaysInBand(t *testing.T) {
 	}))
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/chat/completions",
@@ -76,7 +75,7 @@ func TestStreamingRetryRedirectStaysInBand(t *testing.T) {
 	}))
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/chat/completions",

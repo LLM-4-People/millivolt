@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -271,7 +270,7 @@ func TestNonStreamSpooledUsesOneAnalysis(t *testing.T) {
 	}
 	defer func() { nonStreamAnalysis = original }()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.CaptureBodyPreview = true
 	buf := metrics.NewBuffer(10)
 	srv := httptest.NewServer(New(cfg, buf))

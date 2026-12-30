@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -22,7 +21,7 @@ import (
 func TestStreamRequestNonSSEBodyFailureIs502(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusCreated, "not-json")
 	buf := metrics.NewBuffer(10)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
@@ -49,7 +48,7 @@ func TestStreamRequestNonSSEBodySuccessKeeps201(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusCreated,
 		`{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 	buf := metrics.NewBuffer(10)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
@@ -87,12 +86,12 @@ func (w *failAfterFirstWrite) Write(p []byte) (int, error) {
 }
 
 func TestTranslatedInBandErrorSurvivesClientDisconnect(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{ID: "translated-abort", StatusCode: http.StatusOK}
 	w := &failAfterFirstWrite{hdr: http.Header{}}
 	stream := "data: {\"error\":{\"message\":\"upstream exploded\",\"type\":\"api_error\",\"code\":\"server_error\"}}\n\n" +
 		"data: [DONE]\n\n"
-	s.streamBodyTranslated(context.Background(), w, strings.NewReader(stream), rec, w, ir.Chat, translatedFrameBufMax(int(config.Default().StreamEventMaxBytes)))
+	s.streamBodyTranslated(context.Background(), w, strings.NewReader(stream), rec, w, ir.Chat, translatedFrameBufMax(int(proxyTestConfig().StreamEventMaxBytes)))
 
 	if !rec.ClientDisconnected || rec.StatusCode != metrics.StatusClientClosedRequest {
 		t.Fatalf("disconnect accounting = disconnected %v status %d, want true/499", rec.ClientDisconnected, rec.StatusCode)
@@ -116,7 +115,7 @@ func TestStreamRequestTruncatedJSONBodyIs502(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	buf := metrics.NewBuffer(10)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: upstream.URL}})
 
 	body := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`

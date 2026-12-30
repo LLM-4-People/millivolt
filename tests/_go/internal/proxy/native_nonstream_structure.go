@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -28,7 +27,7 @@ func TestNativeResponsesFunctionCallStructure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, body)
 			buf := metrics.NewBuffer(10)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			w := proxyRequest(t, s, "/v1/responses", tc.format, `{"model":"m","input":"hi"}`)
@@ -79,7 +78,7 @@ func TestNativeAnthropicCacheUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, body)
 			buf := metrics.NewBuffer(10)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.CaptureBodyPreview = true
 			s := New(cfg, buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -121,7 +120,7 @@ func TestNativeResponsesTextPreview(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, body)
 			buf := metrics.NewBuffer(10)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.CaptureBodyPreview = true
 			s := New(cfg, buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})

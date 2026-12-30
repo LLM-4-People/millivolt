@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -77,7 +76,7 @@ func TestCleanEOFAfterClientCancelDoesNotRetry(t *testing.T) {
 			}}
 
 			buf := metrics.NewBuffer(8)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.MaxRetries = 0
 			cfg.QualityRetries = 1
 			cfg.ThinkingRetries = 1

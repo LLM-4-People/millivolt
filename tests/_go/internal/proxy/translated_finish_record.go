@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
@@ -85,7 +84,7 @@ func TestAnthropicPauseTurnEndToEnd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, response)
 			buf := metrics.NewBuffer(8)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			w := proxyRequest(t, s, tc.path, tc.format, tc.body)
 			if w.Code != http.StatusOK {

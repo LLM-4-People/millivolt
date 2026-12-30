@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/storage"
 )
@@ -29,7 +28,7 @@ func newStoredTestProxy(t *testing.T, rec metrics.Recorder) *Server {
 	t.Helper()
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "debug-capture.db"))
 	t.Cleanup(func() { store.Close() })
-	p := New(config.Default(), rec)
+	p := New(proxyTestConfig(), rec)
 	p.AttachPausePersist(store)
 	return p
 }
@@ -210,7 +209,7 @@ func waitPendingCapturesEmpty(t *testing.T, p *Server) {
 // sentinel text, and even an in-memory session cannot build a tap, so a
 // matched request never copies headers or bodies for an unfetchable sidecar.
 func TestDebugNoStoreRefusesSessionAndRetainsNothing(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 
 	w := httptest.NewRecorder()
 	p.HandleDebug(w, httptest.NewRequest(http.MethodPost, "/admin/debug",
@@ -408,7 +407,7 @@ func TestDebugCaptureSaveFailureResolvesPendingMarker(t *testing.T) {
 	gate.err = errors.New("sidecar unavailable")
 	defer gate.unblock()
 	buf := metrics.NewBuffer(8)
-	p := New(config.Default(), buf)
+	p := New(proxyTestConfig(), buf)
 	p.AttachPausePersist(gate)
 	startDebugSession(t, p)
 	live := buf.SubscribeLive()
@@ -484,7 +483,7 @@ func (captureLoadPersist) LoadDebugCapture(ctx context.Context, id string) ([]by
 // sidecar save lands after the configured query timeout is still served, so
 // the wait length never turns a stored capture into a 500.
 func TestDebugCapturePendingWaitDoesNotSpendTheQueryBudget(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.StorageQueryTimeout = 50 * time.Millisecond
 	p := New(cfg, metrics.Noop{})
 	p.pause.persist = captureLoadPersist{}
@@ -509,7 +508,7 @@ func TestDebugCapturePendingWaitDoesNotSpendTheQueryBudget(t *testing.T) {
 // a drawer fetch waiting on an in-flight sidecar save stops when its request
 // context ends instead of outliving the client.
 func TestDebugCaptureWaitStopsWithRequestContext(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	release := p.registerPendingCapture("ctx-capture")
 	defer release()
 
@@ -532,7 +531,7 @@ func TestDebugCaptureWaitStopsWithRequestContext(t *testing.T) {
 // ordinary 404 JSON instead of an empty 200 with nothing written.
 func TestDebugCaptureCanceledWaitStillAnswers(t *testing.T) {
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "capture-cancel.db"))
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.AttachPausePersist(store)
 	release := p.registerPendingCapture("ctx-capture")
 	defer release()
@@ -556,7 +555,7 @@ func TestDebugPendingCaptureOnlyExistsForRealCaptures(t *testing.T) {
 	gate := newCaptureSaveGate(store)
 	defer gate.unblock()
 	buf := metrics.NewBuffer(8)
-	p := New(config.Default(), buf)
+	p := New(proxyTestConfig(), buf)
 	p.AttachPausePersist(gate)
 
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -590,7 +589,7 @@ func TestDebugPendingCaptureOnlyExistsForRealCaptures(t *testing.T) {
 		t.Fatal("a missing tap returned a save closure")
 	}
 
-	bare := New(config.Default(), metrics.Noop{})
+	bare := New(proxyTestConfig(), metrics.Noop{})
 	if save := bare.prepareDebugCapture(&debugTap{}, &metrics.Record{ID: "no-store", Debug: true}); save != nil {
 		t.Fatal("a store-less proxy returned a save closure")
 	}
@@ -604,9 +603,9 @@ func TestDebugPendingCaptureOnlyExistsForRealCaptures(t *testing.T) {
 // debug capture, or no durable store is wired.
 func TestDebugCaptureFastPathAddsNoAllocation(t *testing.T) {
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "capture-fast-path.db"))
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.AttachPausePersist(store)
-	bare := New(config.Default(), metrics.Noop{})
+	bare := New(proxyTestConfig(), metrics.Noop{})
 	tap := &debugTap{}
 	plain := &metrics.Record{ID: "plain"}
 	debugRec := &metrics.Record{ID: "debug", Debug: true}
@@ -639,7 +638,7 @@ func TestDebugCaptureFetchesBeforeAndAfterMarkerResolve(t *testing.T) {
 	gate := newCaptureSaveGate(store)
 	defer gate.unblock()
 	spy := &liveSpy{}
-	p := New(config.Default(), spy)
+	p := New(proxyTestConfig(), spy)
 	p.AttachPausePersist(gate)
 	startDebugSession(t, p)
 
@@ -714,7 +713,7 @@ func TestDebugCaptureChargesHeadersAgainstTheCap(t *testing.T) {
 	spy := &liveSpy{}
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "capture-cap.db"))
 	t.Cleanup(func() { store.Close() })
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.DebugCaptureMaxBytes = captureCap
 	p := New(cfg, spy)
 	p.AttachPausePersist(store)

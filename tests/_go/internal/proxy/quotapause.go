@@ -21,7 +21,7 @@ import (
 const quotaBody = `{"error":{"message":"insufficient credits available in the account","type":"insufficient_quota","code":"insufficient_credits"}}`
 
 func quotaPauseTestConfig(mode string) *config.Config {
-	c := config.Default()
+	c := proxyTestConfig()
 	c.QuotaPauseMode = mode
 	// Storm protection stays disabled: the quota gate must work without it.
 	// Its recovery pacing knobs are reused for probe cooldowns.

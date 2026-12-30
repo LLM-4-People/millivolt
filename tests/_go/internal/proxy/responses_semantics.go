@@ -15,7 +15,7 @@ import (
 func TestResponsesMaxOutputTokensClamped(t *testing.T) {
 	const response = `{"id":"r1","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, response)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 	body := `{"model":"m","max_tokens":15,"messages":[{"role":"user","content":"hi"}]}`
 	w := proxyRequest(t, s, "/v1/chat/completions", "openai-responses", body)
@@ -32,7 +32,7 @@ func TestResponsesMaxOutputTokensClamped(t *testing.T) {
 
 func TestResponsesMaxOutputTokensRejectMode(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})

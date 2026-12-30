@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/storage"
 )
@@ -26,7 +25,7 @@ import (
 func BenchmarkProxyDurableContention(b *testing.B) {
 	for _, workers := range []int{32, 128} {
 		b.Run(fmt.Sprintf("workers%d", workers), func(b *testing.B) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			store, err := storage.Open(filepath.Join(b.TempDir(), "writer.db"), storage.Options{
 				WriteChanCap: cfg.StorageWriteChanCap, BatchCap: cfg.StorageBatchCap,
 				FlushInterval: cfg.StorageFlushInterval, QueryTimeout: cfg.StorageQueryTimeout,

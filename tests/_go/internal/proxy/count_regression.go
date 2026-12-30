@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
@@ -33,7 +32,7 @@ func TestRunRenderNeverEmitsWrappedTotals(t *testing.T) {
 		run := providerformat.NewCursorRun(io.Discard, bytes.NewReader(nil), nil, func() {}, time.Hour)
 		t.Cleanup(run.Close)
 		result := providerformat.TurnResult{Outcome: providerformat.TurnFinished, Prompt: int64(1) << 62, Output: int64(1) << 62}
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		w := httptest.NewRecorder()
 		rec := &metrics.Record{StatusCode: 200}
 		render := cursorTurnRender{model: "model-a", includeUsage: true}
@@ -77,7 +76,7 @@ func TestValidUsageSettlementPreservesReportedFields(t *testing.T) {
 
 func TestNativeInvalidUsageCannotRefundReservation(t *testing.T) {
 	for _, stream := range []bool{false, true} {
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		rec := &metrics.Record{StatusCode: 200}
 		w := httptest.NewRecorder()
 		body := `{"content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":9223372036854775807,"output_tokens":1}}`

@@ -40,7 +40,7 @@ func TestPauseTimerUnpauses(t *testing.T) {
 	// and a real 50ms window let a loaded runner expire the hold before the
 	// first assertion or leave it live past the wait.
 	synctest.Test(t, func(t *testing.T) {
-		p := New(config.Default(), metrics.Noop{})
+		p := New(proxyTestConfig(), metrics.Noop{})
 		defer p.applyHolds(nil)
 		p.applyHolds([]persistedPause{{All: true, Until: time.Now().Add(50 * time.Millisecond)}})
 		if !p.scheduler.Paused() {
@@ -75,7 +75,7 @@ func TestPausePersistsAndRestores(t *testing.T) {
 }
 
 func TestOneHoldTimerLeavesTheOther(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.applyHolds([]persistedPause{
 		{Clients: []string{"short"}, Until: time.Now().Add(50 * time.Millisecond)},
 		{Clients: []string{"long"}, Duration: "1h", Until: time.Now().Add(time.Hour)},
@@ -90,7 +90,7 @@ func TestOneHoldTimerLeavesTheOther(t *testing.T) {
 }
 
 func TestSameUntilTimersClearBoth(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	until := time.Now().Add(50 * time.Millisecond)
 	p.applyHolds([]persistedPause{
 		{Clients: []string{"a"}, Until: until},
@@ -103,7 +103,7 @@ func TestSameUntilTimersClearBoth(t *testing.T) {
 }
 
 func TestGetOmitsExpiredHold(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.scheduler.RestoreHolds([]scheduler.Hold{{ID: "live", Scope: scheduler.LimitScope{Clients: []string{"y"}}}})
 	p.pause.mu.Lock()
 	p.pause.holds = []persistedPause{

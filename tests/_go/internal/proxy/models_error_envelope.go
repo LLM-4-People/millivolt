@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -38,7 +37,7 @@ func assertOpenAIModelsError(t *testing.T, doc map[string]any) {
 }
 
 func TestModelsDiscoveryErrorEnvelope(t *testing.T) {
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 
 	t.Run("unroutable discovery request", func(t *testing.T) {
@@ -65,7 +64,7 @@ func TestModelsDiscoveryErrorEnvelope(t *testing.T) {
 	}
 
 	t.Run("in-flight saturation", func(t *testing.T) {
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.MaxInflightRequests = 1
 		saturated := New(cfg, metrics.Noop{})
 		if !saturated.inflight.acquire(0) {

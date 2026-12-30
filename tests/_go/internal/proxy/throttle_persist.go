@@ -16,7 +16,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -68,7 +67,7 @@ func assertThrottleDocumentMatchesPolicy(t *testing.T, raw []byte, p *Server) []
 // then writes the final policy exactly once. A second alternating burst must
 // also collapse into one whole-document write.
 func TestThrottleHeaderPersistenceCoalescesBurst(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -138,7 +137,7 @@ func TestThrottleHeaderPersistenceCoalescesBurst(t *testing.T) {
 	}
 
 	// A fresh server restores the same store document.
-	restored := New(config.Default(), metrics.Noop{})
+	restored := New(proxyTestConfig(), metrics.Noop{})
 	t.Cleanup(func() { _ = restored.CloseThrottlePersist(context.Background()) })
 	restored.attachThrottlePersist(store)
 	if got := schedThrottleFor(restored.scheduler, provider).Limit.Concurrency; got != 2 {
@@ -162,7 +161,7 @@ func TestThrottleHeaderPersistenceCoalescesBurst(t *testing.T) {
 // is about, and one quiet window then collapses it into one document.
 func TestThrottleHeaderWriterCoalescesWithoutFlush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := New(config.Default(), metrics.Noop{})
+		p := New(proxyTestConfig(), metrics.Noop{})
 		store := &countingThrottlePersist{}
 		p.attachThrottlePersist(store)
 		p.throttle.debounce = 25 * time.Millisecond
@@ -203,7 +202,7 @@ func TestThrottleHeaderWriterCoalescesWithoutFlush(t *testing.T) {
 func TestThrottleHeaderSinkFailureDoesNotFailInference(t *testing.T) {
 	upstream, _ := mockUpstream(t, false)
 	defer upstream.Close()
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	sink := &flakyThrottlePersist{remain: 1 << 30, saved: make(chan struct{}, 1)}
 	p.attachThrottlePersist(sink)
 	deferThrottleWriter(p)
@@ -230,7 +229,7 @@ func TestThrottleHeaderSinkFailureDoesNotFailInference(t *testing.T) {
 // TestThrottleHeaderPersistenceOneChangeWritesOnce pins that one change after
 // an idle period writes one document, not one write per existing gate.
 func TestThrottleHeaderPersistenceOneChangeWritesOnce(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -262,7 +261,7 @@ func TestThrottleHeaderPersistenceOneChangeWritesOnce(t *testing.T) {
 // header changes and asserts the documented policy equals the scheduler's
 // latest policy, with no unpersisted generation left behind.
 func TestThrottlePersistenceConcurrentChangesConverge(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -305,7 +304,7 @@ func TestThrottlePersistenceConcurrentChangesConverge(t *testing.T) {
 // durable document could end on the older snapshot even though the generation
 // marker advanced.
 func TestThrottleStaleWriteRewritesLatest(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var mu sync.Mutex
@@ -389,7 +388,7 @@ func (p *ctxHookThrottlePersist) stats() (saves int, raw []byte) {
 // leave the latest generation for a later flush.
 func TestThrottleOperatorSyncBoundedUnderGenerationChurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.StorageQueryTimeout = 30 * time.Millisecond
 		p := New(cfg, metrics.Noop{})
 		// Keep the coalescing writer parked; this test exercises the bounded
@@ -518,7 +517,7 @@ func (p *flakyThrottlePersist) stats() (calls int, raw []byte) {
 // logged by the shared persist owner, retried with backoff, and never rejects
 // the inference request or loses the dirty policy.
 func TestThrottleHeaderPersistenceRetriesAfterFailure(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	sink := &flakyThrottlePersist{remain: 1, saved: make(chan struct{}, 1)}
 	p.attachThrottlePersist(sink)
 	p.throttle.debounce = 5 * time.Millisecond
@@ -545,7 +544,7 @@ func TestThrottleHeaderPersistenceRetriesAfterFailure(t *testing.T) {
 // TestThrottleHeaderPersistenceFlushRecoversAfterFailure proves a failed
 // background write leaves the policy dirty, so a later flush persists it.
 func TestThrottleHeaderPersistenceFlushRecoversAfterFailure(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	sink := &flakyThrottlePersist{remain: 1, saved: make(chan struct{}, 1)}
 	p.attachThrottlePersist(sink)
 	deferThrottleWriter(p)
@@ -583,7 +582,7 @@ func (p *blockingCtxPersist) SaveThrottle(ctx context.Context, _ []byte) error {
 func (*blockingCtxPersist) LoadThrottle(context.Context) ([]byte, error) { return nil, nil }
 
 func TestThrottlePersisterCloseBounded(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.StorageQueryTimeout = 20 * time.Millisecond
 	p := New(cfg, metrics.Noop{})
 	sink := &blockingCtxPersist{started: make(chan struct{}, 1)}
@@ -619,7 +618,7 @@ func TestThrottlePersisterCloseBounded(t *testing.T) {
 }
 
 func TestThrottlePersisterCloseIdempotent(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -656,7 +655,7 @@ func TestThrottlePersisterCloseIdempotent(t *testing.T) {
 }
 
 func TestThrottleProviderLabelBound(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -42,7 +41,7 @@ func anthropicFinishServer(t *testing.T, stream bool) (*fixtureUpstream, *Server
 	}
 	up := newFixtureUpstream(t, contentType, http.StatusOK, response)
 	buf := metrics.NewBuffer(10)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 	return up, s, buf
 }

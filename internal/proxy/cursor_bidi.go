@@ -57,7 +57,7 @@ func (s *Server) cursorClientFor() *http.Client {
 	// Dial and TLS-handshake bounds come from the same config owner as the
 	// shared upstream client.
 	cfg := s.cfg()
-	dialer := upstreamDialer(cfg)
+	dial := upstreamDialContext(cfg)
 	// The configured band tops out at 64 MiB, so the uint32 wire field cannot
 	// overflow. Both Cursor transports honor the same response-header cap as
 	// the shared HTTP relay.
@@ -65,7 +65,7 @@ func (s *Server) cursorClientFor() *http.Client {
 	plain := &http2.Transport{
 		AllowHTTP: true,
 		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, addr)
+			return dial(ctx, network, addr)
 		},
 		PingTimeout:       cursorH2PingTimeout,
 		MaxHeaderListSize: headerListMax,
@@ -77,8 +77,27 @@ func (s *Server) cursorClientFor() *http.Client {
 				ctx, cancel = context.WithTimeout(ctx, cfg.UpstreamTLSHandshakeTimeout)
 				defer cancel()
 			}
-			tlsDialer := &tls.Dialer{NetDialer: dialer, Config: tlsCfg}
-			return tlsDialer.DialContext(ctx, network, addr)
+			raw, err := dial(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			config := tlsCfg
+			if config == nil {
+				config = &tls.Config{}
+			} else {
+				config = config.Clone()
+			}
+			if config.ServerName == "" {
+				if host, _, err := net.SplitHostPort(addr); err == nil {
+					config.ServerName = host
+				}
+			}
+			conn := tls.Client(raw, config)
+			if err := conn.HandshakeContext(ctx); err != nil {
+				raw.Close()
+				return nil, err
+			}
+			return conn, nil
 		},
 		PingTimeout:       cursorH2PingTimeout,
 		MaxHeaderListSize: headerListMax,
@@ -444,7 +463,8 @@ func (s *Server) openCursorHTTP(ctx context.Context, t *target, key string, clie
 		// trace dies with it - see upstreamTiming in relay_upstream.go, the shared owner.
 		timing := upstreamTiming{start: attemptStart}
 		pr, pw := io.Pipe()
-		upstreamCtx, cancel := context.WithCancel(httptrace.WithClientTrace(context.Background(), timing.trace(t.tlsPossible())))
+		baseCtx := withUpstreamPrivatePolicy(context.Background(), t.allowPrivate)
+		upstreamCtx, cancel := context.WithCancel(httptrace.WithClientTrace(baseCtx, timing.trace(t.tlsPossible())))
 		upstreamCancel := func() { cancel(); pr.Close(); pw.Close() }
 		runTarget, err := cursorRunURL(t)
 		if err != nil {

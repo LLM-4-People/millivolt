@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -27,7 +26,7 @@ func TestStreamVoidReplacedWithInBandError(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -64,7 +63,7 @@ func TestStreamToolCallsWithoutCallsReplaced(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -97,7 +96,7 @@ func TestStreamTruncatedAppendsInBandError(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -156,7 +155,7 @@ func TestStreamTruncatedEmptyRetried(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -232,7 +231,7 @@ func TestStreamRetryUpstreamErrorSurfacesCaptured(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0 // the re-send's 429 surfaces instead of retrying
 	cfg.QualityRetries = 1
 	srv := httptest.NewServer(New(cfg, buf))
@@ -503,7 +502,7 @@ func TestStreamProviderErrorOnEmptyStreamRetried(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -552,7 +551,7 @@ func TestStreamEngineOverloadedWrappedAsInvalidRequestRetried(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -596,7 +595,7 @@ func TestStreamOperatorErrorClassExtensionRetried(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.RetryableErrorClasses = []string{"model_warming_up"}
 	buf := metrics.NewBuffer(100)
 	srv := httptest.NewServer(New(cfg, buf))
@@ -629,7 +628,7 @@ func TestStreamOperatorErrorClassExtensionRetried(t *testing.T) {
 	}))
 	defer calls2.Close()
 	buf2 := metrics.NewBuffer(100)
-	srv2 := httptest.NewServer(New(config.Default(), buf2))
+	srv2 := httptest.NewServer(New(proxyTestConfig(), buf2))
 	defer srv2.Close()
 	_, got2 := streamRequest(t, srv2, calls2)
 	if got2 != errChunk {
@@ -656,7 +655,7 @@ func TestStreamProviderErrorNonRetryableNotRetried(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -693,7 +692,7 @@ func TestStreamInBandErrorAfterContentNotRetried(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)

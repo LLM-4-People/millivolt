@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -72,7 +71,7 @@ func TestTranslatedTokenCapSpellingsAccepted(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, tc.response)
 			buf := metrics.NewBuffer(8)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			cfg.ThinkingRetries = 0
 			s := New(cfg, buf)
@@ -105,7 +104,7 @@ func TestTranslatedTokenCapMalformedStillRejected(t *testing.T) {
 	for _, literal := range []string{"1.5", "1e9", `"1000000"`} {
 		t.Run(literal, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, translatedAnthropicCompletion)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			s := New(cfg, metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":` + literal + `}`

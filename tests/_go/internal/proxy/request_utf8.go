@@ -22,7 +22,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -152,7 +151,7 @@ func TestRequestSmallInvalidUTF8WithinAllowanceAccepted(t *testing.T) {
 
 	var calls atomic.Int32
 	var seen []byte
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		seen, _ = io.ReadAll(r.Body)
@@ -208,7 +207,7 @@ func TestRequestStringExpansionAllowanceBoundary(t *testing.T) {
 // the typed Anthropic decode, so no U+FFFD replacement is materialized.
 func TestRequestSmallInvalidUTF8TranslatedRejected(t *testing.T) {
 	var calls atomic.Int32
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
 		return nil, io.ErrUnexpectedEOF
@@ -243,7 +242,7 @@ func TestRequestInvalidUTF8MalformedJSONPassesThrough(t *testing.T) {
 
 	var calls atomic.Int32
 	var seen []byte
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		seen, _ = io.ReadAll(r.Body)
@@ -275,7 +274,7 @@ func TestRequestInvalidUTF8Returns400BeforeUpstream(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			p := New(config.Default(), metrics.Noop{})
+			p := New(proxyTestConfig(), metrics.Noop{})
 			p.client.Store(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				calls.Add(1)
 				return nil, io.ErrUnexpectedEOF

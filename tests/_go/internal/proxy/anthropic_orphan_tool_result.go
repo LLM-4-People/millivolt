@@ -21,7 +21,7 @@ const anthropicOrphanToolResultBody = `{"model":"m","messages":[` +
 func TestAnthropicOrphanToolResultPolicy(t *testing.T) {
 	t.Run("warn mode drops and reports", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", http.StatusOK, translatedAnthropicCompletion)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.QualityRetries = 0
 		cfg.ThinkingRetries = 0
 		s := New(cfg, metrics.Noop{})
@@ -41,7 +41,7 @@ func TestAnthropicOrphanToolResultPolicy(t *testing.T) {
 
 	t.Run("reject mode fails before upstream", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", http.StatusOK, translatedAnthropicCompletion)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.TranslationLoss = config.TranslationLossReject
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})

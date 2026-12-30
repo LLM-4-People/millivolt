@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -57,7 +56,7 @@ func TestTokenCapSpellingKeepsRequestMetadata(t *testing.T) {
 				t.Run(literal, func(t *testing.T) {
 					up := newFixtureUpstream(t, target.contentType, http.StatusOK, target.response)
 					buf := metrics.NewBuffer(8)
-					cfg := config.Default()
+					cfg := proxyTestConfig()
 					cfg.QualityRetries = 0
 					cfg.ThinkingRetries = 0
 					s := New(cfg, buf)
@@ -110,7 +109,7 @@ func TestTokenCapSpellingKeepsRequestMetadata(t *testing.T) {
 			for _, literal := range []string{"1.5", "1000001", `"1000000"`} {
 				t.Run("rejects "+literal, func(t *testing.T) {
 					up := newFixtureUpstream(t, target.contentType, http.StatusOK, target.response)
-					s := New(config.Default(), metrics.Noop{})
+					s := New(proxyTestConfig(), metrics.Noop{})
 					s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 					w := proxyRequest(t, s, "/v1/chat/completions", target.format, capMetadataBody(literal))
 					if w.Code != http.StatusBadRequest {

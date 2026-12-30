@@ -33,11 +33,20 @@ import (
 //   - TestCursorFiredSendTimeoutIsNotPaced (pause.go) keeps a one-second
 //     base so any FailSend retry would be unmistakable.
 func testConfig() *config.Config {
-	c := config.Default()
+	c := proxyTestConfig()
 	c.BaseBackoff = 5 * time.Millisecond
 	c.MaxBackoff = 10 * time.Millisecond
 	c.StormInitialBackoff = 5 * time.Millisecond
 	c.StormMaxBackoff = 10 * time.Millisecond
+	return c
+}
+
+// proxyTestConfig is config.Default() with private upstream destinations
+// allowed so local httptest fixtures remain reachable. Regressions that
+// exercise the shipped SSRF default call config.Default() directly.
+func proxyTestConfig() *config.Config {
+	c := config.Default()
+	c.AllowPrivateBaseURLs = true
 	return c
 }
 

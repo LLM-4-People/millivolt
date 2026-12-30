@@ -239,6 +239,10 @@ func (s *Server) writeTransportFailure(w http.ResponseWriter, rec *metrics.Recor
 	if s.writeStormQueueError(w, rec, inbound, err) {
 		return
 	}
+	if errors.Is(err, errPrivateUpstreamDestination) {
+		writeClientError(w, rec, inbound, typeInvalidRequestError, transportErrText(err), http.StatusBadRequest)
+		return
+	}
 	writeClientError(w, rec, inbound, typeUpstreamUnreachable, "upstream error: "+transportErrText(err), http.StatusBadGateway)
 }
 

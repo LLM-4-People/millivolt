@@ -74,7 +74,7 @@ func postChatBody(t *testing.T, srvURL, upstreamURL, body string) *http.Response
 // ensuredCfg builds a label-blind config whose profile carries the two zen
 // signature names plus the id templates, like the shipped opencode.ai entry.
 func ensuredCfg(label string) *config.Config {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{label: {
 		EnsureTools: []string{"bash", "read"},
 		Headers: map[string]string{

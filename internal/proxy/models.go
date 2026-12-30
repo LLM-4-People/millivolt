@@ -102,6 +102,7 @@ func (s *Server) serveModels(w http.ResponseWriter, r *http.Request, t *target, 
 	cfg := s.cfg()
 	ctx, cancel := context.WithTimeout(r.Context(), cfg.ModelsDiscoveryTimeout)
 	defer cancel()
+	ctx = withUpstreamPrivatePolicy(ctx, t.allowPrivate)
 	r = r.WithContext(ctx)
 	d := &modelsDiscovery{ctx: ctx, bytesLeft: int64(cfg.ModelsDiscoveryMaxBytes), pagesLeft: cfg.ModelsDiscoveryMaxPages, entriesLeft: cfg.ModelsDiscoveryMaxEntries, outputLimit: modelsDiscoveryOutputLimit(int64(cfg.ModelsDiscoveryMaxBytes), cfg.ModelsDiscoveryMaxEntries)}
 	defer d.releaseResponseBuffer()
@@ -196,6 +197,10 @@ func writeModelsError(w http.ResponseWriter, err error) {
 		writeResponseBufferBudget(w, nil, ir.Chat)
 		return
 	}
+	if errors.Is(err, errPrivateUpstreamDestination) {
+		writeProtocolHTTPError(w, ir.Chat, http.StatusBadRequest, typeInvalidRequestError, transportErrText(err))
+		return
+	}
 	writeProtocolHTTPError(w, ir.Chat, http.StatusBadGateway, typeAPIError, err.Error())
 }
 
@@ -248,6 +253,9 @@ func (s *Server) fetchModelsResponse(d *modelsDiscovery, req *http.Request, t *t
 	}
 	resp, err := s.httpClient().Do(req)
 	if err != nil {
+		if errors.Is(err, errPrivateUpstreamDestination) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("upstream error: %s", transportErrText(err))
 	}
 	defer resp.Body.Close()

@@ -20,7 +20,7 @@ import (
 func TestBridgeKeepsNativeAccountingAndSourceCost(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprint(stream), func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.Providers = map[string]config.ProviderOverride{"up.example": {CostKeys: []string{"billing.amount"}}}
 			s := New(cfg, metrics.NewBuffer(8))
 			rec := &metrics.Record{StatusCode: 200, Provider: "up.example"}
@@ -52,7 +52,7 @@ func TestBridgeKeepsNativeAccountingAndSourceCost(t *testing.T) {
 // cost key cannot survive re-encoding, so it must be captured from the original
 // payloads while the translated wire carries normalized usage.
 func TestTranslatedChatStreamKeepsSourceCost(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{"up.example": {CostKeys: []string{"billing.amount"}}}
 	s := New(cfg, metrics.NewBuffer(8))
 	rec := &metrics.Record{StatusCode: 200, Provider: "up.example"}
@@ -87,7 +87,7 @@ func TestBridgeToolAccountingCountsIdentityNotFragments(t *testing.T) {
 		`data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":4}}`,
 		`data: {"type":"message_stop"}`,
 	}, "\n\n") + "\n\n"
-	s := New(config.Default(), metrics.NewBuffer(8))
+	s := New(proxyTestConfig(), metrics.NewBuffer(8))
 	rec := &metrics.Record{StatusCode: 200}
 	w := httptest.NewRecorder()
 	resp := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
@@ -118,7 +118,7 @@ func (b *bridgeBlockingBody) Close() error { b.once.Do(func() { close(b.closed) 
 
 func TestBridgeClientFailureJoinsSourceObserver(t *testing.T) {
 	body := &bridgeBlockingBody{first: strings.NewReader("data: " + `{"type":"message_start","message":{"id":"req-a","model":"model-a"}}` + "\n\n"), closed: make(chan struct{})}
-	s := New(config.Default(), metrics.NewBuffer(8))
+	s := New(proxyTestConfig(), metrics.NewBuffer(8))
 	rec := &metrics.Record{StatusCode: 200}
 	done := make(chan struct{})
 	go func() {
@@ -171,7 +171,7 @@ func TestMultilineContentWirePreservation(t *testing.T) {
 		"data: {\ndata: " + `"choices":[{"delta":{"content":"hello"}}]` + "\ndata: }\n\n" +
 		"data: " + `{"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
 		"data: [DONE]\n\n"
-	s := New(config.Default(), metrics.NewBuffer(8))
+	s := New(proxyTestConfig(), metrics.NewBuffer(8))
 	w := httptest.NewRecorder()
 	rec := &metrics.Record{StatusCode: 200}
 	s.streamBody(t.Context(), w, strings.NewReader(wire), rec, false, false, &upstreamErrorRescue{}, ir.Chat)

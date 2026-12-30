@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
@@ -21,7 +20,7 @@ func TestNativeAnthropicUnrepresentableUsageInvalid(t *testing.T) {
 		`"usage":{"input_tokens":5000000000000000000,"cache_read_input_tokens":5000000000000000000,"output_tokens":1}}`
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, body)
 	buf := metrics.NewBuffer(10)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	w := proxyRequest(t, s, "/v1/messages", "", `{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
@@ -74,7 +73,7 @@ func TestNativeAnthropicZeroOutputUsageKeepsFoldedCounts(t *testing.T) {
 				`"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn",%s}`, tc.usage)
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, body)
 			buf := metrics.NewBuffer(10)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			w := proxyRequest(t, s, "/v1/messages", "", `{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
@@ -131,7 +130,7 @@ func TestNativeResponsesFailedStatusRecordsError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, tc.body)
 			buf := metrics.NewBuffer(10)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			w := proxyRequest(t, s, "/v1/responses", "", `{"model":"m","input":"hi"}`)

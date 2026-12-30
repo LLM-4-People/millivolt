@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -68,7 +67,7 @@ func TestNonStreamChoicesBound(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(10)
-	p := New(config.Default(), buf)
+	p := New(proxyTestConfig(), buf)
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -107,7 +106,7 @@ func TestNonStreamChoicesNormalMultiChoice(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(10)
-	p := New(config.Default(), buf)
+	p := New(proxyTestConfig(), buf)
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 

@@ -73,7 +73,7 @@ func proxyRequest(t *testing.T, s *Server, path, format, body string) *httptest.
 func TestAnthropicClientToChatUpstream(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", 200,
 		`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
@@ -117,7 +117,7 @@ func TestAnthropicClientToChatUpstream(t *testing.T) {
 func TestResponsesClientToChatUpstream(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", 200,
 		`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"m","instructions":"be brief","input":"hi","max_output_tokens":64}`
@@ -158,7 +158,7 @@ func TestResponsesClientToChatUpstream(t *testing.T) {
 func TestChatClientToResponsesUpstream(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", 200,
 		`{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"m","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"hello","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":64}`
@@ -199,7 +199,7 @@ func TestChatClientToResponsesUpstream(t *testing.T) {
 func TestSameProtocolPassthroughIsByteIdentical(t *testing.T) {
 	response := `{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2}}`
 	up := newFixtureUpstream(t, "application/json", 200, response)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`
@@ -227,7 +227,7 @@ func TestAnthropicClientStreamingFromChatUpstream(t *testing.T) {
 		`data: [DONE]`,
 		``,
 	}, "\n"))
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"m","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
@@ -272,7 +272,7 @@ func TestResponsesClientStreamingFromAnthropicUpstream(t *testing.T) {
 		`data: {"type":"message_stop"}`,
 		``,
 	}, "\n"))
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"claude","input":"hi","stream":true,"max_output_tokens":64}`
@@ -325,7 +325,7 @@ func TestTranslationLossPolicy(t *testing.T) {
 	t.Run("warn", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 		body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"seed":7}`
 		w := proxyRequest(t, s, "/v1/chat/completions", "anthropic", body)
@@ -342,7 +342,7 @@ func TestTranslationLossPolicy(t *testing.T) {
 
 	t.Run("reject", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200, `{}`)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.TranslationLoss = config.TranslationLossReject
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -387,7 +387,7 @@ func TestAnthropicDefaultMaxTokensInjection(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", 200, anthropicResponse)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.AnthropicDefaultMaxTokens = tc.defaultMax
 			s := New(cfg, metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -422,7 +422,7 @@ func TestResponseSideTranslationWarningsReachTheHeader(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"done"}],"stop_reason":"stop_sequence","stop_sequence":"END","usage":{"input_tokens":1,"output_tokens":1}}`)
 	}))
 	t.Cleanup(up.Close)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.URL}})
 
 	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"stop":["END"]}`
@@ -566,7 +566,7 @@ func TestAnthropicPassthroughKeepsDegenerateTurns(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "text/event-stream", 200, stream)
 			buf := metrics.NewBuffer(8)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			body := `{"model":"claude","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
@@ -623,7 +623,7 @@ func TestTruncatedAnthropicPassthroughRecordsTheFailure(t *testing.T) {
 	}, "\n")
 	up := newFixtureUpstream(t, "text/event-stream", 200, stream)
 	buf := metrics.NewBuffer(8)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"claude","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
@@ -659,7 +659,7 @@ func TestCursorTargetRejectsNonChatClient(t *testing.T) {
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", 200, `{}`)
-			s := New(config.Default(), metrics.Noop{})
+			s := New(proxyTestConfig(), metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			w := proxyRequest(t, s, tc.path, "cursor", tc.body)
 			if w.Code != http.StatusBadRequest {
@@ -683,7 +683,7 @@ func TestTranslatedClientRecordKeepsCompletionStructure(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", 200,
 		`{"id":"c1","object":"chat.completion","created":1,"model":"up-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`)
 	buf := metrics.NewBuffer(8)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`
@@ -721,7 +721,7 @@ func TestInFormatOverrideOwnsTheWireShape(t *testing.T) {
 	t.Run("same protocol passthrough uses the declared path", func(t *testing.T) {
 		response := `{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
 		up := newFixtureUpstream(t, "application/json", 200, response)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 		body := `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`
@@ -749,7 +749,7 @@ func TestInFormatOverrideOwnsTheWireShape(t *testing.T) {
 	t.Run("openai-chat alias selects the Chat endpoint", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 		body := `{"model":"m","messages":[{"role":"user","content":"hi"}]}`
@@ -770,7 +770,7 @@ func TestInFormatOverrideOwnsTheWireShape(t *testing.T) {
 
 	t.Run("unknown override is rejected", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200, `{}`)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[]}`))
@@ -790,7 +790,7 @@ func TestInFormatOverrideOwnsTheWireShape(t *testing.T) {
 	t.Run("reject opaque provider artifact", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.TranslationLoss = config.TranslationLossReject
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -822,7 +822,7 @@ func TestClientBodyRewriteUsesTheInboundShape(t *testing.T) {
 	t.Run("chat client override reaches a responses target", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"m","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.RequestOverrides = []config.RequestOverride{{Model: "m", Body: &config.OverrideBody{MaxTokens: cap(77)}}}
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -847,7 +847,7 @@ func TestClientBodyRewriteUsesTheInboundShape(t *testing.T) {
 	t.Run("anthropic body maps a completion-token override to max_tokens", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.RequestOverrides = []config.RequestOverride{{Model: "m", Body: &config.OverrideBody{MaxCompletionTokens: cap(88)}}}
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -872,7 +872,7 @@ func TestClientBodyRewriteUsesTheInboundShape(t *testing.T) {
 	t.Run("responses client override is not stamped as a chat cap", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.RequestOverrides = []config.RequestOverride{{Model: "m", Body: &config.OverrideBody{MaxTokens: cap(77)}}}
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -894,7 +894,7 @@ func TestClientBodyRewriteUsesTheInboundShape(t *testing.T) {
 	t.Run("chat control still receives ensured tool stubs", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.Providers = map[string]config.ProviderOverride{"fixture.example": {EnsureTools: []string{"bash"}}}
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -917,7 +917,7 @@ func TestClientBodyRewriteUsesTheInboundShape(t *testing.T) {
 	t.Run("anthropic body gets no chat tool stubs", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.Providers = map[string]config.ProviderOverride{"fixture.example": {EnsureTools: []string{"bash"}}}
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -944,7 +944,7 @@ func TestClientBodyRewriteUsesTheInboundShape(t *testing.T) {
 func TestResponsesPassthroughBoundsOutputCap(t *testing.T) {
 	body := `{"model":"m","input":"hi","max_output_tokens":1000001}`
 	up := newFixtureUpstream(t, "application/json", 200, `{}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 	w := proxyRequest(t, s, "/v1/responses", "", body)
 	if w.Code != http.StatusBadRequest {
@@ -994,7 +994,7 @@ func TestTranslationWarningsSurviveUpstreamHeader(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
 	}))
 	t.Cleanup(up.Close)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.URL}})
 
 	body := `{"model":"m","max_tokens":8,"top_k":5,"messages":[{"role":"user","content":"hi"}]}`
@@ -1055,7 +1055,7 @@ func TestPreCommitErrorsUseTheClientProtocol(t *testing.T) {
 
 	t.Run("anthropic decode failure", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200, `{}`)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 		body := `{"model":"m","max_tokens":8,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"f","input":[1,2]}]}]}`
 		w := proxyRequest(t, s, "/v1/messages", "openai", body)
@@ -1073,7 +1073,7 @@ func TestPreCommitErrorsUseTheClientProtocol(t *testing.T) {
 
 	t.Run("responses rejected loss", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200, `{}`)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.TranslationLoss = config.TranslationLossReject
 		s := New(cfg, metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
@@ -1095,7 +1095,7 @@ func TestPreCommitErrorsUseTheClientProtocol(t *testing.T) {
 
 	t.Run("anthropic hostile token cap", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200, `{}`)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 		body := `{"model":"m","max_tokens":1000001,"messages":[{"role":"user","content":"hi"}]}`
 		w := proxyRequest(t, s, "/v1/messages", "openai", body)
@@ -1113,7 +1113,7 @@ func TestPreCommitErrorsUseTheClientProtocol(t *testing.T) {
 	t.Run("anthropic translated transform failure", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"f","arguments":"not json"}}]},"finish_reason":"tool_calls"}]}`)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 		body := `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`
 		w := proxyRequest(t, s, "/v1/messages", "openai", body)
@@ -1139,7 +1139,7 @@ func TestTranslatedInBandErrorIsAFailure(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"error":{"message":"quota exhausted","type":"insufficient_quota","code":"insufficient_quota"}}`)
 		buf := metrics.NewBuffer(8)
-		s := New(config.Default(), buf)
+		s := New(proxyTestConfig(), buf)
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 		body := `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`
 		w := proxyRequest(t, s, "/v1/messages", "openai", body)
@@ -1168,7 +1168,7 @@ func TestTranslatedInBandErrorIsAFailure(t *testing.T) {
 	t.Run("responses upstream to chat client", func(t *testing.T) {
 		up := newFixtureUpstream(t, "application/json", 200,
 			`{"id":"resp_1","object":"response","status":"failed","error":{"code":"server_error","message":"boom"}}`)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 		body := `{"model":"m","messages":[{"role":"user","content":"hi"}]}`
 		w := proxyRequest(t, s, "/v1/chat/completions", "openai-responses", body)
@@ -1204,7 +1204,7 @@ func TestEncodedKnownRouteWithInFormatTranslation(t *testing.T) {
 			`{"id":"msg_1","type":"message","role":"assistant","model":"m",`+
 				`"content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn",`+
 				`"usage":{"input_tokens":3,"output_tokens":2}}`)
-		s := New(config.Default(), metrics.Noop{})
+		s := New(proxyTestConfig(), metrics.Noop{})
 		s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 		r := httptest.NewRequest(http.MethodPost, "http://proxy.example/v1%2Fchat%2Fcompletions",
@@ -1244,8 +1244,8 @@ func TestTranslatedFrameBufCoversEncoderCaps(t *testing.T) {
 		"responses stream":       providerformat.ResponsesStreamFrameMaxBytes,
 		"responses stream + pad": providerformat.ResponsesStreamFrameMaxBytes + 2*1024,
 	} {
-		if translatedFrameBufMax(int(config.Default().StreamEventMaxBytes)) < cap {
-			t.Fatalf("translatedFrameBufMax(int(config.Default().StreamEventMaxBytes)) = %d, want at least %s (%d)", translatedFrameBufMax(int(config.Default().StreamEventMaxBytes)), name, cap)
+		if translatedFrameBufMax(int(proxyTestConfig().StreamEventMaxBytes)) < cap {
+			t.Fatalf("translatedFrameBufMax(int(proxyTestConfig().StreamEventMaxBytes)) = %d, want at least %s (%d)", translatedFrameBufMax(int(proxyTestConfig().StreamEventMaxBytes)), name, cap)
 		}
 	}
 	// The derived frame bound must also cover the largest configurable event,
@@ -1264,7 +1264,7 @@ func TestUnknownPathInFormatTranslationEndToEnd(t *testing.T) {
 		`{"id":"msg_1","type":"message","role":"assistant","model":"m",`+
 			`"content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn",`+
 			`"usage":{"input_tokens":3,"output_tokens":2}}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	r := httptest.NewRequest(http.MethodPost, "http://proxy.example/openai/deployments/foo/chat/completions",
@@ -1309,7 +1309,7 @@ func TestChatClientUsageChunkFollowsRequest(t *testing.T) {
 data: {"type":"response.completed","response":{"id":"resp_1","model":"m","status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"Hi"}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}
 
 `)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	for _, tc := range []struct {
@@ -1350,7 +1350,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","model":"m","status
 func TestAnthropicAllEmptyRequestRejectedBeforeUpstream(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", 200,
 		`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	w := proxyRequest(t, s, "/v1/chat/completions", "anthropic",

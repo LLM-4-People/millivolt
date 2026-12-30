@@ -374,6 +374,9 @@ func outcomeClass(resp *http.Response, typ, code string) metrics.ErrorClass {
 // errors, an HTTP/2 peer demanding an incompatible ALPN (HTTP/1.1 required or
 // inadequate security), and other permanent failures.
 func isRetryableTransportErr(err error) bool {
+	if errors.Is(err, errPrivateUpstreamDestination) {
+		return false
+	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
 		// Retry transient DNS (timeout/temporary-servfail); NXDOMAIN is permanent.
@@ -414,6 +417,9 @@ func isRetryableTransportErr(err error) bool {
 // any client query string, which may carry sensitive values. Only the
 // underlying network error text is surfaced.
 func transportErrText(err error) string {
+	if errors.Is(err, errPrivateUpstreamDestination) {
+		return errPrivateUpstreamDestination.Error()
+	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		return ue.Err.Error()

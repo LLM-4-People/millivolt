@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -155,7 +154,7 @@ func TestTarpitErrorBodyReleasesChunkedInflightBudget(t *testing.T) {
 		{"quota_429_body_peek", http.StatusTooManyRequests},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.UpstreamStreamIdleTimeout = tarpitIdleBound
 			// One retry guarantees the 5xx drain path runs on the first
 			// attempt; the final attempt's body read is the second guarded
@@ -226,7 +225,7 @@ func TestTarpitErrorBodyReleasesChunkedInflightBudget(t *testing.T) {
 // body used to starve every later request; canceling at the shared idle bound
 // must release the slot so the healthy request proceeds.
 func TestTarpitBodylessErrorReleasesRequestSlot(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.UpstreamStreamIdleTimeout = tarpitIdleBound
 	cfg.MaxRetries = 1
 	cfg.BaseBackoff = time.Millisecond

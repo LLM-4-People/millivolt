@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -63,7 +62,7 @@ func TestResponsesTerminalBufferedAsEvent(t *testing.T) {
 			upstream := streamUpstream(t, responsesCreatedFrame, tc.tail)
 			defer upstream.Close()
 			buf := metrics.NewBuffer(8)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			status, got := streamRequestTo(t, srv, upstream, "/v1/responses",
@@ -123,7 +122,7 @@ func TestResponsesMismatchedTerminalNameOverDelta(t *testing.T) {
 	)
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/responses",
@@ -156,7 +155,7 @@ func TestResponsesMismatchedTerminalNameOverFailedData(t *testing.T) {
 	)
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/responses",
@@ -220,13 +219,13 @@ func TestResponsesOverBoundTerminalResolves(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			stream := responsesOverBoundTerminal(typed)
-			if len(stream) <= int(config.Default().StreamTerminalHoldMax) {
-				t.Fatalf("fixture is %d bytes, want above the configured hold (%d)", len(stream), int(config.Default().StreamTerminalHoldMax))
+			if len(stream) <= int(proxyTestConfig().StreamTerminalHoldMax) {
+				t.Fatalf("fixture is %d bytes, want above the configured hold (%d)", len(stream), int(proxyTestConfig().StreamTerminalHoldMax))
 			}
 			upstream := streamUpstream(t, stream)
 			defer upstream.Close()
 			buf := metrics.NewBuffer(8)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			status, got := streamRequestTo(t, srv, upstream, "/v1/responses",
@@ -271,9 +270,9 @@ func TestResponsesTypeLessBlankBoundaryOverBoundTerminalResolves(t *testing.T) {
 	for {
 		doc := prefix + strings.Repeat("x", pad) + suffix
 		base := len(eventName) + len("data: "+doc+"\n")
-		if base+2 > int(config.Default().StreamTerminalHoldMax) {
-			if base > int(config.Default().StreamTerminalHoldMax) {
-				t.Fatalf("fixture data line = %d bytes, want at most %d", base, int(config.Default().StreamTerminalHoldMax))
+		if base+2 > int(proxyTestConfig().StreamTerminalHoldMax) {
+			if base > int(proxyTestConfig().StreamTerminalHoldMax) {
+				t.Fatalf("fixture data line = %d bytes, want at most %d", base, int(proxyTestConfig().StreamTerminalHoldMax))
 			}
 			break
 		}
@@ -284,7 +283,7 @@ func TestResponsesTypeLessBlankBoundaryOverBoundTerminalResolves(t *testing.T) {
 	upstream := streamUpstream(t, stream)
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/responses",
@@ -325,7 +324,7 @@ func TestResponsesFirstEventTypeLessLateTerminalName(t *testing.T) {
 	upstream := streamUpstream(t, stream)
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/responses",
@@ -375,7 +374,7 @@ func TestResponsesLateTerminalEventNameKeepsOrder(t *testing.T) {
 			upstream := streamUpstream(t, stream)
 			defer upstream.Close()
 			buf := metrics.NewBuffer(8)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			status, got := streamRequestTo(t, srv, upstream, "/v1/responses",
