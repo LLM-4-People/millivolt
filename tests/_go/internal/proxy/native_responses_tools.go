@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -28,7 +27,7 @@ func TestNativeResponsesProviderToolCallRecorded(t *testing.T) {
 			body := nativeResponsesCallBody(typ)
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, body)
 			buf := metrics.NewBuffer(10)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			w := proxyRequest(t, s, "/v1/responses", "", `{"model":"m","input":"hi"}`)
@@ -60,7 +59,7 @@ func TestResponsesProviderToolWarningReachesTranslatedClient(t *testing.T) {
 	body := nativeResponsesCallBody("custom_tool_call")
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, body)
 	buf := metrics.NewBuffer(10)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	w := proxyRequest(t, s, "/v1/chat/completions", "openai-responses", `{"model":"m","messages":[{"role":"user","content":"hi"}]}`)
@@ -97,7 +96,7 @@ func TestResponsesMCPCallCountedOnce(t *testing.T) {
 			upstream := streamUpstream(t, tc.added, tc.terminal)
 			defer upstream.Close()
 			buf := metrics.NewBuffer(10)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			status, got := streamRequestTo(t, srv, upstream, "/v1/responses", `{"model":"m","stream":true,"input":"hi"}`)

@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -49,7 +48,7 @@ func TestNonStreamingLatePacerCancelsUpstreamOnGone(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.SSEKeepaliveInterval = 20 * time.Millisecond
 	p := New(cfg, metrics.Noop{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
@@ -99,7 +98,7 @@ func TestNonStreamingSSEKeepalive(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.SSEKeepaliveInterval = 25 * time.Millisecond
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
 	defer srv.Close()

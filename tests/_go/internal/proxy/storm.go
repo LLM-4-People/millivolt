@@ -20,7 +20,7 @@ import (
 )
 
 func stormTestConfig() *config.Config {
-	c := config.Default()
+	c := proxyTestConfig()
 	c.StormEnabled = true
 	c.StormMinSamples = 1
 	c.StormInitialBackoff = 15 * time.Millisecond

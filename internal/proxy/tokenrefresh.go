@@ -173,6 +173,7 @@ func jwtExpiring(token string, now time.Time) bool {
 // the switch is on the same identity the dashboard groups by; unknown
 // providers are rejected here and the caller passes the original key through.
 func refreshAccessToken(ctx context.Context, t *target, refreshToken string, maxBytes int64) (refreshedTokens, error) {
+	ctx = withUpstreamPrivatePolicy(ctx, t.allowPrivate)
 	switch t.provider {
 	case "x.ai":
 		return refreshXAI(ctx, refreshToken, maxBytes)

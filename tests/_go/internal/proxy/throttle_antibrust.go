@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -34,7 +33,7 @@ func throttleRow(t *testing.T, p *Server, provider string) map[string]any {
 // explicit false / empty / 0s turns off only that field, and a patch that
 // never names the ramp leaves the stored pair intact.
 func TestThrottleAntiBurstRoundTripAndPartialMerge(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 
 	if rr := postThrottle(t, p, `{"provider":"alpha.example","concurrency":4,"anti_burst":true,"ramp_duration":"10s"}`); rr.Code != http.StatusOK {
 		t.Fatalf("set ramp: %d %s", rr.Code, rr.Body.String())
@@ -92,7 +91,7 @@ func TestThrottleAntiBurstRoundTripAndPartialMerge(t *testing.T) {
 // header-written policy must retain the operator's ramp in memory and in the
 // persisted document.
 func TestThrottleHeaderPreservesAntiBurstPolicy(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -155,7 +154,7 @@ func TestThrottleRampDurationGrammar(t *testing.T) {
 		{"garbage", "soon", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := New(config.Default(), metrics.Noop{})
+			p := New(proxyTestConfig(), metrics.Noop{})
 			store := &countingThrottlePersist{}
 			p.attachThrottlePersist(store)
 			deferThrottleWriter(p)
@@ -231,7 +230,7 @@ func TestValidateLimitRampDuration(t *testing.T) {
 // named, are absent from GET, and are omitted from the persisted document, so
 // a policy that never opted in keeps its pre-feature bytes.
 func TestThrottleAntiBurstDefaultsOff(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -264,7 +263,7 @@ func TestThrottleAntiBurstDefaultsOff(t *testing.T) {
 // from promising a policy the scheduler drops: an explicit on-ramp needs a live
 // cap, while the off spellings may travel with the clear of the last cap.
 func TestThrottleAntiBurstRequiresActiveLimit(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &countingThrottlePersist{}
 	p.attachThrottlePersist(store)
 	deferThrottleWriter(p)
@@ -313,7 +312,7 @@ func TestThrottleAntiBurstRequiresActiveLimit(t *testing.T) {
 // a wrong type, and the case alias of the new field are all rejected before
 // any policy changes.
 func TestThrottleAntiBurstStrictDecode(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	for _, body := range []string{
 		`{"provider":"alpha.example","concurrency":4,"anti_bursts":true}`,
 		`{"provider":"alpha.example","concurrency":4,"ramp_duration":10}`,

@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -73,7 +72,7 @@ func prettyEventLines(payload, lines int) []byte {
 // wire plus the elapsed relay time.
 func streamPrettyBodyTime(t *testing.T, body []byte) (string, time.Duration) {
 	t.Helper()
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{StatusCode: http.StatusOK}
 	var uerr upstreamErrorRescue
 	w := httptest.NewRecorder()
@@ -122,7 +121,7 @@ func TestStreamPrettyPrintedTerminalEventStaysOneEvent(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequest(t, srv, upstream)
@@ -154,7 +153,7 @@ func TestStreamSeparatesCompleteEventsWithoutABlank(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequest(t, srv, upstream)

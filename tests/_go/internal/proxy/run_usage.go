@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -32,7 +31,7 @@ func TestCompletedReaderRetainsFreshTurnUsage(t *testing.T) {
 			}
 			// Usage and data are already decoded when the HTTP response driver
 			// begins. A caller-side reset here erased fast fresh-run usage.
-			p := New(config.Default(), metrics.Noop{})
+			p := New(proxyTestConfig(), metrics.Noop{})
 			rec := &metrics.Record{ID: "fixture", StatusCode: 200, Start: time.Now()}
 			w := httptest.NewRecorder()
 			p.driveRun(t.Context(), w, run, stream, rec, cursorTurnRender{model: "m", estimate: func() int64 { return 3 }, includeUsage: true}, false, nil)

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -79,7 +78,7 @@ func TestResponsesNonCleanTerminalPartialArgumentsRecord(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, tc.source)
 			buf := metrics.NewBuffer(8)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.MaxRetries = 0
 			cfg.QualityRetries = 0
 			cfg.ThinkingRetries = 0

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -46,7 +45,7 @@ func anthropicToolCallBurst(calls int) []byte {
 func TestTranslatedGeneratedBodySkipsAggregateToolCallBound(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, chatCompletionBody)
 	buf := metrics.NewBuffer(8)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	request := anthropicToolCallBurst(format.WireToolCallsMax + 1)
@@ -73,7 +72,7 @@ func TestTranslatedGeneratedBodySkipsAggregateToolCallBound(t *testing.T) {
 
 	// The exact generated document at the client boundary is still bounded:
 	// the broad skip belongs to the proxy's own output, not to clients.
-	control := New(config.Default(), metrics.Noop{})
+	control := New(proxyTestConfig(), metrics.Noop{})
 	control.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 	r := proxyRequest(t, control, "/v1/chat/completions", "", string(translated))
 	if r.Code != http.StatusBadRequest {

@@ -4,7 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -13,7 +12,7 @@ import (
 // the known-name vocabulary through the shared commit owner, and releasing it
 // must release the pin again.
 func TestQuotaHoldPinsItsProvider(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	if !p.addQuotaHold(scheduler.PolicyTarget{Provider: "quota-provider"}, "quota") {
 		t.Fatal("addQuotaHold refused")
 	}

@@ -288,8 +288,13 @@ func resolveTarget(r *http.Request, cfg *config.Config) (*target, error) {
 		t.extraHeader = http.Header(m)
 	}
 
-	if len(cfg.AllowedBaseURLs) > 0 && !allowed(t.baseURL, cfg.AllowedBaseURLs) {
+	allowlisted := len(cfg.AllowedBaseURLs) > 0 && allowed(t.baseURL, cfg.AllowedBaseURLs)
+	if len(cfg.AllowedBaseURLs) > 0 && !allowlisted {
 		return nil, fmt.Errorf("base URL %q not in allowed list", clientEcho(t.baseURL))
+	}
+	t.allowPrivate = cfg.AllowPrivateBaseURLs || allowlisted
+	if !t.allowPrivate && isPrivateUpstreamHost(parsed.Hostname()) {
+		return nil, privateBaseURLError(t.baseURL)
 	}
 	// provider_aliases re-key a derived label the operator has merged into a
 	// canonical one. Applied here - the single choke point every

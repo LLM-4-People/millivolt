@@ -35,7 +35,7 @@ type pacerCaptureRun struct {
 
 func newPacerCaptureProxy(t *testing.T, maxBytes int64, mutate ...func(*config.Config)) (*Server, *metrics.Buffer) {
 	t.Helper()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxConcurrent = 1
 	cfg.MaxQueueWait = 80 * time.Millisecond
 	cfg.SSEKeepaliveInterval = time.Millisecond

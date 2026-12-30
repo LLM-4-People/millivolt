@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -28,7 +27,7 @@ func TestCompletionsPromptStreamTextHealthy(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/completions",
@@ -69,7 +68,7 @@ func TestStreamRefusalOnlyStopHealthy(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -98,7 +97,7 @@ func TestStreamFunctionCallOnlyStopHealthy(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -126,7 +125,7 @@ func TestStreamEmptyRefusalStopStillVoid(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -162,7 +161,7 @@ func TestStreamInBandErrorAfterReasoningRescuedOnThinkingBudget(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -195,7 +194,7 @@ func TestStreamInBandErrorAfterReasoningZeroBudgetVerbatim(t *testing.T) {
 	upstream := streamUpstream(t, thinkingFrame+errChunk)
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.ThinkingRetries = 0
 	buf := metrics.NewBuffer(100)
 	srv := httptest.NewServer(New(cfg, buf))
@@ -228,7 +227,7 @@ func TestStreamTerminalHoldOverflowReasoningOnlyCommitsVerbatim(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
@@ -273,7 +272,7 @@ func TestStreamMixedBudgetRescues(t *testing.T) {
 			defer upstream.Close()
 
 			buf := metrics.NewBuffer(100)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			_, got := streamRequest(t, srv, upstream)
@@ -325,7 +324,7 @@ func TestNonStreamMixedBudgetRescues(t *testing.T) {
 			defer upstream.Close()
 
 			buf := metrics.NewBuffer(100)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
@@ -372,7 +371,7 @@ func TestNonStreamReasoningOnlyThinkingZeroSurfaces502(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.ThinkingRetries = 0
 	cfg.QualityRetries = 1
 	srv := httptest.NewServer(New(cfg, buf))

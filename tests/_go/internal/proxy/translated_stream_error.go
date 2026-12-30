@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/sse"
 )
@@ -27,7 +26,7 @@ func translatedSSEFixture(t *testing.T, native string) (*httptest.Server, *httpt
 	}))
 	t.Cleanup(upstream.Close)
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	t.Cleanup(srv.Close)
 	return upstream, srv, buf
 }

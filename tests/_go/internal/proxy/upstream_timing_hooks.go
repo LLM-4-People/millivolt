@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -61,7 +60,7 @@ func TestUpstreamTLSTraceWithUppercaseBaseURL(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(16)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(upstream.Client())
 	base := strings.ToUpper(upstream.URL[:5]) + upstream.URL[5:]
 

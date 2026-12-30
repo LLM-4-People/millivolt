@@ -11,14 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/storage"
 )
 
 func storedProxyForTest(t *testing.T) (*Server, *metrics.Buffer, *storage.Store) {
 	t.Helper()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	store, err := storage.Open(filepath.Join(t.TempDir(), "requests.db"), storage.Options{
 		WriteChanCap: cfg.StorageWriteChanCap, BatchCap: cfg.StorageBatchCap,
 		FlushInterval: cfg.StorageFlushInterval, QueryTimeout: cfg.StorageQueryTimeout,

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/logging/logtest"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
@@ -55,7 +54,7 @@ func TestPassthroughTerminalFinalizesAtDone(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(16)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 	// Close the upstream hold before srv.Close waits on its handler; a failing
 	// assertion must not deadlock the test process.
@@ -103,7 +102,7 @@ func TestTranslatedTerminalFinalizesAtDone(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(16)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 	// Close the upstream hold before srv.Close waits on its handler; a failing
 	// assertion must not deadlock the test process.
@@ -147,7 +146,7 @@ func TestResponsesFailedRelayedVerbatim(t *testing.T) {
 	upstream := streamUpstream(t, chunks...)
 	defer upstream.Close()
 	buf := metrics.NewBuffer(16)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 	_, got := streamRequestTo(t, srv, upstream, "/v1/responses", `{"model":"m","stream":true,"input":"hi"}`)
 	if !strings.Contains(got, "response.failed") || !strings.Contains(got, "upstream exploded") {
@@ -190,7 +189,7 @@ func TestResponsesTruncationNotRetried(t *testing.T) {
 	}))
 	defer upstream.Close()
 	buf := metrics.NewBuffer(16)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 	_, got := streamRequestTo(t, srv, upstream, "/v1/responses", `{"model":"m","stream":true,"input":"hi"}`)
 	if calls.Load() != 1 {
@@ -216,7 +215,7 @@ func TestResponsesTruncationNotRetried(t *testing.T) {
 // TestTranslatedPostTerminalDebrisStaysSuccess pins ADV-C: debris after the
 // translated terminal marker never rewrites a completed record as an error.
 func TestTranslatedPostTerminalDebrisStaysSuccess(t *testing.T) {
-	debris := "data: " + strings.Repeat("x", int(config.Default().StreamEventMaxBytes)+1024) + "\n\n"
+	debris := "data: " + strings.Repeat("x", int(proxyTestConfig().StreamEventMaxBytes)+1024) + "\n\n"
 	native := strings.Join([]string{
 		`data: {"type":"message_start","message":{"id":"msg-post","model":"claude-test","usage":{"input_tokens":4}}}`,
 		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"before"}}`,
@@ -281,7 +280,7 @@ func pauseStateNames(t *testing.T, hold map[string]any, field string) []string {
 // an edit that names only clients keeps the hold's providers, and an explicit
 // empty providers array is the only way to clear that dimension.
 func TestPausePartialEditPreservesOmittedScope(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.pause.providers.add("alpha.example")
 	p.pause.clients.add("client-a")
 
@@ -350,7 +349,7 @@ func TestPausePartialEditPreservesOmittedScope(t *testing.T) {
 // failure reports the warning without logging a successful stop.
 func TestDebugStopFailureLogsFailure(t *testing.T) {
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "debug-stop-log.db"))
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.AttachPausePersist(store)
 
 	rr := httptest.NewRecorder()

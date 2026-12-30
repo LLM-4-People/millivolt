@@ -119,7 +119,7 @@ Soft cap on Go runtime managed memory (heap, stacks, runtime), applied once at s
 
 ## Request
 
-Inbound body cap, tool-call history bound, SSRF allowlist, optional body-preview, token-refresh response cap, and debug-capture retention.
+Inbound body cap, tool-call history bound, SSRF allowlist and private-destination guard, optional body-preview, token-refresh response cap, and debug-capture retention.
 
 #### `max_request_bytes`
 
@@ -143,7 +143,17 @@ Allowed base URLs · `strings`
 
 Default `[]` · Accepted - · Hot-reloads
 
-SSRF allowlist of upstream base URLs. Empty allows any target (single trusted operator). An entry admits only the same scheme, host and port once the scheme's default port is filled in, plus that entry's path and its children, so a port-less entry does not admit other ports on the host. Each entry must be an absolute URL whose prefix is literally lowercase http:// or https://, with a lowercase hostname, no userinfo, query, fragment or trailing slash, and a port after a hostname in 1..65535.
+SSRF allowlist of upstream base URLs. Empty allows any public target (single trusted operator); private and loopback targets still need allow_private_base_urls. An entry admits only the same scheme, host and port once the scheme's default port is filled in, plus that entry's path and its children, so a port-less entry does not admit other ports on the host.
+
+Each entry must be an absolute URL whose prefix is literally lowercase http:// or https://, with a lowercase hostname, no userinfo, query, fragment or trailing slash, and a port after a hostname in 1..65535.
+
+#### `allow_private_base_urls`
+
+Allow private base URLs · `bool`
+
+Default `false` · Accepted - · Hot-reloads
+
+Permit X-Proxy-Base-URL targets in loopback, private, link-local, multicast, unspecified or other non-public address space without an explicit allowed_base_urls entry. Default false blocks those destinations, including hostnames that resolve to them, to prevent SSRF. Set true only for a trusted single-operator deployment or list exact private targets in allowed_base_urls instead.
 
 #### `capture_body_preview`
 

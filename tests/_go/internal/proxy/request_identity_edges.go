@@ -9,13 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
 func TestResponsesEmptyInputRejectedByChatTarget(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	for _, input := range []string{`[]`, `""`} {
@@ -38,7 +37,7 @@ func TestResponsesInstructionsOnlyProxy(t *testing.T) {
 		`"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, response)
 	buf := metrics.NewBuffer(8)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	w := proxyRequest(t, s, "/v1/responses", "openai", `{"model":"m","instructions":"be nice"}`)
@@ -56,7 +55,7 @@ func TestResponsesInstructionsOnlyProxy(t *testing.T) {
 
 func TestResponseFormatNameRejectedBeforeUpstream(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	name := strings.Repeat("a", 65)

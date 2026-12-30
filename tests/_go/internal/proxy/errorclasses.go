@@ -3,7 +3,6 @@ package proxy
 import (
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -17,7 +16,7 @@ import (
 // the relay.
 func TestRetryableUpstreamErrorClass(t *testing.T) {
 	newServer := func(ext ...string) *Server {
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.RetryableErrorClasses = ext
 		return New(cfg, metrics.Noop{})
 	}

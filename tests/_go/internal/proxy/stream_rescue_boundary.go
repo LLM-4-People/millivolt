@@ -16,7 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -89,7 +88,7 @@ func TestRescueClosesPendingSSEEvent(t *testing.T) {
 			defer upstream.Close()
 
 			buf := metrics.NewBuffer(100)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			status, got := streamRequest(t, srv, upstream)
@@ -174,7 +173,7 @@ func TestDegenerateErrorClosesPendingSSEEvent(t *testing.T) {
 			defer upstream.Close()
 
 			buf := metrics.NewBuffer(100)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			status, got := streamRequest(t, srv, upstream)
@@ -286,7 +285,7 @@ func TestReasoningRescueClosesPartialEventBeforeRetry(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequest(t, srv, upstream)
@@ -661,7 +660,7 @@ func TestTerminalTailSkipsPreContentRescue(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	buf := metrics.NewBuffer(100)
 	srv := httptest.NewServer(New(cfg, buf))
 	defer srv.Close()
@@ -839,7 +838,7 @@ func TestTerminalHoldFramesAfterFlushedDataLine(t *testing.T) {
 	body := &splitChunkReader{chunks: [][]byte{contentLine, finishLine}}
 	w := &flushRecorder{}
 	rec := &metrics.Record{StatusCode: http.StatusOK}
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	var uerr upstreamErrorRescue
 	if rescue := s.streamBody(context.Background(), w, body, rec, false, false, &uerr, ir.Chat); rescue != rescueNone {
 		t.Fatalf("rescue = %v, want none", rescue)

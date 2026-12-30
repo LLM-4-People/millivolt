@@ -52,7 +52,7 @@ func TestDisconnectWriterCountsPartialWrite(t *testing.T) {
 }
 
 func TestNonStreamBodyCountsPartialWrite(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{StatusCode: http.StatusOK}
 	w := &partialResponseWriter{n: 2, err: io.ErrClosedPipe}
 	s.nonStreamBody(context.Background(), w, strings.NewReader("hello"), rec)
@@ -65,7 +65,7 @@ func TestNonStreamBodyCountsPartialWrite(t *testing.T) {
 }
 
 func TestCommitSpooledBodyCountsPartialWrite(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{StatusCode: http.StatusOK}
 	w := &partialResponseWriter{n: 2, err: io.ErrClosedPipe}
 	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}}
@@ -79,7 +79,7 @@ func TestCommitSpooledBodyCountsPartialWrite(t *testing.T) {
 }
 
 func TestTranslatedNonStreamCountsPartialWrite(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{StatusCode: http.StatusOK}
 	w := &partialResponseWriter{n: 2, err: io.ErrClosedPipe}
 	body := `{"id":"c1","object":"chat.completion","created":1,"model":"m",` +
@@ -135,7 +135,7 @@ func TestDegenerateEmittersCountPartialWrite(t *testing.T) {
 // the bytes a client accepts before disconnecting, like every other client
 // write.
 func TestTranslatedUpstreamErrorCountsPartialWrite(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{StatusCode: http.StatusInternalServerError}
 	w := &partialResponseWriter{n: 2, err: io.ErrClosedPipe}
 	body := `{"error":{"message":"upstream exploded","type":"api_error"}}`
@@ -207,7 +207,7 @@ func TestStreamAbortDuringTerminalHoldKeepsAccounting(t *testing.T) {
 			[]byte("data: [DONE]\n\n"),
 		}}
 	}
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{"p": {CostKeys: []string{"usage.cost"}}}
 	s := New(cfg, metrics.Noop{})
 
@@ -258,7 +258,7 @@ func TestStreamAbortOnACanceledContextStampsTheOutcome(t *testing.T) {
 	}}
 	w := &failAfterStreamWriter{remaining: 1000}
 	rec := &metrics.Record{StatusCode: http.StatusOK}
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	var uerr upstreamErrorRescue
 	if rescue := s.streamBody(ctx, w, body, rec, false, false, &uerr, ir.Chat); rescue != rescueNone {
 		t.Fatalf("rescue = %v, want none", rescue)
@@ -287,7 +287,7 @@ func TestStreamBodyCountsPartialWrite(t *testing.T) {
 	}}
 	w := &partialStreamWriter{n: 2, err: io.ErrClosedPipe}
 	rec := &metrics.Record{StatusCode: http.StatusOK}
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	var uerr upstreamErrorRescue
 	if rescue := s.streamBody(context.Background(), w, body, rec, false, false, &uerr, ir.Chat); rescue != rescueNone {
 		t.Fatalf("rescue = %v, want none", rescue)

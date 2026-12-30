@@ -15,7 +15,7 @@ import (
 
 func TestAnthropicOverlongDocumentTitleRejected(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, anthropicStopFixtureResponse)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})

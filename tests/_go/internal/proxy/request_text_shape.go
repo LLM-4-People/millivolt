@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -41,7 +40,7 @@ func TestResponsesMalformedTextKeepsRecord(t *testing.T) {
 		t.Run(shape.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, upstreamBody)
 			buf := metrics.NewBuffer(10)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			body := responsesTextShapeRequest(shape.value)
 			w := proxyRequest(t, s, "/v1/responses", "", body)
@@ -92,7 +91,7 @@ func TestResponsesMalformedTextKeepsRecord(t *testing.T) {
 		`"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
 	chatUp := newFixtureUpstream(t, "application/json", http.StatusOK, chatBody)
 	chatBuf := metrics.NewBuffer(10)
-	chatSrv := New(config.Default(), chatBuf)
+	chatSrv := New(proxyTestConfig(), chatBuf)
 	chatSrv.client.Store(&http.Client{Transport: rewriteTransport{target: chatUp.server.URL}})
 	chatRequest := `{"model":"m","max_tokens":64,"temperature":0.7,` +
 		`"tools":[{"type":"function","function":{"name":"lookup","parameters":{}}}],` +

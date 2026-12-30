@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -52,7 +51,7 @@ func TestHookPublishSerializesSeededHoldAndThrottleDispatch(t *testing.T) {
 	// A live publisher recorder: publishUpdate must actually read the
 	// record for the race window to exist (metrics.Noop publishes nothing).
 	buf := metrics.NewBuffer(512)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	// Saturate the provider's request budget so every request parks behind
 	// OnThrottle while one admit per refill tick drains the queue.
 	s.scheduler.SetPolicy(scheduler.Throttle{

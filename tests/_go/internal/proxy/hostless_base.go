@@ -12,13 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
 func TestHostlessBaseURLRejected(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, chatCompletionBody)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	post := func(base string) *httptest.ResponseRecorder {
@@ -41,7 +40,7 @@ func TestHostlessBaseURLRejected(t *testing.T) {
 	}
 
 	// A hostless base must not be admitted by an allowlist either.
-	allowCfg := config.Default()
+	allowCfg := proxyTestConfig()
 	allowCfg.AllowedBaseURLs = []string{"http://fixture.example"}
 	allowed := New(allowCfg, metrics.Noop{})
 	allowed.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})

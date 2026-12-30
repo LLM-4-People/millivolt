@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -66,7 +65,7 @@ func dirtyTestThrottle(t *testing.T, p *Server) {
 // generation dirty and stops instead of hammering the closed handle until
 // shutdown.
 func TestThrottlePersisterStopsOnClosedStore(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &failingThrottlePersist{err: errors.New("sql: database is closed")}
 	p.attachThrottlePersist(store)
 	fastThrottleRetries(p)
@@ -88,7 +87,7 @@ func TestThrottlePersisterStopsOnClosedStore(t *testing.T) {
 // TestThrottlePersisterRetriesBusyStore is the other half: a busy store is
 // transient, so the ladder keeps trying well past a single attempt.
 func TestThrottlePersisterRetriesBusyStore(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	store := &failingThrottlePersist{err: errFakeBusy}
 	p.attachThrottlePersist(store)
 	fastThrottleRetries(p)
@@ -114,7 +113,7 @@ func TestThrottlePersisterRetriesBusyStore(t *testing.T) {
 // classifier or the fake drifts from the driver.
 func TestThrottlePersisterStopsOnRealClosedStore(t *testing.T) {
 	store, _ := openProxyTestStore(t, filepath.Join(t.TempDir(), "closed-sink.db"))
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.attachThrottlePersist(store)
 	fastThrottleRetries(p)
 	t.Cleanup(func() { _ = p.CloseThrottlePersist(context.Background()) })

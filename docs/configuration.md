@@ -8,6 +8,8 @@ the settings schema, request overrides and sub-conversation tracking.
 > header value is operator-supplied and stamped onto a request whose
 > destination the caller chooses with `X-Proxy-Base-URL`. Back up before an
 > intentional rename, and review both sections before enabling them.
+> Non-public upstream destinations are refused by default; list local providers
+> in `allowed_base_urls` or opt in with `allow_private_base_urls: true`.
 
 ## Configuration and CLI
 

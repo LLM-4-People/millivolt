@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -71,7 +70,7 @@ func TestResponsesPrettyTerminalNoBlank(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := newFixtureUpstream(t, "text/event-stream", http.StatusOK, tc.stream)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			cfg.ThinkingRetries = 0
 			buf := metrics.NewBuffer(8)

@@ -285,6 +285,9 @@ PACKAGE_SELECTORS: dict[str, tuple[str, ...]] = {
         "TestRequestOverridesOversizeRewriteFailsClosed",
         "TestSubConversationsStripAndOverrideShareOneRewrite",
         "TestSubConversationsStripOnlySkipNamesItsFeature",
+        # The dialer policy test accepts its allowed loopback connection from
+        # a fixture goroutine while the guarded dial runs on the test goroutine.
+        "TestGuardedDialer*",
     ),
     # Cond-var wait/send, storm backoff, holds and leases. Cheap enough to run
     # the complete package under race.

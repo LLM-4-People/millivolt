@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -41,7 +40,7 @@ func duplicateMetadataBody(objects ...string) string {
 func TestChatDuplicateMetadataAggregateBounded(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", 200,
 		`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	atLimit := duplicateMetadataBody(metadataObject("k", 10_000))
@@ -83,7 +82,7 @@ func TestChatDuplicateMetadataAggregateBounded(t *testing.T) {
 func TestChatMetadataMergePaths(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", 200,
 		`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	// The raw member total is over the cap, but the same 6,000 keys repeat:

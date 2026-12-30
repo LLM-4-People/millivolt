@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
@@ -35,7 +34,7 @@ func (r *pauseSignalRecorder) PublishLive(_ string, rec *metrics.Record) {
 }
 
 func TestRetryHoldDoesNotCommitSSEForJSON(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 1
 	recorder := &pauseSignalRecorder{paused: make(chan struct{})}
 	var calls atomic.Int32
