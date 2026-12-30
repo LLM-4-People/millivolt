@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/sse"
@@ -45,7 +44,7 @@ func abortShapeRecord(t *testing.T, body io.Reader, remaining int) *metrics.Reco
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{StatusCode: http.StatusOK}
 	var uerr upstreamErrorRescue
 	s.streamBody(ctx, &failAfterStreamWriter{remaining: remaining}, body, rec, false, false, &uerr, ir.Chat)

@@ -15,7 +15,7 @@ import (
 
 func TestResponsesUserToolCallLossRejectMode(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})

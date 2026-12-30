@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -88,7 +87,7 @@ func (w *benchmarkResponseSink) Flush()                      {}
 // proxyRequestFixture builds the in-process proxy and its canned upstream for
 // the ServeHTTP cost benchmark and its allocation ceiling.
 func proxyRequestFixture(input, frames int) (*Server, string, string) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	s := New(cfg, metrics.NewBuffer(cfg.HistorySize))
 	payload := benchmarkRequestBody(input)
 	response := strings.Repeat("data: {\"choices\":[{\"delta\":{\"content\":\"hello world \"}}]}\n\n", frames) +

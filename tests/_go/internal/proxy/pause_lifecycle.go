@@ -11,7 +11,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -31,7 +30,7 @@ func pausePost(t *testing.T, p *Server, body string) map[string]any {
 
 func TestPauseStaleTimerCannotRemoveExtendedHold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := New(config.Default(), metrics.Noop{})
+		p := New(proxyTestConfig(), metrics.Noop{})
 		defer p.applyHolds(nil)
 		until := time.Now().Add(time.Second)
 		p.applyHolds([]persistedPause{{ID: "hold", All: true, Until: until}})
@@ -53,7 +52,7 @@ func TestPauseStaleTimerCannotRemoveExtendedHold(t *testing.T) {
 }
 
 func TestPauseConcurrentPartialEditsPreserveLatestFields(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	defer p.applyHolds(nil)
 	for i := 0; i < 40; i++ {
 		p.applyHolds([]persistedPause{{ID: "hold", Clients: []string{"client"}, Duration: "1h", Until: time.Now().Add(time.Hour), MaxQueued: 1}})
@@ -75,7 +74,7 @@ func TestPauseConcurrentPartialEditsPreserveLatestFields(t *testing.T) {
 
 func TestPauseOmittedDurationPreservesAbsoluteDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := New(config.Default(), metrics.Noop{})
+		p := New(proxyTestConfig(), metrics.Noop{})
 		defer p.applyHolds(nil)
 		until := time.Now().Add(time.Hour)
 		p.applyHolds([]persistedPause{{ID: "hold", All: true, Until: until}})
@@ -96,7 +95,7 @@ func TestPauseOmittedDurationPreservesAbsoluteDeadline(t *testing.T) {
 }
 
 func TestPauseInvalidIdentifiersAndScopesFailClosed(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.applyHolds([]persistedPause{{All: true}})
 	defer p.applyHolds(nil)
 	for _, body := range []string{
@@ -128,7 +127,7 @@ func (w *pauseBlockedWriter) Write(b []byte) (int, error) {
 func (w *pauseBlockedWriter) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
 
 func TestPauseEditDoesNotWaitForQueuedClientWrite(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.applyHolds([]persistedPause{{All: true}})
 	id := p.PauseSnapshot()["holds"].([]map[string]any)[0]["id"].(string)
 	ctx, cancel := context.WithCancel(context.Background())

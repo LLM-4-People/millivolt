@@ -74,7 +74,7 @@ var clientClassCases = []clientClassCase{
 func serveClientClassCase(t *testing.T, tc clientClassCase, mutate func(*config.Config)) *httptest.ResponseRecorder {
 	t.Helper()
 	up := newFixtureUpstream(t, "application/json", tc.status, tc.body)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	// No transparent retries: this test observes the surfaced error, not the
 	// ladder (the ladder's classification is pinned elsewhere).
 	cfg.MaxRetries = 0
@@ -159,7 +159,7 @@ func TestSuppressClientRetriesWinsOverTheClassAdvice(t *testing.T) {
 func TestOperatorRateLimitExtensionDrivesRetryAndClass(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusBadRequest,
 		`{"error":{"type":"gateway_throttle","message":"slow down at the gateway"}}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 1
 	cfg.RateLimitErrorClasses = []string{"gateway_throttle"}
 	cfg.ClientErrorClass = config.ClientErrorClassHeader
@@ -217,7 +217,7 @@ func TestClientErrorClassTransportFailure(t *testing.T) {
 		{"header timeout", timeoutRoundTripper{}, string(metrics.ClassTimeout)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.MaxRetries = 0
 			cfg.ClientErrorClass = config.ClientErrorClassHeader
 			s := New(cfg, metrics.Noop{})
@@ -246,7 +246,7 @@ func TestClientErrorClassTransportFailure(t *testing.T) {
 func TestClientErrorClassSurvivesTranslation(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusBadRequest,
 		`{"error":{"code":"tier_limit_exceeded","message":"membership rpm limit exceeded: 101/100 resets 2026-11-03T23:11:00Z"}}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.ClientErrorClass = config.ClientErrorClassHeader
 	s := New(cfg, metrics.Noop{})

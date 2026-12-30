@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -41,7 +40,7 @@ func assertFlatErrorDecodes(t *testing.T, h http.HandlerFunc, body string, wantS
 }
 
 func TestOperatorMutationErrorBodiesDecode(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	// The strict decoder's duplicate-key rejection embeds the offending key
 	// in the message: a quoted key reaches the body through the error cause.
 	assertFlatErrorDecodes(t, s.HandlePause, `{"paused":true,"Paused":true}`, http.StatusBadRequest)

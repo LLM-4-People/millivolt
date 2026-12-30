@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -36,7 +35,7 @@ func TestAcceptedAndEmptyStatusesRelayVerbatim(t *testing.T) {
 				}
 				up := newFixtureUpstream(t, "application/json", status, response)
 				buf := metrics.NewBuffer(8)
-				s := New(config.Default(), buf)
+				s := New(proxyTestConfig(), buf)
 				s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 				w := proxyRequest(t, s, route.path, route.format, route.body)
@@ -82,7 +81,7 @@ func TestTranslatedStreamingNonCompletionKeepsUpstreamType(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, tc.contentType, tc.status, tc.body)
 			buf := metrics.NewBuffer(8)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			body := `{"model":"m","stream":true,"max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`
@@ -123,7 +122,7 @@ func TestStreamingRetryNonCompletionStatusStaysInBand(t *testing.T) {
 	}))
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/chat/completions",

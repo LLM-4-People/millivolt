@@ -173,7 +173,7 @@ func (b *countingResponseBody) Close() error { return nil }
 // release restores capacity.
 func TestTranslatedNonStreamResponseBudgetRefusesBeforeReadAndReleases(t *testing.T) {
 	upstreamBody := []byte(`{"id":"msg_1","model":"claude","role":"assistant","content":[{"type":"text","text":"bonjour"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":1}}`)
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.respBudget.set(int64(len(upstreamBody)))
 
 	first := &gatedResponseBody{started: make(chan struct{}), release: make(chan struct{}), data: upstreamBody}
@@ -254,7 +254,7 @@ func TestTranslatedNonStreamResponseBudgetRefusesBeforeReadAndReleases(t *testin
 // TestResponseBufferBudgetHotReload pins that max_inflight_response_bytes is
 // wired through the same live reload path as the inbound body budget.
 func TestResponseBufferBudgetHotReload(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxInflightResponseBytes = config.MaxInflightResponseBytesMin
 	p := New(cfg, metrics.Noop{})
 	if got := p.respBudget.limit.Load(); got != int64(config.MaxInflightResponseBytesMin) {
@@ -454,7 +454,7 @@ func TestInflightBodyBudgetChargesTheAdmittedHint(t *testing.T) {
 // and 503 only for a body that fits the cap.
 func TestReadRequestHintBudgetRefusalBoundsRetention(t *testing.T) {
 	const maxBytes = 1 << 20
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	for _, tc := range []struct {
 		name    string
 		size    int
@@ -528,7 +528,7 @@ func TestInflightBudgetThroughTheHandler(t *testing.T) {
 	upstream, _ := mockUpstream(t, false)
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxInflightBodyBytes = config.MaxInflightBodyBytesMin // 1 MiB
 	cfg.MaxRequestBytes = 1 << 20
 	s := New(cfg, metrics.Noop{})
@@ -621,7 +621,7 @@ func TestInflightBudgetThroughTheHandler(t *testing.T) {
 
 	// A body that crosses the budget mid-upload is refused with 503 and
 	// Retry-After, in a retryable error class, and the charge is returned.
-	cfg2 := config.Default()
+	cfg2 := proxyTestConfig()
 	cfg2.MaxInflightBodyBytes = config.MaxInflightBodyBytesMin // 1 MiB
 	cfg2.MaxRequestBytes = 2 << 20
 	s2 := New(cfg2, metrics.Noop{})
@@ -719,7 +719,7 @@ func TestOversizedBodyStillAnswers413UnderBudgetPressure(t *testing.T) {
 	upstream, _ := mockUpstream(t, false)
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxInflightBodyBytes = config.MaxInflightBodyBytesMin // 1 MiB
 	cfg.MaxRequestBytes = 1024                                // legal minimum
 	s := New(cfg, metrics.Noop{})

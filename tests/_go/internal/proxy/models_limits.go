@@ -75,7 +75,7 @@ func TestModelsDiscoveryExactByteBoundaryAcrossFormats(t *testing.T) {
 	for _, shape := range []string{"openai", "anthropic", "cursor"} {
 		for _, overflow := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/overflow=%v", shape, overflow), func(t *testing.T) {
-				cfg := config.Default()
+				cfg := proxyTestConfig()
 				cfg.ModelsDiscoveryMaxBytes = config.ModelsDiscoveryMaxBytesMin
 				p := New(cfg, metrics.Noop{})
 				n := int(cfg.ModelsDiscoveryMaxBytes)
@@ -105,7 +105,7 @@ func TestModelsDiscoveryExactByteBoundaryAcrossFormats(t *testing.T) {
 }
 
 func TestModelsDiscoveryNonSuccessBodyIsBounded(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	b := &modelsCountBody{Reader: bytes.NewReader(bytes.Repeat([]byte{'x'}, 128))}
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 503, Header: make(http.Header), Body: b, Request: r}, nil
@@ -133,7 +133,7 @@ func TestModelsDiscoveryGzipDecodedBytesAreBounded(t *testing.T) {
 		w.Write(compressed.Bytes())
 	}))
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.ModelsDiscoveryMaxBytes = config.ModelsDiscoveryMaxBytesMin
 	p := New(cfg, metrics.Noop{})
 	r := modelsLimitRequest("openai")
@@ -148,7 +148,7 @@ func TestModelsDiscoveryGzipDecodedBytesAreBounded(t *testing.T) {
 func TestModelsDiscoveryAggregatePageAndByteLimits(t *testing.T) {
 	for _, limit := range []string{"exact", "bytes", "pages", "same-cursor", "cycle"} {
 		t.Run(limit, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.ModelsDiscoveryMaxBytes = config.ModelsDiscoveryMaxBytesMin
 			cfg.ModelsDiscoveryMaxPages = 3
 			if limit == "pages" {
@@ -204,7 +204,7 @@ func TestModelsDiscoveryAggregatePageAndByteLimits(t *testing.T) {
 }
 
 func TestModelsDiscoveryMissingContinuationFails(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return modelHTTPResponse(r, []byte(`{"data":[{"id":"m"}],"has_more":true}`)), nil
 	})})
@@ -218,7 +218,7 @@ func TestModelsDiscoveryMissingContinuationFails(t *testing.T) {
 func TestModelsDiscoveryEnrichmentSharesBudgetAndDegrades(t *testing.T) {
 	for _, limit := range []string{"none", "bytes", "pages"} {
 		t.Run(limit, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.ModelsDiscoveryMaxBytes = config.ModelsDiscoveryMaxBytesMin
 			cfg.Providers = map[string]config.ProviderOverride{"provider.example": {ModelsPath: "/metadata", ModelsKeys: map[string]string{"input_modalities": "detail"}}}
 			if limit == "pages" {
@@ -274,7 +274,7 @@ func TestModelsDiscoveryEnrichmentSharesEntryBudget(t *testing.T) {
 		{"metadata alone over remaining", 9_999, 2, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.Providers = map[string]config.ProviderOverride{"provider.example": {
 				ModelsPath: "/metadata",
 				ModelsKeys: map[string]string{"input_modalities": "detail"},
@@ -337,7 +337,7 @@ func TestModelsDiscoveryDeadlineCoversBodiesAcrossFormats(t *testing.T) {
 		for _, shortParent := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short-parent=%v", shape, shortParent), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					cfg := config.Default()
+					cfg := proxyTestConfig()
 					cfg.ModelsDiscoveryTimeout = time.Second
 					p := New(cfg, metrics.Noop{})
 					var b *modelsWaitBody
@@ -375,7 +375,7 @@ func TestModelsDiscoveryDeadlineCoversBodiesAcrossFormats(t *testing.T) {
 // deadline at all.
 func TestModelsDiscoveryHonorsConfiguredTimeoutBeyondReadFallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.ModelsDiscoveryTimeout = 5 * time.Minute
 		bodyDelay := cfg.WholeDocumentReadTimeout + 30*time.Second
 		body := &delayedReadBody{
@@ -417,7 +417,7 @@ func TestModelsDiscoveryHonorsConfiguredTimeoutBeyondReadFallback(t *testing.T) 
 
 func TestModelsDiscoveryDeadlineAndLimitsDoNotResetBetweenPages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.ModelsDiscoveryTimeout = time.Second
 		cfg.ModelsDiscoveryMaxPages = 2
 		p := New(cfg, metrics.Noop{})
@@ -449,7 +449,7 @@ func TestModelsDiscoveryDeadlineAndLimitsDoNotResetBetweenPages(t *testing.T) {
 func TestModelsConfiguredHeadersAcrossFormats(t *testing.T) {
 	for _, shape := range []string{"openai", "anthropic", "cursor"} {
 		t.Run(shape, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.Providers = map[string]config.ProviderOverride{"provider.example": {Headers: map[string]string{"X-Required": "fixture", "X-Unit-Key": "configured-key", "Content-Type": "operator-type", "Anthropic-Version": "operator-version"}, ModelsPath: "/metadata", ModelsKeys: map[string]string{"input_modalities": "detail"}}}
 			p := New(cfg, metrics.Noop{})
 			calls := 0
@@ -498,7 +498,7 @@ func TestModelsConfiguredHeadersAcrossFormats(t *testing.T) {
 // capacity for the retry. The reservation stays held until the discovery
 // document has been written.
 func TestModelsDiscoveryResponseBufferBudgetRefusesBeforeRead(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	raw := bytes.Repeat([]byte{'x'}, 50)
 	p.respBudget.set(int64(len(raw)))
 
@@ -580,7 +580,7 @@ func TestAnthropicModelsDiscoveryUsesResolvedAuthHeader(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			p := New(cfg, metrics.Noop{})
 			calls := 0
 			p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

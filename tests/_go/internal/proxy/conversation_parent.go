@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -73,7 +72,7 @@ func TestParentConversationCaptureAndTransparency(t *testing.T) {
 	}))
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	for _, declared := range []bool{false, true} {
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 		r.Header.Set(hdrBaseURL, upstream.URL)
@@ -127,7 +126,7 @@ func TestParentConversationHeaderCannotBeInjected(t *testing.T) {
 	if !isProxyControlHeader("x-PrOxY-PaReNt-SeSsIoN") {
 		t.Fatal("parent header is not stripped at shared owner")
 	}
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set(hdrParentSession, "forwarded")
 	target := &target{baseURL: "https://fixture.example", authHeader: "Authorization", extraHeader: http.Header{hdrParentSession: []string{"injected"}}}

@@ -58,7 +58,7 @@ func TestSuppressClientRetriesStampsTerminalRelays(t *testing.T) {
 			w.WriteHeader(status)
 			w.Write([]byte(`{"error":{"message":"no","type":"api_error","code":"none"}}`))
 		}))
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.MaxRetries = 0 // relay the provider's terminal status immediately
 		cfg.SuppressClientRetries = true
 		srv := newSuppressServer(t, cfg)
@@ -78,7 +78,7 @@ func TestSuppressClientRetriesStampsTerminalRelays(t *testing.T) {
 // directive too; successes never do, on either surface (the event-stream
 // upstream exercises the committed-200 streaming path).
 func TestSuppressClientRetriesCoversProxyErrorsAndSkipsSuccess(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.SuppressClientRetries = true
 	srv := newSuppressServer(t, cfg)
@@ -148,7 +148,7 @@ func TestSuppressClientRetriesOffByDefaultStaysTransparent(t *testing.T) {
 		w.Write([]byte(`{"error":{"message":"no","type":"api_error","code":"none"}}`))
 	}))
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	srv := newSuppressServer(t, cfg)
 	defer srv.Close()
@@ -180,7 +180,7 @@ func TestSuppressClientRetriesHotReloadFlipsNextResponse(t *testing.T) {
 	// flip, not the group's exhausted-failure pacing. The tiny base keeps
 	// that incidental follow-up first-send pace near-zero too; the
 	// assertions are header-only.
-	base := config.Default()
+	base := proxyTestConfig()
 	base.MaxRetries = 0
 	base.BaseBackoff = 5 * time.Millisecond
 	s := New(base, metrics.NewBuffer(10))

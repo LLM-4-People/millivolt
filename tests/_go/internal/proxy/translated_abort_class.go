@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/sse"
@@ -33,7 +32,7 @@ func translatedAbortRecord(t *testing.T, body io.Reader, w http.ResponseWriter) 
 	if !ok {
 		t.Fatal("writer does not flush")
 	}
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{StatusCode: http.StatusOK}
 	s.streamBodyTranslated(ctx, w, body, rec, flusher, ir.Chat, 1<<20)
 	return rec

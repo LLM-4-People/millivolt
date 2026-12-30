@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -26,7 +25,7 @@ func TestPauseStreamSendsSSEKeepalive(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.applyHolds([]persistedPause{{All: true}})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
@@ -83,7 +82,7 @@ func TestQueueStreamSendsSSEKeepalive(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxConcurrent = 1
 	p := New(cfg, metrics.Noop{})
 	srv := httptest.NewServer(p)
@@ -167,7 +166,7 @@ func TestStreamKeepaliveDuringIdle(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.SSEKeepaliveInterval = 20 * time.Millisecond
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
 	defer srv.Close()
@@ -206,7 +205,7 @@ func TestQueueWaitExceededAfterKeepaliveEmitsSSEError(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxConcurrent = 1
 	cfg.MaxQueueWait = 80 * time.Millisecond
 	p := New(cfg, metrics.Noop{})
@@ -271,7 +270,7 @@ func TestSlowUpstreamJSONErrorKeepsStatus(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.SSEKeepaliveInterval = 15 * time.Millisecond
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))

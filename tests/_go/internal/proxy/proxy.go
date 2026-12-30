@@ -147,14 +147,14 @@ func TestCapturedRequestConcurrentAccess(t *testing.T) {
 
 func proxyServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	return httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 }
 
 func TestPassthroughStreaming(t *testing.T) {
 	upstream, captured := mockUpstream(t, true)
 	defer upstream.Close()
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	reqBody := `{"model":"model-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`
@@ -293,7 +293,7 @@ func TestBodyPreserved(t *testing.T) {
 	upstream, captured := mockUpstream(t, false)
 	defer upstream.Close()
 	buf := metrics.NewBuffer(100)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	body := `{"model":"model-a","messages":[{"role":"user","content":"hi"}]}`
@@ -418,7 +418,7 @@ func TestAllowedBaseURLs(t *testing.T) {
 	upstream, _ := mockUpstream(t, false)
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.AllowedBaseURLs = []string{"https://api.alpha.example"}
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
 	defer srv.Close()
@@ -522,7 +522,7 @@ func TestProviderFromURL(t *testing.T) {
 // and field maps all see one entity. Labels here are neutral fixtures - the
 // mechanism is provider-agnostic.
 func TestResolveTargetAppliesProviderAlias(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.ProviderAliases = map[string]string{"old.example": "new.example"}
 	r := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions", nil)
 	r.Header.Set("X-Proxy-Base-URL", "https://api.old.example/v1")
@@ -546,7 +546,7 @@ func TestResolveTargetAppliesProviderAlias(t *testing.T) {
 	// No alias map at all: derivation unchanged.
 	r3 := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions", nil)
 	r3.Header.Set("X-Proxy-Base-URL", "https://api.old.example/v1")
-	tgt3, err := resolveTarget(r3, config.Default())
+	tgt3, err := resolveTarget(r3, proxyTestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -917,7 +917,7 @@ func TestResponsePreviewGatedOnConfig(t *testing.T) {
 		// Default (off): no preview may be recorded.
 		upstream, _ := mockUpstream(t, stream)
 		buf := metrics.NewBuffer(10)
-		srv := httptest.NewServer(New(config.Default(), buf))
+		srv := httptest.NewServer(New(proxyTestConfig(), buf))
 
 		req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","stream":`+strconv.FormatBool(stream)+`,"messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("X-Proxy-Base-URL", upstream.URL)
@@ -940,7 +940,7 @@ func TestResponsePreviewGatedOnConfig(t *testing.T) {
 
 		// Enabled: a bounded preview is captured.
 		upstream2, _ := mockUpstream(t, stream)
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.CaptureBodyPreview = true
 		buf2 := metrics.NewBuffer(10)
 		srv2 := httptest.NewServer(New(cfg, buf2))
@@ -977,7 +977,7 @@ func TestReloadHotAppliesTunables(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(10)
-	base := config.Default()
+	base := proxyTestConfig()
 	base.CaptureBodyPreview = false
 	base.MaxRetries = 1
 	srv := httptest.NewServer(New(base, buf))
@@ -995,7 +995,7 @@ func TestReloadHotAppliesTunables(t *testing.T) {
 	}
 
 	// Reload with new values.
-	updated := config.Default()
+	updated := proxyTestConfig()
 	updated.MaxRetries = 7
 	updated.CaptureBodyPreview = true
 	updated.MaxBackoff = 5 * time.Minute
@@ -1046,7 +1046,7 @@ func TestReloadHotAppliesTunables(t *testing.T) {
 // mutate the config an in-flight request is still reading (the Providers map and
 // AllowedBaseURLs slice must be independent across snapshots).
 func TestReloadDoesNotMutateLiveSnapshot(t *testing.T) {
-	base := config.Default()
+	base := proxyTestConfig()
 	base.AllowedBaseURLs = []string{"https://a.example.com"}
 	base.Providers = map[string]config.ProviderOverride{
 		"one": {CostKeys: []string{"usage.cost"}},
@@ -1059,7 +1059,7 @@ func TestReloadDoesNotMutateLiveSnapshot(t *testing.T) {
 	beforeKey := before.Providers["one"].CostKeys[0]
 
 	// Reload a config that reuses the same map/slice values with different content.
-	next := config.Default()
+	next := proxyTestConfig()
 	next.AllowedBaseURLs = []string{"https://b.example.com"}
 	next.Providers = map[string]config.ProviderOverride{
 		"one": {CostKeys: []string{"usage.charge"}},

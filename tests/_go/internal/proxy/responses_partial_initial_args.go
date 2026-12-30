@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -86,7 +85,7 @@ data: {"type":"error","code":"overloaded","message":"busy"}
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, tc.source)
 			buf := metrics.NewBuffer(8)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			cfg.ThinkingRetries = 0
 			s := New(cfg, buf)

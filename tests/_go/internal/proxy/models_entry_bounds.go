@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -64,10 +63,10 @@ func compactModelListID(n int, id string) []byte {
 // materialized, with an explicit 502 and no partial list.
 func TestModelsDiscoveryEntryLimitFailsClosedWithBoundedAllocation(t *testing.T) {
 	raw := compactModelList(650_000)
-	if len(raw) > int(config.Default().ModelsDiscoveryMaxBytes) {
+	if len(raw) > int(proxyTestConfig().ModelsDiscoveryMaxBytes) {
 		t.Fatalf("fixture body = %d bytes, want <= the default discovery cap", len(raw))
 	}
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return modelHTTPResponse(r, raw), nil
 	})})
@@ -120,10 +119,10 @@ func wideModelEnvelope(n int, entries string) []byte {
 // small served list.
 func TestModelsDiscoveryUnrelatedEnvelopeMembersStayBounded(t *testing.T) {
 	raw := wideModelEnvelope(650_000, `{"id":"model-one","context_length":4096},{"id":"model-two"}`)
-	if len(raw) > int(config.Default().ModelsDiscoveryMaxBytes) {
+	if len(raw) > int(proxyTestConfig().ModelsDiscoveryMaxBytes) {
 		t.Fatalf("fixture body = %d bytes, want <= the default discovery cap", len(raw))
 	}
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return modelHTTPResponse(r, raw), nil
 	})})
@@ -299,7 +298,7 @@ func TestModelsDiscoveryEnvelopeShapes(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			entries, constructed, err := unwrapEntries([]byte(tc.body), config.Default().ModelsDiscoveryMaxEntries, tc.keys...)
+			entries, constructed, err := unwrapEntries([]byte(tc.body), proxyTestConfig().ModelsDiscoveryMaxEntries, tc.keys...)
 			if err != nil {
 				t.Fatalf("unwrapEntries error = %v, want none", err)
 			}
@@ -340,7 +339,7 @@ func TestModelsDiscoveryEnvelopeScanNormalListsKeepsOpenAIAndAnthropic(t *testin
 		},
 	} {
 		t.Run(tc.shape, func(t *testing.T) {
-			p := New(config.Default(), metrics.Noop{})
+			p := New(proxyTestConfig(), metrics.Noop{})
 			p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				return modelHTTPResponse(r, []byte(tc.body)), nil
 			})})
@@ -373,12 +372,12 @@ func TestModelsDiscoveryEntryLimitBoundary(t *testing.T) {
 		entries    int
 		wantStatus int
 	}{
-		{"at limit", config.Default().ModelsDiscoveryMaxEntries, http.StatusOK},
-		{"over limit", config.Default().ModelsDiscoveryMaxEntries + 1, http.StatusBadGateway},
+		{"at limit", proxyTestConfig().ModelsDiscoveryMaxEntries, http.StatusOK},
+		{"over limit", proxyTestConfig().ModelsDiscoveryMaxEntries + 1, http.StatusBadGateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := compactModelList(tc.entries)
-			p := New(config.Default(), metrics.Noop{})
+			p := New(proxyTestConfig(), metrics.Noop{})
 			p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				return modelHTTPResponse(r, raw), nil
 			})})
@@ -412,7 +411,7 @@ func TestModelsDiscoveryEntryLimitBoundary(t *testing.T) {
 // than the old fixed 16 MiB cap is served when the configured cap allows it.
 func TestModelsDiscoveryOutputFollowsConfiguredCap(t *testing.T) {
 	const bodyTarget = 17 << 20
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.ModelsDiscoveryMaxBytes = 20 << 20
 	raw := compactModelListID(1, strings.Repeat("x", bodyTarget-len(`{"data":[{"id":""}]}`)))
 	if len(raw) > int(cfg.ModelsDiscoveryMaxBytes) {
@@ -451,10 +450,10 @@ func TestModelsDiscoveryOutputDoesNotHTMLEscape(t *testing.T) {
 	const entries = 500
 	id := strings.Repeat("<&>", 8000/3+1)[:8000]
 	raw := compactModelListID(entries, id)
-	if len(raw) > int(config.Default().ModelsDiscoveryMaxBytes) {
+	if len(raw) > int(proxyTestConfig().ModelsDiscoveryMaxBytes) {
 		t.Fatalf("fixture body = %d bytes, want <= the default discovery cap", len(raw))
 	}
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return modelHTTPResponse(r, raw), nil
 	})})
@@ -492,10 +491,10 @@ func TestModelsDiscoveryOutputLimitFailsClosedBeforeCommit(t *testing.T) {
 	// default 8 MiB cap plus the 5 MiB normalization allowance.
 	id := strings.Repeat("\xff", 5<<20)
 	raw := compactModelListID(1, id)
-	if len(raw) > int(config.Default().ModelsDiscoveryMaxBytes) {
+	if len(raw) > int(proxyTestConfig().ModelsDiscoveryMaxBytes) {
 		t.Fatalf("fixture body = %d bytes, want <= the default discovery cap", len(raw))
 	}
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return modelHTTPResponse(r, raw), nil
 	})})
@@ -517,8 +516,8 @@ func TestModelsDiscoveryOutputLimitFailsClosedBeforeCommit(t *testing.T) {
 // materializes one map per model, so an over-budget unary response fails with
 // bounded allocation.
 func TestModelsDiscoveryCursorEntryLimitFailsBeforeMapConstruction(t *testing.T) {
-	raw := cursorModelsBody(config.Default().ModelsDiscoveryMaxEntries + 1)
-	p := New(config.Default(), metrics.Noop{})
+	raw := cursorModelsBody(proxyTestConfig().ModelsDiscoveryMaxEntries + 1)
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return modelHTTPResponse(r, raw), nil
 	})})
@@ -540,9 +539,9 @@ func TestModelsDiscoveryCursorEntryLimitFailsBeforeMapConstruction(t *testing.T)
 	// the maps costs about 9.6 MiB; the preflight parse stays under 6 MiB.
 	const allocBound = 8 << 20
 	if alloc > allocBound {
-		t.Fatalf("cursor entry-limit rejection allocated %d bytes for %d entries, want <= %d", alloc, config.Default().ModelsDiscoveryMaxEntries+1, allocBound)
+		t.Fatalf("cursor entry-limit rejection allocated %d bytes for %d entries, want <= %d", alloc, proxyTestConfig().ModelsDiscoveryMaxEntries+1, allocBound)
 	}
-	t.Logf("cursor entry-limit rejection: entries=%d alloc=%d", config.Default().ModelsDiscoveryMaxEntries+1, alloc)
+	t.Logf("cursor entry-limit rejection: entries=%d alloc=%d", proxyTestConfig().ModelsDiscoveryMaxEntries+1, alloc)
 }
 
 // cursorModelsBody builds a raw GetUsableModelsResponse carrying n ModelDetails
@@ -580,11 +579,11 @@ func TestModelsDiscoveryAnthropicAggregateEntryLimit(t *testing.T) {
 		wantStatus int
 		wantCalls  int
 	}{
-		{"aggregate at limit", config.Default().ModelsDiscoveryMaxEntries / 2, http.StatusOK, 2},
-		{"aggregate over limit", config.Default().ModelsDiscoveryMaxEntries/2 + 1, http.StatusBadGateway, 2},
+		{"aggregate at limit", proxyTestConfig().ModelsDiscoveryMaxEntries / 2, http.StatusOK, 2},
+		{"aggregate over limit", proxyTestConfig().ModelsDiscoveryMaxEntries/2 + 1, http.StatusBadGateway, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := New(config.Default(), metrics.Noop{})
+			p := New(proxyTestConfig(), metrics.Noop{})
 			calls := 0
 			p.client.Store(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++

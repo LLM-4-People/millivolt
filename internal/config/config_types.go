@@ -125,12 +125,20 @@ type Config struct {
 	// non-empty, only targets whose scheme, host and port equal an entry, and
 	// whose path falls under that entry's path, are accepted; this mitigates
 	// SSRF if the proxy is reachable by untrusted clients. Empty (default)
-	// allows any target, appropriate for a single trusted operator. Each entry
-	// must be an absolute http:// or https:// URL with a non-empty host
+	// allows any public target, appropriate for a single trusted operator. Each
+	// entry must be an absolute http:// or https:// URL with a non-empty host
 	// (validated on load): the runtime matcher compares the authority exactly
 	// after filling in the scheme's default port, so a port-less entry admits
-	// the default port only, never every port on that host.
+	// the default port only, never every port on that host. An explicit entry
+	// also admits its own private or loopback targets.
 	AllowedBaseURLs []string `yaml:"allowed_base_urls" json:"allowed_base_urls"`
+
+	// AllowPrivateBaseURLs permits upstream base URLs whose host is a literal
+	// or resolved loopback, private, link-local, multicast, unspecified or
+	// other non-public address without an explicit allowed_base_urls entry.
+	// Default false blocks those destinations to prevent SSRF; list exact
+	// private targets in allowed_base_urls instead of enabling this broadly.
+	AllowPrivateBaseURLs bool `yaml:"allow_private_base_urls" json:"allow_private_base_urls"`
 
 	// CaptureBodyPreview enables storing a short preview of the last user
 	// prompt and (for non-streaming) the response text in the metrics record.

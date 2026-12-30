@@ -32,7 +32,7 @@ func (c *captureRoundTripper) RoundTrip(r *http.Request) (*http.Response, error)
 
 func TestXProxyHeadersRejectsTransportModeHeaders(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
@@ -76,7 +76,7 @@ func TestConfiguredTransportModeHeadersAreStripped(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		upstreamLabel(upstream.URL): {Headers: map[string]string{
 			"Accept-Encoding": "gzip",
@@ -121,7 +121,7 @@ func TestRequestOverrideTransportHeadersStripped(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.RequestOverrides = []config.RequestOverride{{
 		Headers: map[string]string{
 			"Accept-Encoding": "br",
@@ -155,7 +155,7 @@ func TestRequestOverrideTransportHeadersStripped(t *testing.T) {
 
 func TestModelDiscoveryStripsTransportHeaders(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, `{"data":[{"id":"m"}]}`)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		"fixture.example": {Headers: map[string]string{
 			"Accept-Encoding": "gzip",
@@ -187,7 +187,7 @@ func TestModelDiscoveryStripsTransportHeaders(t *testing.T) {
 }
 
 func TestCursorIdentityStripsTransportHeaders(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		"fixture.example": {Headers: map[string]string{
 			"Accept-Encoding": "gzip",
@@ -221,7 +221,7 @@ func TestCursorIdentityStripsTransportHeaders(t *testing.T) {
 // would otherwise leave every test green.
 func TestAuthHeaderRejectsTransportModeHeaders(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, chatCompletionBody)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	post := func(name string) *httptest.ResponseRecorder {

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/plugincred"
 )
@@ -33,7 +32,7 @@ func TestPluginHookFinalizeOrderAndCredentialBinding(t *testing.T) {
 	}
 
 	buf := metrics.NewBuffer(100)
-	srv := New(config.Default(), buf)
+	srv := New(proxyTestConfig(), buf)
 	type hookCapture struct {
 		recID    string
 		status   int
@@ -114,7 +113,7 @@ func TestPluginHookAbsentLeavesFinalizeUntouched(t *testing.T) {
 	}))
 	defer upstream.Close()
 	buf := metrics.NewBuffer(100)
-	proxySrv := httptest.NewServer(New(config.Default(), buf))
+	proxySrv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer proxySrv.Close()
 	req, _ := http.NewRequest(http.MethodPost, proxySrv.URL+"/v1/chat/completions",
 		strings.NewReader(`{"model":"model-a","messages":[{"role":"user","content":"hi"}]}`))

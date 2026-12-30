@@ -42,7 +42,7 @@ func translatedMessageDeltaUsage(t *testing.T, body string) map[string]any {
 }
 
 func TestTranslatedNonStreamUsesSourceUsageKeys(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{"up.example": {UsageKeys: map[string]string{
 		"input_tokens": "prompt_toks", "output_tokens": "completion_toks",
 	}}}
@@ -71,7 +71,7 @@ func TestTranslatedNonStreamUsesSourceUsageKeys(t *testing.T) {
 }
 
 func TestTranslatedStreamUsesSourceUsageAndCache(t *testing.T) {
-	s := New(config.Default(), metrics.NewBuffer(8))
+	s := New(proxyTestConfig(), metrics.NewBuffer(8))
 	rec := &metrics.Record{StatusCode: 200, Provider: "up.example"}
 	w := httptest.NewRecorder()
 	body := strings.Join([]string{
@@ -104,7 +104,7 @@ func TestTranslatedStreamUsesSourceUsageAndCache(t *testing.T) {
 }
 
 func TestTranslatedNoUsageFallsBackToChunks(t *testing.T) {
-	s := New(config.Default(), metrics.NewBuffer(8))
+	s := New(proxyTestConfig(), metrics.NewBuffer(8))
 	rec := &metrics.Record{StatusCode: 200, Provider: "up.example"}
 	w := httptest.NewRecorder()
 	body := strings.Join([]string{
@@ -123,7 +123,7 @@ func TestTranslatedNoUsageFallsBackToChunks(t *testing.T) {
 }
 
 func TestNativeAnthropicStreamCostKeys(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{"up.example": {
 		UsageKeys: map[string]string{"input_tokens": "meta.in", "output_tokens": "meta.out"},
 		CostKeys:  []string{"billing.amount"},
@@ -149,7 +149,7 @@ func TestNativeAnthropicStreamCostKeys(t *testing.T) {
 }
 
 func TestTranslatedWireDoesNotApplyProviderUsageKeys(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	// The override matches a path that exists in the translated Anthropic
 	// usage object but not in the Chat source. Applying it to the client wire
 	// would report the source output count as the input count.
@@ -212,7 +212,7 @@ func TestInvalidUsageKeepsProviderErrorCode(t *testing.T) {
 // provider usage object using custom key names must therefore reach the
 // source analyzer and the record, even though the client wire is normalized.
 func TestTranslatedStreamUsesSourceCustomUsageKeys(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{"up.example": {UsageKeys: map[string]string{
 		"input_tokens": "prompt_toks", "output_tokens": "completion_toks",
 	}}}

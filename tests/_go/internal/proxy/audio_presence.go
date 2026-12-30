@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -37,7 +36,7 @@ func TestChatAudioTranscriptIsAnswerContent(t *testing.T) {
 		}))
 		defer upstream.Close()
 
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.CaptureBodyPreview = true
 		buf := metrics.NewBuffer(8)
 		srv := httptest.NewServer(New(cfg, buf))
@@ -76,7 +75,7 @@ func TestChatAudioTranscriptIsAnswerContent(t *testing.T) {
 		}))
 		defer upstream.Close()
 
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.CaptureBodyPreview = true
 		buf := metrics.NewBuffer(8)
 		srv := httptest.NewServer(New(cfg, buf))
@@ -118,7 +117,7 @@ func TestChatAudioTranscriptIsAnswerContent(t *testing.T) {
 		}))
 		defer upstream.Close()
 
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.CaptureBodyPreview = true
 		buf := metrics.NewBuffer(8)
 		srv := httptest.NewServer(New(cfg, buf))
@@ -155,7 +154,7 @@ func TestResponsesAudioTranscriptIsAnswerContent(t *testing.T) {
 		)
 		defer upstream.Close()
 
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.CaptureBodyPreview = true
 		buf := metrics.NewBuffer(8)
 		srv := httptest.NewServer(New(cfg, buf))
@@ -189,7 +188,7 @@ func TestResponsesAudioTranscriptIsAnswerContent(t *testing.T) {
 		)
 		defer upstream.Close()
 
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.CaptureBodyPreview = true
 		buf := metrics.NewBuffer(8)
 		srv := httptest.NewServer(New(cfg, buf))
@@ -229,7 +228,7 @@ func TestTruncatedAudioStreamIsNotRescued(t *testing.T) {
 	defer upstream.Close()
 
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	_, got := streamRequest(t, srv, upstream)
