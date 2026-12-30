@@ -45,9 +45,9 @@ operator credential as a Bearer header and refuses a session cookie alone with
 
 `X-Proxy-Base-URL` selects an HTTP(S) destination. By default the proxy rejects
 loopback, private, link-local, multicast, unspecified and other non-public
-targets, including hostnames that resolve to them. The dialer validates every
-resolved address and pins the connection to a vetted literal address, so a DNS
-answer cannot rebind a request into local space after routing validation.
+targets, including hostnames that resolve to them. The guarded dialer validates
+each resolved address at connect time, so a DNS answer cannot rebind a request
+into local space after routing validation.
 
 `allowed_base_urls` constrains accepted upstream targets: an entry admits the
 same scheme, host and port (with the scheme's default port filled in) and that

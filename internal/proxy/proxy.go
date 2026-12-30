@@ -356,8 +356,9 @@ func upstreamDialer(cfg *config.Config) *net.Dialer {
 }
 
 // upstreamDialContext is the one guarded dialer every outbound upstream client
-// shares: it enforces the target's private-destination policy after DNS
-// resolution and pins the connection to a vetted address.
+// shares: it enforces the target's private-destination policy at connect time,
+// after DNS resolution, and refuses a non-public address before the connection
+// opens.
 func upstreamDialContext(cfg *config.Config) func(context.Context, string, string) (net.Conn, error) {
 	return guardedDialContext(upstreamDialer(cfg))
 }

@@ -116,8 +116,9 @@ spellings are the contract:
 Non-public upstream destinations are refused by default: loopback, RFC 1918 and
 ULA private ranges, link-local, multicast, unspecified, carrier-grade NAT and
 other special-purpose addresses, plus `localhost` names. The guarded dialer
-resolves a hostname once, requires every resolved address to be public, and
-pins the connection to a vetted literal address. An explicit
+validates every address it connects to at the socket boundary, so a hostname
+that resolves or rebinds to a non-public address is refused before the
+connection opens while dual-stack fallback stays intact. An explicit
 `allowed_base_urls` entry admits its own private targets;
 `allow_private_base_urls: true` permits private targets generally for a trusted
 single-operator deployment.
