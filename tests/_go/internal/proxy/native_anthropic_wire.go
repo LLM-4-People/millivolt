@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -18,7 +17,7 @@ func nativeAnthropicStream(t *testing.T, response string) (*fixtureUpstream, *Se
 	t.Helper()
 	up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, response)
 	buf := metrics.NewBuffer(10)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 	return up, s, buf
 }

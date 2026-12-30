@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -38,7 +37,7 @@ func TestLatePacerArmsSSEWriteDeadline(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, tc.contentType, http.StatusOK, tc.body)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			cfg.ThinkingRetries = 0
 			s := New(cfg, metrics.Noop{})

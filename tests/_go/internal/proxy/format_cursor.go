@@ -143,7 +143,7 @@ func TestCursorClientAbortIsDisconnectNotError(t *testing.T) {
 // cursor identity headers are CONFIG data under the new design, so a test
 // that asserts them must configure the map.
 func cursorTestCfg(upstreamURL string) *config.Config {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.Providers = map[string]config.ProviderOverride{
 		strings.TrimPrefix(upstreamURL, "http://"): {Headers: map[string]string{
 			"X-Cursor-Client-Version":      "cli-2026.08.11-0000000",
@@ -484,7 +484,7 @@ func TestCursorWaitsWhenGroupTripped(t *testing.T) {
 	upstream.Start()
 	defer upstream.Close()
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 

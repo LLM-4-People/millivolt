@@ -11,13 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
 func TestBaseURLBareFragmentRejected(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, chatCompletionBody)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	post := func(base string) *httptest.ResponseRecorder {

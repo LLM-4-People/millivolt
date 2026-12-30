@@ -118,7 +118,7 @@ run_idle() {
   echo "idle: settle ${settle_s}s, sample ${sample_s}s"
   (
     set -e
-    export DEV_PORT="$PERF_PORT" DEV_DB="$PERF_DB" DEV_COPY_DB=0
+    export DEV_PORT="$PERF_PORT" DEV_DB="$PERF_DB" DEV_COPY_DB=0 DEV_ALLOW_PRIVATE_BASE_URLS=1
     export MILLIVOLT_OPERATOR_TOKEN="${MILLIVOLT_OPERATOR_TOKEN:-perf-instance-credential}"
     trap 'scripts/dev.sh stop' EXIT
     scripts/dev.sh >"$PERF_DIR/dev-idle.log" 2>&1
@@ -159,7 +159,7 @@ run_one() {
   mkdir -p "$PERF_DIR/stress"
   (
     set -e
-    export DEV_PORT="$PERF_PORT" DEV_DB="$PERF_DB" DEV_COPY_DB=0
+    export DEV_PORT="$PERF_PORT" DEV_DB="$PERF_DB" DEV_COPY_DB=0 DEV_ALLOW_PRIVATE_BASE_URLS=1
     export MILLIVOLT_OPERATOR_TOKEN="${MILLIVOLT_OPERATOR_TOKEN:-perf-instance-credential}"
     trap 'scripts/dev.sh stop >"$PERF_DIR/dev-${name}.stop.log" 2>&1' EXIT
     scripts/dev.sh >"$PERF_DIR/dev-${name}.log" 2>&1

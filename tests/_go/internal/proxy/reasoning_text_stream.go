@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -54,7 +53,7 @@ func TestTranslatedReasoningTextDeltasReachClient(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, responsesReasoningDeltaStream)
 			buf := metrics.NewBuffer(8)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 			w := proxyRequest(t, s, tc.path, "openai-responses", tc.body)

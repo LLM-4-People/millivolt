@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -27,7 +26,7 @@ const namespaceProxyChatResponse = `{"id":"chatcmpl-1","object":"chat.completion
 
 func TestTranslatedNamespaceTools(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", 200, namespaceProxyChatResponse)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
@@ -94,7 +93,7 @@ data: [DONE]
 // its group as well.
 func TestTranslatedNamespaceStreamTools(t *testing.T) {
 	up := newFixtureUpstream(t, "text/event-stream", 200, namespaceProxyChatStream)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	s := New(cfg, metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 

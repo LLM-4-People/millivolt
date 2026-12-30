@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
@@ -15,7 +14,7 @@ import (
 // and the state document echoes them, so the console can offer one scope strip
 // for every rule kind.
 func TestPauseScopeDepthOverHTTP(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	defer p.applyHolds(nil)
 	body := `{"paused":true,"models":["scoped-model"],"key_hashes":["` + strings.Repeat("a", 64) + `"],"conversations":["conv-1"],"duration":"1h"}`
 	rr := httptest.NewRecorder()

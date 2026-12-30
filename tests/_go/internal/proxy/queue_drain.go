@@ -11,14 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
 
 func TestQueueDrainEndpointValidation(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	assertFlatErrorDecodes(t, s.HandleQueueDrain, `{}`, http.StatusBadRequest)
 	assertFlatErrorDecodes(t, s.HandleQueueDrain, `{"all":true,"provider":"p"}`, http.StatusBadRequest)
 	assertFlatErrorDecodes(t, s.HandleQueueDrain, `{"provider":"p","model":"m"}`, http.StatusBadRequest)
@@ -42,7 +41,7 @@ func TestQueueDrainEndpointValidation(t *testing.T) {
 // released request: a retryable 503 with Retry-After, recorded as flow control
 // (queue_drained), never as a provider or transport failure.
 func TestQueueDrainedResponseIsRetryable(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	rec := &metrics.Record{}
 	w := httptest.NewRecorder()
 	if !s.writeQueueDrainedError(w, rec, ir.Chat, scheduler.ErrQueueDrained) {

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -21,7 +20,7 @@ func TestResponsesTerminalOnlyFunctionCallRelays(t *testing.T) {
 	)
 	defer upstream.Close()
 	buf := metrics.NewBuffer(8)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	status, got := streamRequestTo(t, srv, upstream, "/v1/responses",
@@ -103,7 +102,7 @@ func TestResponsesTerminalOnlyOutputRelays(t *testing.T) {
 				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"m\",\"status\":\"completed\",\"output\":"+tc.output+"}}\n\n",
 			)
 			defer upstream.Close()
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.CaptureBodyPreview = true
 			buf := metrics.NewBuffer(8)
 			srv := httptest.NewServer(New(cfg, buf))
@@ -172,7 +171,7 @@ func TestResponsesStaleTerminalNameNotRelayed(t *testing.T) {
 			)
 			defer upstream.Close()
 			buf := metrics.NewBuffer(8)
-			srv := httptest.NewServer(New(config.Default(), buf))
+			srv := httptest.NewServer(New(proxyTestConfig(), buf))
 			defer srv.Close()
 
 			status, got := streamRequestTo(t, srv, upstream, "/v1/responses",

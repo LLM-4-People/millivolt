@@ -194,7 +194,7 @@ func TestTranslatedResponseBodyBounded(t *testing.T) {
 	}))
 	defer upstream.Close()
 	buf := metrics.NewBuffer(4)
-	srv := httptest.NewServer(New(config.Default(), buf))
+	srv := httptest.NewServer(New(proxyTestConfig(), buf))
 	defer srv.Close()
 
 	post := func() *http.Response {
@@ -260,7 +260,7 @@ func TestTranslatedResponseBodyBounded(t *testing.T) {
 // through the validation seam (config.Default plus Validate), the same path
 // every config load and save goes through.
 func TestAnthropicDefaultMaxTokensCeilingMatchesProxyBound(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.AnthropicDefaultMaxTokens = maxRequestOutputTokens
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("anthropic_default_max_tokens = %d must validate: %v", maxRequestOutputTokens, err)
@@ -291,7 +291,7 @@ func TestRequestOverrideBodyBandMatchesProxyBound(t *testing.T) {
 		{"max_completion_tokens", func(v int) *config.OverrideBody { return &config.OverrideBody{MaxCompletionTokens: &v} }},
 	} {
 		inBand := maxRequestOutputTokens
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.RequestOverrides = []config.RequestOverride{{Client: "opencode", Body: field.value(inBand)}}
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("%s = %d must validate at the proxy bound: %v", field.name, maxRequestOutputTokens, err)

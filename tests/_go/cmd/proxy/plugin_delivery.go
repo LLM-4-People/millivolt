@@ -313,6 +313,7 @@ func TestPluginDeliveryFinalizeDoesNotHoldTheInflightSlot(t *testing.T) {
 	}
 
 	cfg := config.Default()
+	cfg.AllowPrivateBaseURLs = true
 	cfg.MaxInflightRequests = 1
 	buf := metrics.NewBuffer(100)
 	srv := proxy.New(cfg, buf)

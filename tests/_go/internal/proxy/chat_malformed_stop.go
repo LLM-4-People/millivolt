@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -23,7 +22,7 @@ func chatStopBody(raw string) string {
 
 func TestChatMalformedStopRejected(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK, anthropicStopFixtureResponse)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 0
 	cfg.ThinkingRetries = 0
 	s := New(cfg, metrics.Noop{})
@@ -89,7 +88,7 @@ func TestChatMalformedStopRejected(t *testing.T) {
 func TestChatMalformedStopNativePassthrough(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK,
 		`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	w := proxyRequest(t, s, "/v1/chat/completions", "", chatStopBody(`5`))
@@ -107,7 +106,7 @@ func TestChatMalformedStopNativePassthrough(t *testing.T) {
 func TestAnthropicStopNullElementRejected(t *testing.T) {
 	up := newFixtureUpstream(t, "application/json", http.StatusOK,
 		`{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 
 	body := func(raw string) string {

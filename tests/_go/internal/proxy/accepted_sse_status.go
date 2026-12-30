@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -41,7 +40,7 @@ func Test201SSEBodyRelayedRaw(t *testing.T) {
 			defer upstream.Close()
 
 			buf := metrics.NewBuffer(8)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 1
 			s := New(cfg, buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: upstream.URL}})

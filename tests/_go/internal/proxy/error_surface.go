@@ -39,7 +39,7 @@ func anthropicErrorEnvelope(t *testing.T, body string) map[string]any {
 // TestInvalidInFormatKeepsPathEnvelope pins D1: an invalid X-Proxy-In-Format on
 // a known Anthropic path is rejected in the path's own envelope, not OpenAI's.
 func TestInvalidInFormatKeepsPathEnvelope(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	r := httptest.NewRequest(http.MethodPost, "http://proxy/v1/messages",
 		strings.NewReader(`{"model":"m","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}`))
 	r.Header.Set(hdrBaseURL, "http://127.0.0.1:9")
@@ -79,7 +79,7 @@ func TestTranslatedNonChatPreCommitErrorUsesClientEnvelope(t *testing.T) {
 			conn.Close()
 		}
 	}()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.BaseBackoff = time.Millisecond
 	cfg.MaxBackoff = time.Millisecond
@@ -157,7 +157,7 @@ func TestCommittedNonOKStatusIsInBand(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxConcurrent = 1
 	cfg.MaxQueueSize = 8
 	buf := metrics.NewBuffer(16)
@@ -254,7 +254,7 @@ func TestTranslated201IsSuccess(t *testing.T) {
 			`"usage":{"input_tokens":3,"output_tokens":2}}`)
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions",
 		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
@@ -287,7 +287,7 @@ func TestTranslated204HasNoInventedBody(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions",
 		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
@@ -335,7 +335,7 @@ func TestTranslatedSuccessOwnsContentType(t *testing.T) {
 			`"usage":{"input_tokens":3,"output_tokens":2}}`)
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions",
 		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
@@ -365,7 +365,7 @@ func TestTranslatedStreamOwnsEventStreamContentType(t *testing.T) {
 		io.WriteString(w, `data: {"type":"message_stop"}`+"\n\n")
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions",
 		strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
@@ -401,7 +401,7 @@ func TestSSEErrorFramesCountResponseBytes(t *testing.T) {
 // TestTranslationRejectionEchoBounded pins D7: a body-controlled warning field
 // cannot amplify a translation rejection into a multi-megabyte response.
 func TestTranslationRejectionEchoBounded(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.TranslationLoss = config.TranslationLossReject
 	s := New(cfg, metrics.Noop{})
 	huge := strings.Repeat("k", 1<<20)
@@ -579,7 +579,7 @@ func TestQualityExhaustedSinkUsesProtocolEnvelope(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, "")
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			buf := metrics.NewBuffer(8)
 			s := New(cfg, buf)

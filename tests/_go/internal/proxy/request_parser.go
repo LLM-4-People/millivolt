@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	providerformat "github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -527,7 +526,7 @@ func TestReadRequestHintAvoidsLargeBodyCopy(t *testing.T) {
 func TestProxyRequestBodyLimitHTTP(t *testing.T) {
 	for _, size := range []int{1023, 1024, 1025} {
 		for _, declared := range []int64{-1, 0, 1, 1 << 50} {
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.MaxRequestBytes, cfg.MaxRetries, cfg.QualityRetries = 1024, 0, 0
 			buffer := metrics.NewBuffer(1)
 			server := New(cfg, buffer)
@@ -559,7 +558,7 @@ func TestProxyRequestBodyLimitHTTP(t *testing.T) {
 	}
 	// Ordinary upload failures remain 400, without a retry, upstream call or
 	// finalized inference record. Only typed body-limit errors become 413.
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	buffer := metrics.NewBuffer(1)
 	server := New(cfg, buffer)
 	server.client.Store(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -577,7 +576,7 @@ func TestProxyRequestBodyLimitHTTP(t *testing.T) {
 }
 
 func TestRequestMetadataTranslatedBodyOwnership(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	buf := metrics.NewBuffer(10)
 	s := New(cfg, buf)
 	var upstream []byte
@@ -755,7 +754,7 @@ func TestRequestElementOverflowReturns400BeforeUpstream(t *testing.T) {
 		w.Write([]byte(`{"id":"1","object":"chat.completion","choices":[]}`))
 	}))
 	defer upstream.Close()
-	srv := httptest.NewServer(New(config.Default(), metrics.Noop{}))
+	srv := httptest.NewServer(New(proxyTestConfig(), metrics.Noop{}))
 	defer srv.Close()
 
 	var b strings.Builder

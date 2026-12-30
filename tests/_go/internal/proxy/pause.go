@@ -9,13 +9,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/scheduler"
 )
 
 func TestHandlePauseRequiresPausedField(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	req := httptest.NewRequest(http.MethodPost, "/admin/pause", strings.NewReader(`{}`))
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, req)
@@ -25,7 +24,7 @@ func TestHandlePauseRequiresPausedField(t *testing.T) {
 }
 
 func TestHandlePauseGetAndPost(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 
 	get := httptest.NewRecorder()
 	p.HandlePause(get, httptest.NewRequest(http.MethodGet, "/admin/pause", nil))
@@ -57,7 +56,7 @@ func TestHandlePauseGetAndPost(t *testing.T) {
 }
 
 func TestHandlePauseRejectsBadDuration(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"duration":"30s"}`)))
@@ -67,7 +66,7 @@ func TestHandlePauseRejectsBadDuration(t *testing.T) {
 }
 
 func TestHandlePauseClientsAndNew(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.pause.clients.add("client-a")
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
@@ -114,7 +113,7 @@ func pauseJSON(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestHandlePauseOverlap409(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"clients":["client-a"]}`)))
@@ -130,7 +129,7 @@ func TestHandlePauseOverlap409(t *testing.T) {
 }
 
 func TestHandlePauseProviderAndSecondClient(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.pause.providers.add("alpha.example")
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
@@ -154,7 +153,7 @@ func TestHandlePauseProviderAndSecondClient(t *testing.T) {
 }
 
 func TestHandlePauseTwoNonOverlappingAndResumeOne(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	for _, body := range []string{
 		`{"paused":true,"clients":["client-a"],"duration":"1h"}`,
 		`{"paused":true,"clients":["client-b"],"duration":"15m"}`,
@@ -194,7 +193,7 @@ func TestHandlePauseTwoNonOverlappingAndResumeOne(t *testing.T) {
 // A resume carrying a scope is ambiguous: the proxy has no scope-selective
 // resume, so the only safe answer is to reject it without touching any hold.
 func TestHandlePauseResumeRejectsScope(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	for _, body := range []string{
 		`{"paused":true,"clients":["client-a"]}`,
 		`{"paused":true,"clients":["client-b"]}`,
@@ -226,7 +225,7 @@ func TestHandlePauseResumeRejectsScope(t *testing.T) {
 // all already covers every narrower scope, so combining them is ambiguous:
 // deny it instead of silently installing the global hold.
 func TestHandlePauseAllRejectsNarrowerScope(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	for _, body := range []string{
 		`{"paused":true,"all":true,"clients":["client-a"]}`,
 		`{"paused":true,"all":true,"providers":["alpha.example"]}`,
@@ -246,7 +245,7 @@ func TestHandlePauseAllRejectsNarrowerScope(t *testing.T) {
 // A mutating route consumes no query keys, so a supplied key must not be
 // silently ignored (a stale ?id= would otherwise resume every hold).
 func TestHandlePauseRejectsUnknownQuery(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause?id=deadbeef",
 		strings.NewReader(`{"paused":false}`)))
@@ -258,7 +257,7 @@ func TestHandlePauseRejectsUnknownQuery(t *testing.T) {
 func TestHandlePauseDefaultMaxQueued(t *testing.T) {
 	// MaxConcurrent is a per-group concurrency cap, not a queue cap: it
 	// must not feed the hold's default queue capacity.
-	d2 := config.Default()
+	d2 := proxyTestConfig()
 	d2.MaxConcurrent = 7
 	d2.MaxQueueSize = 0 // unlimited by explicit config, not by MaxConcurrent
 	p2 := New(d2, metrics.Noop{})
@@ -268,7 +267,7 @@ func TestHandlePauseDefaultMaxQueued(t *testing.T) {
 	if st := pauseJSON(t, rr2); st["default_max_queued"] != float64(0) {
 		t.Fatalf("default_max_queued = %v, want 0: MaxConcurrent must not feed the hold default", st["default_max_queued"])
 	}
-	d := config.Default()
+	d := proxyTestConfig()
 	d.MaxQueueSize = 4
 	p := New(d, metrics.Noop{})
 	rr := httptest.NewRecorder()
@@ -289,7 +288,7 @@ func TestHandlePauseDefaultMaxQueued(t *testing.T) {
 }
 
 func TestHandlePauseWhitespaceClients400(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"clients":["  ",""]}`)))
@@ -302,7 +301,7 @@ func TestHandlePauseWhitespaceClients400(t *testing.T) {
 }
 
 func TestHandlePauseEmptyClients400(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"clients":[]}`)))
@@ -312,7 +311,7 @@ func TestHandlePauseEmptyClients400(t *testing.T) {
 }
 
 func TestHandlePauseTwoNew409(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"new":true}`)))
@@ -328,7 +327,7 @@ func TestHandlePauseTwoNew409(t *testing.T) {
 }
 
 func TestHandlePauseNegativeMaxQueued(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	rr := httptest.NewRecorder()
 	p.HandlePause(rr, httptest.NewRequest(http.MethodPost, "/admin/pause",
 		strings.NewReader(`{"paused":true,"max_queued":-1}`)))
@@ -338,7 +337,7 @@ func TestHandlePauseNegativeMaxQueued(t *testing.T) {
 }
 
 func TestHandlePauseConcurrentNonOverlap(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	codes := make(chan int, 2)
@@ -374,7 +373,7 @@ func TestHandlePauseConcurrentNonOverlap(t *testing.T) {
 // byte-equivalent to what the dashboard bootstrap payload carries, so the
 // two surfaces can never drift.
 func TestPauseSnapshotMatchesGET(t *testing.T) {
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 
 	get := httptest.NewRecorder()
 	p.HandlePause(get, httptest.NewRequest(http.MethodGet, "/admin/pause", nil))

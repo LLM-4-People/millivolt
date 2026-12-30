@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -58,7 +57,7 @@ func TestNonStreamAnswerShapedBodiesRelayWithoutRetry(t *testing.T) {
 			}))
 			defer upstream.Close()
 
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 2 // plenty to absorb a regression, then answer 502
 			cfg.CaptureBodyPreview = true
 			buf := metrics.NewBuffer(10)

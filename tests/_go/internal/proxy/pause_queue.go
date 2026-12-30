@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -26,7 +25,7 @@ func TestPauseQueuesNewRequestsUntilUnpause(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	srv := httptest.NewServer(p)
 	defer srv.Close()
 
@@ -136,7 +135,7 @@ func (s *liveSpy) Record(r *metrics.Record) {
 
 func TestPausedRequestPublishedAsPaused(t *testing.T) {
 	spy := &liveSpy{}
-	p := New(config.Default(), spy)
+	p := New(proxyTestConfig(), spy)
 	p.applyHolds([]persistedPause{{All: true}})
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +176,7 @@ func TestPausedRequestPublishedAsPaused(t *testing.T) {
 // dashboard keeps the "streaming" pill while the request never goes through.
 func TestReplaceHoldPublishesPausedOnCapWaiter(t *testing.T) {
 	spy := &liveSpy{}
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxConcurrent = 1
 	p := New(cfg, spy)
 
@@ -264,7 +263,7 @@ func TestModelsBypassesPause(t *testing.T) {
 		w.Write([]byte(`{"object":"list","data":[]}`))
 	}))
 	defer upstream.Close()
-	p := New(config.Default(), metrics.Noop{})
+	p := New(proxyTestConfig(), metrics.Noop{})
 	p.applyHolds([]persistedPause{{All: true}})
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer sk-test")

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 	"github.com/LLM-4-People/millivolt/internal/sse"
 )
@@ -41,7 +40,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","model":"m","status
 func TestPrettyPrintedReasoningSummaryPartIsReasoningOnly(t *testing.T) {
 	up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, prettyPrintedSummaryPartStream)
 	buf := metrics.NewBuffer(8)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 0
 	cfg.ThinkingRetries = 0
 	s := New(cfg, buf)
@@ -108,7 +107,7 @@ data: }
 func TestPrettyPrintedReasoningEchoStaysEmptyCompletion(t *testing.T) {
 	up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, prettyReasoningEchoRelayStream)
 	buf := metrics.NewBuffer(8)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 0
 	cfg.ThinkingRetries = 0
 	s := New(cfg, buf)

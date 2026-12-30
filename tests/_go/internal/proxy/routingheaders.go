@@ -55,7 +55,7 @@ func TestUnknownPathSameProtocolKeepsPath(t *testing.T) {
 	r.Header.Set(hdrBaseURL, "https://api.example")
 	r.Header.Set(hdrInFormat, "openai")
 	r.Header.Set(hdrFormat, "openai")
-	tgt, err := resolveTarget(r, config.Default())
+	tgt, err := resolveTarget(r, proxyTestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestUnknownPathTranslatedUsesTargetPath(t *testing.T) {
 	r.Header.Set(hdrBaseURL, "https://api.example")
 	r.Header.Set(hdrInFormat, "openai")
 	r.Header.Set(hdrFormat, "anthropic")
-	tgt, err := resolveTarget(r, config.Default())
+	tgt, err := resolveTarget(r, proxyTestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestResponsesHostileMaxOutputTokensRejected(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", 200, `{}`)
-			s := New(config.Default(), metrics.Noop{})
+			s := New(proxyTestConfig(), metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			w := proxyRequest(t, s, tc.path, "anthropic", tc.body)
 			if w.Code != http.StatusBadRequest {
@@ -181,19 +181,19 @@ func TestHeaderValueGrammarSplit(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions", nil)
 	r.Header.Set(hdrBaseURL, "https://api.example")
 	r.Header.Set(hdrAuthPrefix, "")
-	if _, err := resolveTarget(r, config.Default()); err != nil {
+	if _, err := resolveTarget(r, proxyTestConfig()); err != nil {
 		t.Fatalf("explicit empty auth prefix must parse: %v", err)
 	}
 	r = httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions", nil)
 	r.Header.Set(hdrBaseURL, "https://api.example")
 	r.Header.Set(hdrAuthPrefix, "bad\nvalue")
-	if _, err := resolveTarget(r, config.Default()); err == nil {
+	if _, err := resolveTarget(r, proxyTestConfig()); err == nil {
 		t.Error("newline in auth prefix accepted: want a routing-boundary rejection")
 	}
 	r = httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions", nil)
 	r.Header.Set(hdrBaseURL, "https://api.example")
 	r.Header.Set(hdrHeaders, "{\"X-A\":[\"bad\x01value\"]}")
-	if _, err := resolveTarget(r, config.Default()); err == nil {
+	if _, err := resolveTarget(r, proxyTestConfig()); err == nil {
 		t.Error("control byte in X-Proxy-Headers value accepted: want a routing-boundary rejection")
 	}
 }
@@ -204,7 +204,7 @@ func TestHeaderValueGrammarSplit(t *testing.T) {
 // The sink is the canonical EncodeOpenAIError envelope (message/type plus the
 // nullable param/code fields); the wording is the contract SDKs and docs match.
 func TestInvalidRoutingHeaderRejectionWording(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	r := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions",
 		strings.NewReader(`{"model":"m"}`))
 	r.Header.Set(hdrBaseURL, "http://127.0.0.1:9")
@@ -243,7 +243,7 @@ func TestRoutingHeaderErrorEchoBounded(t *testing.T) {
 	// under it while still being far larger than the error echo bound.
 	hostileHalf := strings.Repeat("<", 400<<10)
 	allowed := func() *config.Config {
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.AllowedBaseURLs = []string{"https://allowed.example"}
 		return cfg
 	}
@@ -252,16 +252,16 @@ func TestRoutingHeaderErrorEchoBounded(t *testing.T) {
 		configure func(*http.Request)
 		cfg       *config.Config
 	}{
-		{"timeout", func(r *http.Request) { r.Header.Set(hdrTimeout, hostile) }, config.Default()},
-		{"base userinfo", func(r *http.Request) { r.Header.Set(hdrBaseURL, "https://u:p@"+hostileASCII) }, config.Default()},
-		{"base scheme", func(r *http.Request) { r.Header.Set(hdrBaseURL, hostileASCII+"://fixture.example") }, config.Default()},
+		{"timeout", func(r *http.Request) { r.Header.Set(hdrTimeout, hostile) }, proxyTestConfig()},
+		{"base userinfo", func(r *http.Request) { r.Header.Set(hdrBaseURL, "https://u:p@"+hostileASCII) }, proxyTestConfig()},
+		{"base scheme", func(r *http.Request) { r.Header.Set(hdrBaseURL, hostileASCII+"://fixture.example") }, proxyTestConfig()},
 		{"base allowed list", func(r *http.Request) { r.Header.Set(hdrBaseURL, "http://fixture.example/"+hostileASCII) }, allowed()},
-		{"auth header name", func(r *http.Request) { r.Header.Set(hdrAuthHeader, hostile) }, config.Default()},
-		{"format", func(r *http.Request) { r.Header.Set(hdrFormat, hostile) }, config.Default()},
-		{"injected header name", func(r *http.Request) { r.Header.Set(hdrHeaders, `{"`+hostileHalf+`":["v"]}`) }, config.Default()},
+		{"auth header name", func(r *http.Request) { r.Header.Set(hdrAuthHeader, hostile) }, proxyTestConfig()},
+		{"format", func(r *http.Request) { r.Header.Set(hdrFormat, hostile) }, proxyTestConfig()},
+		{"injected header name", func(r *http.Request) { r.Header.Set(hdrHeaders, `{"`+hostileHalf+`":["v"]}`) }, proxyTestConfig()},
 		{"injected duplicate header name", func(r *http.Request) {
 			r.Header.Set(hdrHeaders, `{"`+hostileHalf+`":["v"],"`+hostileHalf+`":["v2"]}`)
-		}, config.Default()},
+		}, proxyTestConfig()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions", nil)
@@ -285,16 +285,16 @@ func TestRoutingHeaderErrorEchoBounded(t *testing.T) {
 		name, header, value, want string
 		cfg                       *config.Config
 	}{
-		{"timeout", hdrTimeout, "nope", `invalid X-Proxy-Timeout-Ms "nope"`, config.Default()},
-		{"base parse", hdrBaseURL, "://", `invalid X-Proxy-Base-URL "://"`, config.Default()},
+		{"timeout", hdrTimeout, "nope", `invalid X-Proxy-Timeout-Ms "nope"`, proxyTestConfig()},
+		{"base parse", hdrBaseURL, "://", `invalid X-Proxy-Base-URL "://"`, proxyTestConfig()},
 		{"base userinfo", hdrBaseURL, "https://u:p@fixture.example/v1",
-			`invalid X-Proxy-Base-URL "https://u:p@fixture.example/v1": userinfo, query, and fragment are not allowed in a base URL`, config.Default()},
-		{"scheme", hdrBaseURL, "ftp://fixture.example/v1", `unsupported X-Proxy-Base-URL scheme "ftp"`, config.Default()},
-		{"auth header", hdrAuthHeader, "bad header", `invalid X-Proxy-Auth-Header header "bad header"`, config.Default()},
-		{"format", hdrFormat, "xml", `unsupported X-Proxy-Format "xml"`, config.Default()},
+			`invalid X-Proxy-Base-URL "https://u:p@fixture.example/v1": userinfo, query, and fragment are not allowed in a base URL`, proxyTestConfig()},
+		{"scheme", hdrBaseURL, "ftp://fixture.example/v1", `unsupported X-Proxy-Base-URL scheme "ftp"`, proxyTestConfig()},
+		{"auth header", hdrAuthHeader, "bad header", `invalid X-Proxy-Auth-Header header "bad header"`, proxyTestConfig()},
+		{"format", hdrFormat, "xml", `unsupported X-Proxy-Format "xml"`, proxyTestConfig()},
 		{"allowed list", hdrBaseURL, "https://other.example/v1", `base URL "https://other.example/v1" not in allowed list`, allowed()},
 		{"injected header name", hdrHeaders, `{"bad name":["v"]}`,
-			`invalid X-Proxy-Headers header: "bad name" is not a valid header name (RFC 7230 token)`, config.Default()},
+			`invalid X-Proxy-Headers header: "bad name" is not a valid header name (RFC 7230 token)`, proxyTestConfig()},
 	} {
 		t.Run("normal "+tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions", nil)
@@ -309,7 +309,7 @@ func TestRoutingHeaderErrorEchoBounded(t *testing.T) {
 
 	// The full wire response stays bounded too, including JSON HTML escaping
 	// and http.Error's trailing newline.
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 	r := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat/completions",
 		strings.NewReader(`{"model":"m"}`))
 	r.Header.Set(hdrBaseURL, "http://127.0.0.1:9")
@@ -343,7 +343,7 @@ func TestMixedTokenCapSpellingsRejectedInRange(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", 200, `{}`)
-			s := New(config.Default(), metrics.Noop{})
+			s := New(proxyTestConfig(), metrics.Noop{})
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			w := proxyRequest(t, s, tc.path, "anthropic", tc.body)
 			if w.Code != http.StatusBadRequest {

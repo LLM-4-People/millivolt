@@ -9,7 +9,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -258,7 +257,7 @@ func TestHostileRequestLabelsBoundedInRingAndDurableRow(t *testing.T) {
 // rejected before any record exists.
 func TestProviderLabelBoundary(t *testing.T) {
 	const dnsHostMax = 253
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	for _, tc := range []struct {
 		base string
 		want string

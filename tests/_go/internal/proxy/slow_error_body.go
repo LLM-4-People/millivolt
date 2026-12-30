@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -41,7 +40,7 @@ func TestTranslatedSlowErrorBodyBounded(t *testing.T) {
 		upstream.Close()
 	})
 
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.WholeDocumentReadTimeout = 50 * time.Millisecond
 	buf := metrics.NewBuffer(10)
 	s := New(cfg, buf)

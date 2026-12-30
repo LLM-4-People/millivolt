@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -40,7 +39,7 @@ func TestAnthropicThinkingTokensUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newFixtureUpstream(t, "application/json", http.StatusOK, body)
 			buf := metrics.NewBuffer(10)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			w := proxyRequest(t, s, tc.path, tc.format, tc.body)
 			if w.Code != http.StatusOK {
@@ -91,7 +90,7 @@ data: {"type":"message_stop"}
 	for _, include := range []bool{false, true} {
 		t.Run(map[bool]string{false: "no include_usage", true: "include_usage"}[include], func(t *testing.T) {
 			buf := metrics.NewBuffer(10)
-			s := New(config.Default(), buf)
+			s := New(proxyTestConfig(), buf)
 			s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 			body := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]`
 			if include {
@@ -168,7 +167,7 @@ data: {"type":"message_stop"}
 			run := func(fixture string) *metrics.Record {
 				up := newFixtureUpstream(t, "text/event-stream", http.StatusOK, fixture)
 				buf := metrics.NewBuffer(10)
-				s := New(config.Default(), buf)
+				s := New(proxyTestConfig(), buf)
 				s.client.Store(&http.Client{Transport: rewriteTransport{target: up.server.URL}})
 				w := proxyRequest(t, s, shape.path, shape.format, shape.body)
 				if w.Code != http.StatusOK {

@@ -241,6 +241,7 @@ func TestProgressBodyClearsDeadlineAfterBody(t *testing.T) {
 // and its body reservation so the next request is admitted.
 func TestDeadlineHandlerStalledBodyFailsWithinIdleBound(t *testing.T) {
 	cfg := config.Default()
+	cfg.AllowPrivateBaseURLs = true
 	cfg.RequestBodyIdleTimeout = 100 * time.Millisecond
 	cfg.MaxInflightRequests = 1
 	cfg.MaxInflightBodyBytes = config.MaxInflightBodyBytesMin
@@ -404,6 +405,7 @@ func TestDeadlineHandlerNormalUploadUnchanged(t *testing.T) {
 // response phase and cut a healthy stream at the idle timeout.
 func TestDeadlineHandlerStreamAfterBodySurvivesIdleBound(t *testing.T) {
 	cfg := config.Default()
+	cfg.AllowPrivateBaseURLs = true
 	cfg.RequestBodyIdleTimeout = 200 * time.Millisecond
 
 	const events = 20

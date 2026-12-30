@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -40,7 +39,7 @@ func TestCursorResumeSteersTrailingUserMessage(t *testing.T) {
 	sw.reset() // ignore the frames written during parking; we assert on the resume writes
 
 	buf := metrics.NewBuffer(100)
-	s := New(config.Default(), buf)
+	s := New(proxyTestConfig(), buf)
 	scope := s.cursorScopeFor(&target{baseURL: "http://upstream.invalid", authHeader: "Authorization", authPrefix: "Bearer "}, "cursor-key", "cursor-alpha-1", "go")
 	if !s.cursorRuns.park(scope, run) {
 		t.Fatal("park failed")

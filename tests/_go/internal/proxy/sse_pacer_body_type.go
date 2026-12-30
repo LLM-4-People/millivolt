@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -59,7 +58,7 @@ func TestSlowNonSSEBodyHasNoKeepalive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := slowJSONUpstream(t, tc.status, tc.body)
 			defer upstream.Close()
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.SSEKeepaliveInterval = 20 * time.Millisecond
 			srv := httptest.NewServer(New(cfg, metrics.Noop{}))
 			defer srv.Close()
@@ -81,7 +80,7 @@ func TestTranslatedSlow201IsJSON(t *testing.T) {
 	upstream := slowJSONUpstream(t, http.StatusCreated,
 		`{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.SSEKeepaliveInterval = 20 * time.Millisecond
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))
 	defer srv.Close()
@@ -101,7 +100,7 @@ func TestTranslatedNon200ErrorIsJSON(t *testing.T) {
 	upstream := slowJSONUpstream(t, http.StatusInternalServerError,
 		`{"type":"error","error":{"type":"api_error","message":"boom"}}`)
 	defer upstream.Close()
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.MaxRetries = 0
 	cfg.SSEKeepaliveInterval = 20 * time.Millisecond
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))

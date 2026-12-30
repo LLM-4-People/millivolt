@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -85,7 +84,7 @@ type deadlineRecorder struct {
 func (r *deadlineRecorder) SetWriteDeadline(t time.Time) error { r.write = t; return nil }
 
 func TestSSEPacerForReadsConfig(t *testing.T) {
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.SSEKeepaliveInterval = 7 * time.Second
 	cfg.SSEWriteProgressTimeout = 9 * time.Second
 	s := New(cfg, metrics.Noop{})

@@ -21,7 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -30,7 +29,7 @@ func TestUpstreamErrorDefaultsSurfaces(t *testing.T) {
 		// Storm is disabled in Default(), so the cursor send loop surfaces
 		// the retryable 500 on the first attempt instead of absorbing it.
 		buf := metrics.NewBuffer(10)
-		s := New(config.Default(), buf)
+		s := New(proxyTestConfig(), buf)
 		s.cursorClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			readFrame(t, r.Body)
 			return stormCursorReply(500, ""), nil // empty body: unclassified
@@ -89,7 +88,7 @@ func TestUpstreamErrorDefaultsSurfaces(t *testing.T) {
 		}))
 		defer upstream.Close()
 
-		cfg := config.Default()
+		cfg := proxyTestConfig()
 		cfg.MaxRetries = 0
 		cfg.QualityRetries = 1
 		buf := metrics.NewBuffer(10)

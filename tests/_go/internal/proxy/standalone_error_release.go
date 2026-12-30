@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
 
@@ -90,7 +89,7 @@ func TestStandaloneErrorEventReleasedAtBoundary(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := upstreamWithDelay(t, "text/event-stream", tc.first, "", 500*time.Millisecond)
-			cfg := config.Default()
+			cfg := proxyTestConfig()
 			cfg.QualityRetries = 0
 			cfg.ThinkingRetries = 0
 			srv := httptest.NewServer(New(cfg, metrics.Noop{}))
@@ -115,7 +114,7 @@ func TestChatFinishHoldStillWaitsForUsage(t *testing.T) {
 		"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
 	later := "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\ndata: [DONE]\n\n"
 	upstream := upstreamWithDelay(t, "text/event-stream", first, later, 300*time.Millisecond)
-	cfg := config.Default()
+	cfg := proxyTestConfig()
 	cfg.QualityRetries = 0
 	cfg.ThinkingRetries = 0
 	srv := httptest.NewServer(New(cfg, metrics.Noop{}))

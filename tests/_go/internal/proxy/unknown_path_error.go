@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LLM-4-People/millivolt/internal/config"
 	"github.com/LLM-4-People/millivolt/internal/format/ir"
 	"github.com/LLM-4-People/millivolt/internal/metrics"
 )
@@ -32,7 +31,7 @@ func openAIErrorFields(t *testing.T, body string) map[string]any {
 }
 
 func TestUnknownPathErrorHasParam(t *testing.T) {
-	s := New(config.Default(), metrics.Noop{})
+	s := New(proxyTestConfig(), metrics.Noop{})
 
 	r := httptest.NewRequest(http.MethodPost, "http://proxy.example/v1/embeddings",
 		strings.NewReader(`{"model":"m","input":"hi"}`))
