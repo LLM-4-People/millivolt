@@ -55,7 +55,7 @@ time):
   "id": "dashboard-focus",
   "version": "0.2.0",
   "abi": "v1",
-  "min_millivolt": "0.4.30",
+  "min_millivolt": "0.4.31",
   "capabilities": [
     "log",
     "emit_metric",
