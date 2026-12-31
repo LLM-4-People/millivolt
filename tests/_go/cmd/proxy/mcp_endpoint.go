@@ -300,19 +300,26 @@ func mcpStructured(t *testing.T, result *sdk.CallToolResult) map[string]any {
 	if result.IsError {
 		t.Fatalf("tool returned an error result: %s", mcpText(t, result))
 	}
+	// The SDK preserves exact JSON numbers as json.Number. Decode through a
+	// plain JSON object so these fixtures compare ordinary JSON number values.
+	var raw []byte
 	switch content := result.StructuredContent.(type) {
-	case map[string]any:
-		return content
 	case []byte:
-		var document map[string]any
-		if err := json.Unmarshal(content, &document); err != nil {
-			t.Fatalf("structured content is not a JSON object: %v", err)
-		}
-		return document
+		raw = content
+	case json.RawMessage:
+		raw = content
 	default:
-		t.Fatalf("structured content has unexpected type %T", result.StructuredContent)
-		return nil
+		var err error
+		raw, err = json.Marshal(content)
+		if err != nil {
+			t.Fatalf("structured content is not valid JSON: %v", err)
+		}
 	}
+	var document map[string]any
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatalf("structured content is not a JSON object: %v", err)
+	}
+	return document
 }
 
 // mcpText joins the text content of a tool result.
